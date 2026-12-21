@@ -6,8 +6,35 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 const db = require('../database');
+const { pool: pgPool } = require('../database_pg');
 const sharp = require('sharp');
 const { requireAuth } = require('../middleware/authMiddleware');
+const {
+    MAX_UPLOAD_BYTES,
+    getExt,
+    assertSafeExtension,
+    classifyExt,
+    getMimeTypeForFilename,
+    stripKnownExtension,
+    buildRichPreview,
+    convertFileToPdfBuffer,
+    countNativeUnits
+} = require('../utils/multiformatService');
+
+// Bloqueo estricto de acceso a archivos y manipulación documental para el rol 'instructor_fuid' (solo descarga de FUID GD-F-004)
+const ALLOWED_FUID_ONLY_DOC_PATHS = new Set(['/stats/dashboard', '/inventory-users', '/inventory-preview', '/inventory-pdf']);
+router.use((req, res, next) => {
+    const isCookieFuidOnly = /(?:^|;\s*)sena_fuid_only=1(?:;|$)/.test(String(req.headers.cookie || ''));
+    if (req.user?.role === 'instructor_fuid' || (!req.user && isCookieFuidOnly)) {
+        const cleanPath = String(req.path || '').replace(/\/+$/, '') || '/';
+        if (!ALLOWED_FUID_ONLY_DOC_PATHS.has(cleanPath)) {
+            return res.status(403).json({
+                error: 'Su perfil únicamente está autorizado para descargar el Formato Único de Inventario Documental (FUID). No tiene permiso para acceder a los archivos de los expedientes.'
+            });
+        }
+    }
+    next();
+});
 
 // Auto-schema migration for multi-expediente relational document sharing & folio counting
 (async () => {
@@ -16,12 +43,60 @@ const { requireAuth } = require('../middleware/authMiddleware');
         await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS shared_group_id TEXT');
         await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_document_id INTEGER');
         await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS page_count INTEGER');
+        await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_ext TEXT');
+        await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS mime_type TEXT');
+        await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size BIGINT');
+        await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS preview_pdf_path TEXT');
+        await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_md5 TEXT');
+        await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_doc_id TEXT');
+        await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_orden INTEGER');
+        await pgPool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_incorporated_at TEXT');
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_documents_shared_group ON documents(shared_group_id)');
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_documents_user_created ON documents(user_id, created_at)');
+        await pgPool.query('CREATE INDEX IF NOT EXISTS idx_documents_file_md5 ON documents(file_md5)');
     } catch (e) {
         console.warn('[DOCUMENTS SCHEMA] Warning ensuring columns:', e.message);
     }
 })();
+
+const computeFileMd5Hex = (bufferOrPath) => {
+    try {
+        if (Buffer.isBuffer(bufferOrPath) || bufferOrPath instanceof Uint8Array) {
+            return crypto.createHash('md5').update(bufferOrPath).digest('hex').toUpperCase();
+        }
+        if (typeof bufferOrPath === 'string' && fs.existsSync(bufferOrPath)) {
+            const buf = fs.readFileSync(bufferOrPath);
+            return crypto.createHash('md5').update(buf).digest('hex').toUpperCase();
+        }
+    } catch (_) {}
+    return null;
+};
+
+/** Fast PDF page counter that avoids full pdf-lib parse/reserialize on direct PDF uploads. */
+const fastCountPdfPages = async (filePath) => {
+    try {
+        const buf = fs.readFileSync(filePath);
+        const text = buf.toString('latin1');
+        // Count leaf /Type /Page objects (word boundary excludes /Type /Pages)
+        const pageMatches = text.match(/\/Type\s*\/Page\b/g);
+        if (pageMatches && pageMatches.length >= 1) {
+            return pageMatches.length;
+        }
+        // Fallback: inspect /Count N from Pages tree
+        const countMatches = [...text.matchAll(/\/Count\s+(\d+)/g)]
+            .map(m => parseInt(m[1], 10))
+            .filter(n => Number.isFinite(n) && n >= 1 && n <= 10000);
+        if (countMatches.length > 0) {
+            return Math.max(...countMatches);
+        }
+        if (buf.length <= 8 * 1024 * 1024) {
+            const parsed = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false });
+            const cnt = parsed.getPageCount();
+            if (cnt >= 1) return cnt;
+        }
+    } catch (_) {}
+    return 1;
+};
 
 const linkOrCopyFileSync = (srcPath, dstPath) => {
     const dstDir = path.dirname(dstPath);
@@ -34,6 +109,210 @@ const linkOrCopyFileSync = (srcPath, dstPath) => {
     } catch (_) {
         fs.copyFileSync(srcPath, dstPath);
     }
+};
+
+// ============================================================================
+// ANTI-COLLISION & PER-EXPEDIENTE CONCURRENCY HELPERS
+// ============================================================================
+const expedienteLocks = new Map();
+
+const withExpedienteLock = async (expedienteId, fn) => {
+    const key = String(expedienteId || 'global');
+    const prev = expedienteLocks.get(key) || Promise.resolve();
+    let releaseCurrent;
+    const current = new Promise((resolve) => { releaseCurrent = resolve; });
+    const queued = prev.catch(() => {}).then(() => current);
+    expedienteLocks.set(key, queued);
+
+    await prev.catch(() => {});
+    try {
+        return await fn();
+    } finally {
+        releaseCurrent();
+        if (expedienteLocks.get(key) === queued) {
+            expedienteLocks.delete(key);
+        }
+    }
+};
+
+const withTwoExpedientesLock = async (expIdA, expIdB, fn) => {
+    const ids = Array.from(new Set([expIdA, expIdB].map(v => Number(v || 0)).filter(Boolean))).sort((a, b) => a - b);
+    if (ids.length === 0) return withExpedienteLock('global', fn);
+    if (ids.length === 1) return withExpedienteLock(ids[0], fn);
+    return withExpedienteLock(ids[0], () => withExpedienteLock(ids[1], fn));
+};
+
+const escapeRegex = (str) => String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const getTypologyOrderMapForIds = async (seriesId, subseriesId) => {
+    let q, params;
+    if (subseriesId) {
+        q = "SELECT typology_name FROM trd_typologies WHERE subseries_id = $1 ORDER BY id ASC";
+        params = [subseriesId];
+    } else if (seriesId) {
+        q = "SELECT typology_name FROM trd_typologies WHERE series_id = $1 ORDER BY id ASC";
+        params = [seriesId];
+    } else {
+        return {};
+    }
+    const { rows } = await pgPool.query(q, params);
+    const map = {};
+    (rows || []).forEach((r, idx) => {
+        const normalized = String(r.typology_name || '').normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
+        map[normalized] = idx + 1;
+    });
+    return map;
+};
+
+const isPathSharedByOtherRow = async (filePath, excludeDocId = null) => {
+    if (!filePath) return false;
+    const { rows } = await pgPool.query(
+        `SELECT COUNT(*)::int AS cnt FROM documents WHERE (path = $1 OR storage_path = $1) AND ($2::int IS NULL OR id != $2)`,
+        [filePath, excludeDocId ? Number(excludeDocId) : null]
+    );
+    return Number(rows[0]?.cnt || 0) > 0;
+};
+
+const safeUnlinkIfUnreferenced = async (filePath, excludeDocId = null) => {
+    if (!filePath) return false;
+    try {
+        const shared = await isPathSharedByOtherRow(filePath, excludeDocId);
+        if (!shared && fs.existsSync(filePath)) {
+            fs.unlinkSync(filePath);
+            return true;
+        }
+    } catch (e) {
+        console.warn('[SAFE UNLINK] Warning:', e.message);
+    }
+    return false;
+};
+
+const allocateUniqueFilename = async ({ expedienteId, expDir, typName, customName = null, ext = '.pdf', typologyOrderMap = {}, excludeDocId = null }) => {
+    const safeExt = ext && String(ext).startsWith('.') ? String(ext).toLowerCase() : `.${ext || 'pdf'}`;
+    const dbNames = [];
+    if (expedienteId) {
+        const { rows } = await pgPool.query(
+            `SELECT filename FROM documents WHERE expediente_id = $1 AND ($2::int IS NULL OR id != $2)`,
+            [Number(expedienteId), excludeDocId ? Number(excludeDocId) : null]
+        );
+        for (const r of rows || []) {
+            if (r.filename) dbNames.push(String(r.filename));
+        }
+    }
+
+    let diskFiles = [];
+    if (expDir && fs.existsSync(expDir)) {
+        try { diskFiles = fs.readdirSync(expDir); } catch (_) { diskFiles = []; }
+    }
+
+    const existingDbLower = new Set(dbNames.map(n => n.toLowerCase()));
+    const isTaken = (cand) => {
+        if (!cand) return true;
+        if (existingDbLower.has(cand.toLowerCase())) return true;
+        if (expDir && fs.existsSync(path.join(expDir, cand))) return true;
+        return false;
+    };
+
+    const safeTypName = String(typName || 'Documento_General').replace(/[^a-zA-Z0-9\s-_]/g, '').trim() || 'Documento_General';
+    const normalizedTypName = String(typName || 'Documento_General').normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
+    const trdOrder = typologyOrderMap[normalizedTypName] || 99;
+    const paddedOrder = String(trdOrder).padStart(2, '0');
+    const stdBase = `${paddedOrder}_${safeTypName}`;
+    const stdRegex = new RegExp(`^${escapeRegex(stdBase)}(?:_(\\d+))?(?:\\.[^.]+)?$`, 'i');
+
+    const computeNextStandardName = () => {
+        let maxSeq = 0;
+        let hasBase = false;
+        for (const existingName of [...dbNames, ...diskFiles]) {
+            const m = String(existingName || '').match(stdRegex);
+            if (!m) continue;
+            if (!m[1]) {
+                hasBase = true;
+            } else {
+                const n = Number(m[1]);
+                // Ignorar sufijos concatenados históricos (p. ej. _141111111111)
+                if (Number.isFinite(n) && n > 0 && n <= 99999 && n > maxSeq) {
+                    maxSeq = n;
+                }
+            }
+        }
+        if (!hasBase && maxSeq === 0 && !isTaken(`${stdBase}${safeExt}`)) {
+            return `${stdBase}${safeExt}`;
+        }
+        let idx = Math.max(maxSeq, hasBase ? 1 : 0) + 1;
+        while (isTaken(`${stdBase}_${idx}${safeExt}`)) {
+            idx++;
+        }
+        return `${stdBase}_${idx}${safeExt}`;
+    };
+
+    const cleanCustom = customName && String(customName).trim() !== ''
+        ? stripKnownExtension(String(customName)).replace(/[<>:"/\\|?*]/g, '').trim()
+        : '';
+
+    if (!cleanCustom) {
+        return computeNextStandardName();
+    }
+
+    // Si el navegador envió un nombre estándar precalculado (posiblemente desactualizado),
+    // respetarlo solo si está libre; si ya está ocupado en BD o disco, asignar el siguiente consecutivo único.
+    const stdStemRegex = new RegExp(`^${escapeRegex(stdBase)}(?:_(\\d+))?$`, 'i');
+    if (stdStemRegex.test(cleanCustom)) {
+        const cand = `${cleanCustom}${safeExt}`;
+        return isTaken(cand) ? computeNextStandardName() : cand;
+    }
+
+    const customCand = `${cleanCustom}${safeExt}`;
+    if (!isTaken(customCand)) {
+        return customCand;
+    }
+    let suffix = 2;
+    while (isTaken(`${cleanCustom}_${suffix}${safeExt}`)) {
+        suffix++;
+    }
+    return `${cleanCustom}_${suffix}${safeExt}`;
+};
+
+const writeExclusiveBuffer = (expDir, filename, buffer) => {
+    let candidate = filename;
+    const ext = getExt(filename) || '.pdf';
+    const stem = stripKnownExtension(filename);
+    for (let attempt = 0; attempt < 5; attempt++) {
+        const outputPath = path.join(expDir, candidate);
+        try {
+            fs.writeFileSync(outputPath, buffer, { flag: 'wx' });
+            return { filename: candidate, outputPath };
+        } catch (err) {
+            if (err.code === 'EEXIST' && attempt < 4) {
+                const rand = Math.random().toString(36).slice(2, 6);
+                candidate = `${stem}_${Date.now()}_${rand}${ext}`;
+                continue;
+            }
+            throw err;
+        }
+    }
+    throw new Error('No se pudo asignar un archivo único en disco tras múltiples reintentos.');
+};
+
+const copyExclusiveFile = (expDir, filename, srcPath) => {
+    let candidate = filename;
+    const ext = getExt(filename) || getExt(srcPath) || '.pdf';
+    const stem = stripKnownExtension(filename);
+    for (let attempt = 0; attempt < 5; attempt++) {
+        const outputPath = path.join(expDir, candidate);
+        try {
+            fs.copyFileSync(srcPath, outputPath, fs.constants.COPYFILE_EXCL);
+            return { filename: candidate, outputPath };
+        } catch (err) {
+            if (err.code === 'EEXIST' && attempt < 4) {
+                const rand = Math.random().toString(36).slice(2, 6);
+                candidate = `${stem}_${Date.now()}_${rand}${ext}`;
+                continue;
+            }
+            throw err;
+        }
+    }
+    throw new Error('No se pudo copiar un archivo único en disco tras múltiples reintentos.');
 };
 
 // Configure Multer storage
@@ -50,7 +329,10 @@ const storage = multer.diskStorage({
     }
 });
 
-const upload = multer({ storage });
+const upload = multer({
+    storage,
+    limits: { fileSize: MAX_UPLOAD_BYTES }
+});
 
 // POST /upload - Process and Save Document
 router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
@@ -251,124 +533,51 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
         };
 
         const sourcePath = req.file.path;
-        let sourcePdfBytes = fs.readFileSync(sourcePath);
-        
-        // AUTO-CONVERT IMAGES TO PDF if needed
-        const ext = path.extname(req.file.originalname).toLowerCase().trim();
-        const imageExtensions = ['.jpg', '.jpeg', '.png', '.tif', '.tiff'];
-        
-        if (imageExtensions.includes(ext)) {
-            console.log(`[CONVERSION] Detected image file: ${ext}. Converting to PDF...`);
-            try {
-                const pdfDocTemp = await PDFDocument.create();
-                
-                if (ext === '.tif' || ext === '.tiff') {
-                    const metadata = await sharp(sourcePath).metadata();
-                    const pages = metadata.pages || 1;
-                    console.log(`[CONVERSION] multi-page TIFF: ${pages} pages`);
-                    
-                    for (let i = 0; i < pages; i++) {
-                        const pageBuffer = await sharp(sourcePath, { page: i }).jpeg().toBuffer();
-                        const image = await pdfDocTemp.embedJpg(pageBuffer);
-                        const pdfPage = pdfDocTemp.addPage([image.width, image.height]);
-                        pdfPage.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
-                    }
-                } else {
-                    const image = ext === '.png' ? await pdfDocTemp.embedPng(sourcePdfBytes) : await pdfDocTemp.embedJpg(sourcePdfBytes);
-                    const page = pdfDocTemp.addPage([image.width, image.height]);
-                    page.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
-                }
-                
-                sourcePdfBytes = await pdfDocTemp.save();
-                console.log(`[CONVERSION] Successfully created PDF buffer. Size: ${sourcePdfBytes.length} bytes`);
-            } catch (convErr) {
-                console.error("[CONVERSION] Error during image to PDF conversion:", convErr);
-                throw new Error(`Error al convertir la imagen a PDF: ${convErr.message}`);
-            }
-        }
+        const origExt = assertSafeExtension(req.file.originalname);
+        const fileKind = classifyExt(origExt);
+        const convertToPdfReq = req.body.convert_to_pdf === 'true' || req.body.convert_to_pdf === true;
+        const wantSplit = split === 'true' && typologies.length > 0;
+        const isDirectPdfCopy = fileKind === 'pdf' && !wantSplit;
+        const shouldSaveAsPdf = fileKind === 'pdf' || fileKind === 'image' || wantSplit || convertToPdfReq;
 
-        // Load the PDF into pdf-lib (either the original PDF or the converted one)
-        let pdfDoc;
-        try {
-            pdfDoc = await PDFDocument.load(sourcePdfBytes, { ignoreEncryption: true });
-        } catch (loadErr) {
-            console.error("Error loading PDF in pdf-lib:", loadErr);
-            throw new Error(`El archivo no es un PDF válido o la conversión falló: ${loadErr.message}`);
+        let pdfDoc = null;
+        if (shouldSaveAsPdf && !isDirectPdfCopy) {
+            const converted = await convertFileToPdfBuffer(sourcePath, req.file.originalname);
+            pdfDoc = await PDFDocument.load(converted.buffer, { ignoreEncryption: true });
         }
 
         const results = [];
         const documentDate = req.body.document_date || new Date().toISOString();
 
-        const getTypologyOrderMap = async (seriesId, subseriesId) => {
-            return new Promise((resolve) => {
-                let q, params;
-                if (subseriesId) {
-                    q = "SELECT typology_name FROM trd_typologies WHERE subseries_id = ? ORDER BY id ASC";
-                    params = [subseriesId];
-                } else if (seriesId) {
-                    q = "SELECT typology_name FROM trd_typologies WHERE series_id = ? ORDER BY id ASC";
-                    params = [seriesId];
-                } else {
-                    return resolve({});
-                }
-                
-                db.all(q, params, (err, rows) => {
-                    const map = {};
-                    if (!err && rows) {
-                        rows.forEach((r, idx) => {
-                            const normalized = r.typology_name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
-                            map[normalized] = idx + 1; // 1-based index
-                        });
-                    }
-                    resolve(map);
-                });
-            });
-        };
+        const typologyOrderMap = await getTypologyOrderMapForIds(trdInfo?.series_id, trdInfo?.id);
 
-        const typologyOrderMap = await getTypologyOrderMap(trdInfo?.series_id, trdInfo?.id);
-
-        // Helper to generate filename: Uses TRD order (e.g. 01_Acta, 02_Informe) or user-confirmed customFilename
-        const generateFilename = (typName, currentDocIndex, customName = null) => {
-            if (customName && String(customName).trim() !== '') {
-                let cleanCustom = String(customName).replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*]/g, '').trim();
-                if (cleanCustom) {
-                    return `${cleanCustom}.pdf`;
-                }
-            }
-            const safeName = typName.replace(/[^a-zA-Z0-9\s-_]/g, '').trim();
-            const normalizedTypName = typName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
-            const trdOrder = typologyOrderMap[normalizedTypName] || 99; // Fallback a 99 si no está en TRD
-            const paddedOrder = String(trdOrder).padStart(2, '0');
-            
-            // Si hay múltiples documentos de la misma tipología, se agrega un sufijo _2, _3
-            if (currentDocIndex > 1) {
-                return `${paddedOrder}_${safeName}_${currentDocIndex}.pdf`;
-            }
-            return `${paddedOrder}_${safeName}.pdf`;
-        };
-
-        // Helper to save document to DB
-        const saveToDb = (filename, filePath, typologyName, descriptionText = null, customDate = null, customOrigen = null, pageCount = null) => {
+        const saveToDb = (filename, filePath, typologyName, descriptionText = null, customDate = null, customOrigen = null, pageCount = 1, fileExt = '.pdf', mimeType = null, fileSize = null, fileMd5 = null) => {
             return new Promise((resolve, reject) => {
+                const resolvedMd5 = fileMd5 || computeFileMd5Hex(filePath);
                 const query = `INSERT INTO documents (
                     organization_id, trd_series_id, trd_subseries_id, expediente_id,
-                    filename, path, typology_name, document_date, origen, metadata_values, user_id, page_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+                    filename, path, storage_path, typology_name, document_date, origen,
+                    metadata_values, user_id, page_count, file_ext, mime_type, file_size, file_md5
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
                 
-                // Note: We use IDs from trdInfo if available, and expediente.id
                 db.run(query, [
                     trdInfo?.dependency_id || null,
                     trdInfo?.series_id || null,
-                    trdInfo?.id || null, // subseries_id
-                    expediente.id || null, // Ensure string if storing string, but it's integer column usually
+                    trdInfo?.id || null,
+                    expediente.id || null,
                     filename,
+                    filePath,
                     filePath,
                     typologyName,
                     customDate || documentDate,
                     customOrigen || origen,
                     descriptionText ? JSON.stringify({ description: descriptionText }) : null,
                     req.user?.id || null,
-                    pageCount
+                    pageCount,
+                    fileExt,
+                    mimeType || getMimeTypeForFilename(filename),
+                    fileSize,
+                    resolvedMd5
                 ], function(err) {
                     if (err) reject(err);
                     else resolve(this.lastID);
@@ -376,104 +585,133 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
             });
         };
 
-        // Query current document count for EACH typology in this expediente
-        const getTypologyCountMap = () => {
-            return new Promise((resolve) => {
-                const countQ = "SELECT typology_name, COUNT(id) as total FROM documents WHERE expediente_id = ? GROUP BY typology_name";
-                db.all(countQ, [expediente.id], (err, rows) => {
-                    const map = {};
-                    if (!err && rows) {
-                        rows.forEach(r => map[r.typology_name] = r.total);
-                    }
-                    resolve(map);
-                });
-            });
-        };
-
-        let typologyCounts = await getTypologyCountMap();
         let firstExpDir = null;
 
-        if (split === 'true' && typologies.length > 0) {
-            // Processing Split
-            for (const typ of typologies) {
-                const rangeParts = typ.range.split('-').map(Number);
-                const start = rangeParts[0] - 1;
-                const end = (rangeParts[1] || rangeParts[0]) - 1;
+        await withExpedienteLock(expediente?.id, async () => {
+            if (wantSplit) {
+                for (const typ of typologies) {
+                    const rangeParts = typ.range.split('-').map(Number);
+                    const start = rangeParts[0] - 1;
+                    const end = (rangeParts[1] || rangeParts[0]) - 1;
 
-                const { expDir, backupExpDir, pathParts } = await buildPathsForTypology(typ.name);
-                if (!firstExpDir) firstExpDir = expDir;
-                
-                console.log(`[UPLOAD] ✅ Niveles resueltos (${typ.name}):`, pathParts.join(' > '));
-                console.log(`[UPLOAD] ✅ Directorio final (${typ.name}):`, expDir);
+                    const { expDir, backupExpDir } = await buildPathsForTypology(typ.name);
+                    if (!firstExpDir) firstExpDir = expDir;
 
-                const newPdf = await PDFDocument.create();
-                const numPages = pdfDoc.getPageCount();
-                
-                const startIdx = Math.max(0, start);
-                const endIdx = Math.min(numPages - 1, end);
-                
-                if (startIdx <= endIdx) {
-                    const copiedPages = await newPdf.copyPages(pdfDoc, Array.from({ length: endIdx - startIdx + 1 }, (_, i) => startIdx + i));
-                    copiedPages.forEach(page => newPdf.addPage(page));
-                }
-                
-                typologyCounts[typ.name] = (typologyCounts[typ.name] || 0) + 1;
-                const filename = generateFilename(typ.name, typologyCounts[typ.name], typ.custom_filename);
-                const outputPath = path.join(expDir, filename);
-                const pdfBytes = await newPdf.save();
-                fs.writeFileSync(outputPath, pdfBytes);
-                
-                if (backupExpDir) {
-                    try {
-                        const backupFilePath = path.join(backupExpDir, filename);
-                        fs.writeFileSync(backupFilePath, pdfBytes);
-                        console.log(`[BACKUP] Copia guardada en: ${backupFilePath}`);
-                    } catch (e) {
-                        console.error("[BACKUP] Error guardando copia:", e);
+                    const newPdf = await PDFDocument.create();
+                    const numPages = pdfDoc.getPageCount();
+                    const startIdx = Math.max(0, start);
+                    const endIdx = Math.min(numPages - 1, end);
+
+                    if (startIdx <= endIdx) {
+                        const copiedPages = await newPdf.copyPages(pdfDoc, Array.from({ length: endIdx - startIdx + 1 }, (_, i) => startIdx + i));
+                        copiedPages.forEach(page => newPdf.addPage(page));
                     }
+
+                    const plannedName = await allocateUniqueFilename({
+                        expedienteId: expediente?.id,
+                        expDir,
+                        typName: typ.name,
+                        customName: typ.custom_filename,
+                        ext: '.pdf',
+                        typologyOrderMap
+                    });
+                    const pdfBytes = await newPdf.save();
+                    const { filename, outputPath } = writeExclusiveBuffer(expDir, plannedName, pdfBytes);
+
+                    if (backupExpDir) {
+                        try {
+                            fs.writeFileSync(path.join(backupExpDir, filename), pdfBytes);
+                        } catch (e) {
+                            console.error("[BACKUP] Error guardando copia:", e);
+                        }
+                    }
+
+                    const typDocDate = typ.document_date || documentDate;
+                    const typOrigen = typ.origen || origen;
+                    await saveToDb(filename, outputPath, typ.name, typ.description, typDocDate, typOrigen, newPdf.getPageCount(), '.pdf', 'application/pdf', pdfBytes.length, computeFileMd5Hex(pdfBytes));
+                    results.push({ file: filename, path: outputPath });
                 }
-                
-                // Save record to DB with individual typology date and origen
-                const typDocDate = typ.document_date || documentDate;
-                const typOrigen = typ.origen || origen;
-                await saveToDb(filename, outputPath, typ.name, typ.description, typDocDate, typOrigen, newPdf.getPageCount());
-                
+            } else if (isDirectPdfCopy) {
+                const mainTypology = typologies[0] ? typologies[0].name : 'Documento_General';
+                const mainDescription = typologies[0] ? typologies[0].description : null;
+                const mainCustomFilename = typologies[0] ? typologies[0].custom_filename : null;
+
+                const { expDir, backupExpDir } = await buildPathsForTypology(mainTypology);
+                firstExpDir = expDir;
+
+                const plannedName = await allocateUniqueFilename({
+                    expedienteId: expediente?.id,
+                    expDir,
+                    typName: mainTypology,
+                    customName: mainCustomFilename,
+                    ext: '.pdf',
+                    typologyOrderMap
+                });
+                const { filename, outputPath } = copyExclusiveFile(expDir, plannedName, sourcePath);
+
+                if (backupExpDir) {
+                    try { fs.copyFileSync(sourcePath, path.join(backupExpDir, filename)); } catch (e) {}
+                }
+
+                const statSize = fs.statSync(outputPath).size;
+                const pageCount = await fastCountPdfPages(outputPath);
+                const fileMd5 = computeFileMd5Hex(outputPath);
+                await saveToDb(filename, outputPath, mainTypology, mainDescription, null, null, pageCount, '.pdf', 'application/pdf', statSize, fileMd5);
+                results.push({ file: filename, path: outputPath });
+            } else if (shouldSaveAsPdf) {
+                const mainTypology = typologies[0] ? typologies[0].name : 'Documento_General';
+                const mainDescription = typologies[0] ? typologies[0].description : null;
+                const mainCustomFilename = typologies[0] ? typologies[0].custom_filename : null;
+
+                const { expDir, backupExpDir } = await buildPathsForTypology(mainTypology);
+                firstExpDir = expDir;
+
+                const plannedName = await allocateUniqueFilename({
+                    expedienteId: expediente?.id,
+                    expDir,
+                    typName: mainTypology,
+                    customName: mainCustomFilename,
+                    ext: '.pdf',
+                    typologyOrderMap
+                });
+                const pdfBytes = await pdfDoc.save();
+                const { filename, outputPath } = writeExclusiveBuffer(expDir, plannedName, pdfBytes);
+
+                if (backupExpDir) {
+                    try { fs.writeFileSync(path.join(backupExpDir, filename), pdfBytes); } catch (e) {}
+                }
+
+                await saveToDb(filename, outputPath, mainTypology, mainDescription, null, null, pdfDoc.getPageCount(), '.pdf', 'application/pdf', pdfBytes.length, computeFileMd5Hex(pdfBytes));
+                results.push({ file: filename, path: outputPath });
+            } else {
+                // Native format preservation (.docx, .xlsx, .pptx, .csv, .zip, .msg, .eml, .mp4, .mp3, .txt, etc.)
+                const mainTypology = typologies[0] ? typologies[0].name : 'Documento_General';
+                const mainDescription = typologies[0] ? typologies[0].description : null;
+                const mainCustomFilename = typologies[0] ? typologies[0].custom_filename : null;
+
+                const { expDir, backupExpDir } = await buildPathsForTypology(mainTypology);
+                firstExpDir = expDir;
+
+                const plannedName = await allocateUniqueFilename({
+                    expedienteId: expediente?.id,
+                    expDir,
+                    typName: mainTypology,
+                    customName: mainCustomFilename,
+                    ext: origExt,
+                    typologyOrderMap
+                });
+                const { filename, outputPath } = copyExclusiveFile(expDir, plannedName, sourcePath);
+
+                if (backupExpDir) {
+                    try { fs.copyFileSync(sourcePath, path.join(backupExpDir, filename)); } catch (e) {}
+                }
+
+                const statSize = fs.statSync(outputPath).size;
+                const unitCount = await countNativeUnits(outputPath, filename);
+                await saveToDb(filename, outputPath, mainTypology, mainDescription, null, null, unitCount, origExt, getMimeTypeForFilename(filename), statSize, computeFileMd5Hex(outputPath));
                 results.push({ file: filename, path: outputPath });
             }
-        } else {
-            // No Split - Save entire document (from pdfDoc to include any conversion)
-            const mainTypology = typologies[0] ? typologies[0].name : 'Documento_General';
-            const mainDescription = typologies[0] ? typologies[0].description : null;
-            const mainCustomFilename = typologies[0] ? typologies[0].custom_filename : null;
-            
-            const { expDir, backupExpDir, pathParts } = await buildPathsForTypology(mainTypology);
-            firstExpDir = expDir;
-            
-            console.log(`[UPLOAD] ✅ Niveles resueltos (${mainTypology}):`, pathParts.join(' > '));
-            console.log(`[UPLOAD] ✅ Directorio final (${mainTypology}):`, expDir);
-            
-            typologyCounts[mainTypology] = (typologyCounts[mainTypology] || 0) + 1;
-            const filename = generateFilename(mainTypology, typologyCounts[mainTypology], mainCustomFilename);
-            const outputPath = path.join(expDir, filename);
-            
-            const pdfBytes = await pdfDoc.save();
-            fs.writeFileSync(outputPath, pdfBytes);
-            
-            if (backupExpDir) {
-                try {
-                    const backupFilePath = path.join(backupExpDir, filename);
-                    fs.writeFileSync(backupFilePath, pdfBytes);
-                    console.log(`[BACKUP] Copia guardada en: ${backupFilePath}`);
-                } catch (e) {
-                    console.error("[BACKUP] Error guardando copia:", e);
-                }
-            }
-            
-            // Save record to DB
-            await saveToDb(filename, outputPath, mainTypology, mainDescription, null, null, pdfDoc.getPageCount());
-            
-            results.push({ file: filename, path: outputPath });
-        }
+        });
 
         // Clean up temp file
         fs.unlinkSync(sourcePath);
@@ -660,105 +898,132 @@ const fixExpedienteNames = async (searchValue) => {
         const expediente = await getExpediente();
         if (!expediente) return { success: false, error: 'Expediente no encontrado.' };
 
-        const getTypologyOrderMap = () => new Promise((resolve) => {
-            let q, params;
-            if (expediente.subseries_id) {
-                q = "SELECT typology_name FROM trd_typologies WHERE subseries_id = ? ORDER BY id ASC";
-                params = [expediente.subseries_id];
-            } else if (expediente.series_id) {
-                q = "SELECT typology_name FROM trd_typologies WHERE series_id = ? ORDER BY id ASC";
-                params = [expediente.series_id];
-            } else {
-                return resolve({});
-            }
-            db.all(q, params, (err, rows) => {
-                const map = {};
-                if (!err && rows) {
-                    rows.forEach((r, idx) => {
-                        const normalized = r.typology_name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
-                        map[normalized] = idx + 1;
-                    });
-                }
-                resolve(map);
-            });
-        });
-        const typologyOrderMap = await getTypologyOrderMap();
+        return await withExpedienteLock(expediente.id, async () => {
+            const typologyOrderMap = await getTypologyOrderMapForIds(expediente.series_id, expediente.subseries_id);
 
-        const getDocs = () => new Promise((resolve) => {
-            db.all("SELECT id, filename, path, typology_name FROM documents WHERE expediente_id = ? ORDER BY id ASC", [expediente.id], (err, rows) => {
-                resolve(rows || []);
-            });
-        });
-        const docs = await getDocs();
-        
-        const resultsLog = [];
-        const typologyCounts = {};
+            const { rows: docs } = await pgPool.query(
+                "SELECT id, filename, path, storage_path, typology_name FROM documents WHERE expediente_id = $1 ORDER BY id ASC",
+                [expediente.id]
+            );
+            const { rows: pathCountsRows } = await pgPool.query(
+                `SELECT COALESCE(path, storage_path) AS p, COUNT(*)::int AS cnt
+                 FROM documents
+                 WHERE expediente_id = $1 AND COALESCE(path, storage_path) IS NOT NULL
+                 GROUP BY COALESCE(path, storage_path)`,
+                [expediente.id]
+            );
+            const pathCountMap = {};
+            for (const r of pathCountsRows) pathCountMap[r.p] = Number(r.cnt || 0);
 
-        for (const doc of docs) {
-            const typName = doc.typology_name || 'Documento_General';
-            typologyCounts[typName] = (typologyCounts[typName] || 0) + 1;
-            const currentDocIndex = typologyCounts[typName];
-
-            const safeName = typName.replace(/[^a-zA-Z0-9\s-_]/g, '').trim();
-            const normalizedTypName = typName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
-            const trdOrder = typologyOrderMap[normalizedTypName] || 99;
-            const paddedOrder = String(trdOrder).padStart(2, '0');
-            
-            let newFilename = currentDocIndex > 1 ? `${paddedOrder}_${safeName}_${currentDocIndex}.pdf` : `${paddedOrder}_${safeName}.pdf`;
-
-            if (doc.filename === newFilename) {
-                resultsLog.push(`Doc ${doc.id}: OK (${newFilename})`);
-                continue;
-            }
-
-            const oldPath = doc.path;
-            const dir = path.dirname(oldPath);
-            const newPath = path.join(dir, newFilename);
-
-            try {
-                if (!fs.existsSync(oldPath)) { resultsLog.push(`Doc ${doc.id}: Archivo físico no existe en oldPath, se conserva nombre en BD`); continue; }
-                fs.renameSync(oldPath, newPath);
-            } catch (err) {
-                resultsLog.push(`Doc ${doc.id}: Error físico -> ${err.message}`);
-                continue;
-            }
-
-            // Actualizar Backup también si existe
-            const getSystemSetting = (key) => new Promise((resolve) => {
-                db.get("SELECT value FROM system_settings WHERE key = ?", [key], (err, row) => {
-                    if (err || !row) resolve(null);
-                    else resolve(row.value);
-                });
-            });
+            const getSystemSetting = async (key) => {
+                const { rows } = await pgPool.query("SELECT value FROM system_settings WHERE key = $1 LIMIT 1", [key]);
+                return rows[0]?.value || null;
+            };
             const backupBasePath = await getSystemSetting('backup_path');
-            if (backupBasePath && backupBasePath.trim() !== '') {
-                const basePath = await getSystemSetting('storage_path');
-                // Intentar deducir la ruta relativa del backup comparando con storage_path
-                let relativePath = '';
-                if (oldPath.startsWith(basePath)) {
-                    relativePath = oldPath.substring(basePath.length);
-                } else if (oldPath.includes('uploads/Gestion_Documental')) {
-                    relativePath = oldPath.split('uploads/Gestion_Documental')[1];
+            const basePath = await getSystemSetting('storage_path');
+
+            const resultsLog = [];
+            const typologyCounts = {};
+            const plannedRenames = [];
+
+            for (const doc of docs) {
+                const typName = doc.typology_name || 'Documento_General';
+                typologyCounts[typName] = (typologyCounts[typName] || 0) + 1;
+                const currentDocIndex = typologyCounts[typName];
+
+                const safeName = typName.replace(/[^a-zA-Z0-9\s-_]/g, '').trim();
+                const normalizedTypName = typName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
+                const trdOrder = typologyOrderMap[normalizedTypName] || 99;
+                const paddedOrder = String(trdOrder).padStart(2, '0');
+                const docActualExt = getExt(doc.filename) || getExt(doc.path) || '.pdf';
+                const newFilename = currentDocIndex > 1
+                    ? `${paddedOrder}_${safeName}_${currentDocIndex}${docActualExt}`
+                    : `${paddedOrder}_${safeName}${docActualExt}`;
+
+                if (doc.filename === newFilename) {
+                    resultsLog.push(`Doc ${doc.id}: OK (${newFilename})`);
+                    continue;
                 }
 
-                if (relativePath) {
-                    const oldBackupPath = path.join(backupBasePath, relativePath);
-                    const newBackupPath = path.join(path.dirname(oldBackupPath), newFilename);
-                    try {
-                        if (fs.existsSync(oldBackupPath)) fs.renameSync(oldBackupPath, newBackupPath);
-                    } catch(e) { console.error("[BACKUP] Error renombrando:", e); }
+                const oldPath = doc.path || doc.storage_path;
+                if (!oldPath || !fs.existsSync(oldPath)) {
+                    resultsLog.push(`Doc ${doc.id}: Archivo físico no existe en oldPath, se conserva nombre en BD`);
+                    continue;
+                }
+                if ((pathCountMap[oldPath] || 0) > 1) {
+                    resultsLog.push(`Doc ${doc.id}: Ruta compartida por múltiples registros (${oldPath}), omitido para evitar pérdida`);
+                    continue;
+                }
+
+                const dir = path.dirname(oldPath);
+                const newPath = path.join(dir, newFilename);
+                plannedRenames.push({ doc, oldPath, dir, newFilename, newPath });
+            }
+
+            // Two-phase safe rename so circular/swapped names never overwrite an existing file
+            const staged = [];
+            for (const item of plannedRenames) {
+                const tmpName = `__tmp_fix_${item.doc.id}_${Date.now()}${getExt(item.newFilename) || '.pdf'}`;
+                const tmpPath = path.join(item.dir, tmpName);
+                try {
+                    fs.renameSync(item.oldPath, tmpPath);
+                    staged.push({ ...item, tmpPath });
+                } catch (err) {
+                    resultsLog.push(`Doc ${item.doc.id}: Error fase temporal -> ${err.message}`);
                 }
             }
 
-            await new Promise((resolve) => {
-                db.run("UPDATE documents SET filename = ?, path = ? WHERE id = ?", [newFilename, newPath, doc.id], (err) => {
-                    if (err) resultsLog.push(`Doc ${doc.id}: Error BD -> ${err.message}`);
-                    else resultsLog.push(`Doc ${doc.id}: Renombrado a ${newFilename}`);
-                    resolve();
-                });
-            });
-        }
-        return { success: true, logs: resultsLog };
+            for (const item of staged) {
+                let finalName = item.newFilename;
+                let finalPath = item.newPath;
+                if (fs.existsSync(finalPath)) {
+                    const stem = stripKnownExtension(finalName);
+                    const ext = getExt(finalName) || '.pdf';
+                    let n = 2;
+                    while (fs.existsSync(path.join(item.dir, `${stem}_uniq${n}${ext}`))) n++;
+                    finalName = `${stem}_uniq${n}${ext}`;
+                    finalPath = path.join(item.dir, finalName);
+                }
+
+                try {
+                    fs.renameSync(item.tmpPath, finalPath);
+                } catch (err) {
+                    try { fs.renameSync(item.tmpPath, item.oldPath); } catch (_) {}
+                    resultsLog.push(`Doc ${item.doc.id}: Error físico -> ${err.message}`);
+                    continue;
+                }
+
+                if (backupBasePath && backupBasePath.trim() !== '') {
+                    let relativePath = '';
+                    if (basePath && item.oldPath.startsWith(basePath)) {
+                        relativePath = item.oldPath.substring(basePath.length);
+                    } else if (item.oldPath.includes('uploads/Gestion_Documental')) {
+                        relativePath = item.oldPath.split('uploads/Gestion_Documental')[1];
+                    }
+                    if (relativePath) {
+                        const oldBackupPath = path.join(backupBasePath, relativePath);
+                        const newBackupPath = path.join(path.dirname(oldBackupPath), finalName);
+                        try {
+                            if (fs.existsSync(oldBackupPath) && !fs.existsSync(newBackupPath)) {
+                                fs.renameSync(oldBackupPath, newBackupPath);
+                            }
+                        } catch (e) { console.error("[BACKUP] Error renombrando:", e); }
+                    }
+                }
+
+                try {
+                    await pgPool.query(
+                        "UPDATE documents SET filename = $1, path = $2, storage_path = $2 WHERE id = $3",
+                        [finalName, finalPath, item.doc.id]
+                    );
+                    resultsLog.push(`Doc ${item.doc.id}: Renombrado a ${finalName}`);
+                } catch (err) {
+                    resultsLog.push(`Doc ${item.doc.id}: Error BD -> ${err.message}`);
+                }
+            }
+
+            return { success: true, logs: resultsLog };
+        });
     } catch (err) {
         return { success: false, error: err.message };
     }
@@ -981,7 +1246,7 @@ router.put('/:id', requireAuth, upload.single('file'), async (req, res) => {
         }
 
         const finalTypology = (typology_name && String(typology_name).trim()) ? String(typology_name).trim() : doc.typology_name;
-        const oldPath = doc.path;
+        const oldPath = doc.path || doc.storage_path;
         let resolvedFilename = doc.filename;
         let resolvedPath = newDirectPath || oldPath;
         let updatedOrgId = doc.organization_id;
@@ -989,159 +1254,216 @@ router.put('/:id', requireAuth, upload.single('file'), async (req, res) => {
         let updatedSubseriesId = doc.trd_subseries_id;
         let targetDirs = null;
 
-        if (isMovingExpediente || (req.file && targetExpId)) {
-            targetDirs = await resolveTargetDirsForExpediente(targetExpId, finalTypology);
-            if (isMovingExpediente && targetDirs.trdInfo) {
-                updatedOrgId = targetDirs.trdInfo.dependency_id || updatedOrgId;
-                updatedSeriesId = targetDirs.trdInfo.series_id || updatedSeriesId;
-                updatedSubseriesId = targetDirs.trdInfo.id || updatedSubseriesId;
+        if (isMovingExpediente || (req.file && targetExpId) || finalTypology !== doc.typology_name) {
+            if (targetExpId) {
+                targetDirs = await resolveTargetDirsForExpediente(targetExpId, finalTypology);
+                if (isMovingExpediente && targetDirs.trdInfo) {
+                    updatedOrgId = targetDirs.trdInfo.dependency_id || updatedOrgId;
+                    updatedSeriesId = targetDirs.trdInfo.series_id || updatedSeriesId;
+                    updatedSubseriesId = targetDirs.trdInfo.id || updatedSubseriesId;
+                }
             }
         }
 
-        // 1. If a replacement file was uploaded, convert image->PDF if needed and validate PDF
+        // 1. If a replacement file was uploaded, process PDF/Image or native multiformat
         let replacementPdfBytes = null;
+        let replacementNativeTempPath = null;
+        let replacementExt = null;
         let replacementPageCount = null;
         if (req.file) {
-            const ext = path.extname(req.file.originalname).toLowerCase().trim();
-            const imageExtensions = ['.jpg', '.jpeg', '.png', '.tif', '.tiff'];
-            let rawBytes = fs.readFileSync(req.file.path);
-
-            if (imageExtensions.includes(ext)) {
-                const pdfDocTemp = await PDFDocument.create();
-                if (ext === '.tif' || ext === '.tiff') {
-                    const metadata = await sharp(req.file.path).metadata();
-                    const pages = metadata.pages || 1;
-                    for (let i = 0; i < pages; i++) {
-                        const pageBuffer = await sharp(req.file.path, { page: i }).jpeg().toBuffer();
-                        const image = await pdfDocTemp.embedJpg(pageBuffer);
-                        const pdfPage = pdfDocTemp.addPage([image.width, image.height]);
-                        pdfPage.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
-                    }
-                } else {
-                    const image = ext === '.png' ? await pdfDocTemp.embedPng(rawBytes) : await pdfDocTemp.embedJpg(rawBytes);
-                    const page = pdfDocTemp.addPage([image.width, image.height]);
-                    page.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
-                }
-                rawBytes = await pdfDocTemp.save();
-            }
-
-            const validatedPdf = await PDFDocument.load(rawBytes, { ignoreEncryption: true });
-            replacementPageCount = validatedPdf.getPageCount();
-            replacementPdfBytes = await validatedPdf.save();
-            cleanupTempUpload();
-        }
-
-        // 2. Move / write physical file on disk
-        if (isMovingExpediente && targetDirs) {
-            const tempTargetName = `${Date.now()}_${doc.filename}`;
-            const movedPath = path.join(targetDirs.expDir, tempTargetName);
-            if (replacementPdfBytes) {
-                fs.writeFileSync(movedPath, replacementPdfBytes);
-                if (oldPath && fs.existsSync(oldPath)) {
-                    try { fs.unlinkSync(oldPath); } catch (_) {}
-                }
-            } else if (oldPath && fs.existsSync(oldPath)) {
-                fs.copyFileSync(oldPath, movedPath);
-                try { fs.unlinkSync(oldPath); } catch (_) {}
-            }
-            if (targetDirs.backupExpDir && fs.existsSync(movedPath)) {
-                try { fs.copyFileSync(movedPath, path.join(targetDirs.backupExpDir, tempTargetName)); } catch (_) {}
-            }
-            resolvedFilename = tempTargetName;
-            resolvedPath = movedPath;
-        } else if (replacementPdfBytes) {
-            const destDir = oldPath ? path.dirname(oldPath) : (targetDirs ? targetDirs.expDir : path.join(__dirname, '../uploads/Gestion_Documental'));
-            if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
-            const destPath = oldPath || path.join(destDir, resolvedFilename);
-            // Unlink first so hardlinked siblings are not overwritten unless sync_shared is enabled
-            if (fs.existsSync(destPath)) {
-                try { fs.unlinkSync(destPath); } catch (_) {}
-            }
-            fs.writeFileSync(destPath, replacementPdfBytes);
-            resolvedPath = destPath;
-            if (targetDirs && targetDirs.backupExpDir) {
-                try { fs.writeFileSync(path.join(targetDirs.backupExpDir, path.basename(destPath)), replacementPdfBytes); } catch (_) {}
+            const repOrigExt = assertSafeExtension(req.file.originalname);
+            const repKind = classifyExt(repOrigExt);
+            const wantRepPdf = req.body.convert_to_pdf === 'true' || req.body.convert_to_pdf === true || repKind === 'pdf' || repKind === 'image';
+            if (wantRepPdf) {
+                const converted = await convertFileToPdfBuffer(req.file.path, req.file.originalname);
+                replacementPdfBytes = converted.buffer;
+                replacementPageCount = converted.pageCount;
+                replacementExt = '.pdf';
+                cleanupTempUpload();
+            } else {
+                replacementNativeTempPath = req.file.path;
+                replacementExt = repOrigExt;
+                replacementPageCount = await countNativeUnits(req.file.path, req.file.originalname);
             }
         }
+        const hasReplacementFile = Boolean(replacementPdfBytes || replacementNativeTempPath);
+
+        const typologyChanged = finalTypology !== doc.typology_name;
+        const cleanRequestedName = filename
+            ? stripKnownExtension(String(filename)).replace(/[<>:"/\\|?*]/g, '').trim()
+            : '';
+        const oldNameNoExt = stripKnownExtension(String(doc.filename || '')).trim();
+        const isCustomOverride = custom_filename_override === 'true' || custom_filename_override === true ||
+            (cleanRequestedName && cleanRequestedName !== oldNameNoExt && !typologyChanged);
 
         const finalMeta = metadata_values !== undefined
             ? (typeof metadata_values === 'string' ? metadata_values : JSON.stringify(metadata_values))
             : doc.metadata_values;
-        const shouldResetStatus = reset_status === 'true' || reset_status === true || (Boolean(replacementPdfBytes) && doc.status === 'Cargado' && reset_status !== 'false');
+        const shouldResetStatus = reset_status === 'true' || reset_status === true || (hasReplacementFile && doc.status === 'Cargado' && reset_status !== 'false');
         const finalStatus = shouldResetStatus ? 'Pendiente' : doc.status;
 
-        await new Promise((resolve, reject) => {
-            const updateQ = `
-                UPDATE documents
-                SET filename = ?, path = ?, typology_name = ?, document_date = ?, origen = ?,
-                    metadata_values = ?, expediente_id = ?, organization_id = ?,
-                    trd_series_id = ?, trd_subseries_id = ?, status = ?,
-                    page_count = COALESCE(?::int, page_count)
-                WHERE id = ?
-            `;
-            db.run(
-                updateQ,
-                [
-                    resolvedFilename,
-                    resolvedPath,
-                    finalTypology,
-                    document_date || doc.document_date,
-                    origen || doc.origen,
-                    finalMeta,
-                    targetExpId || doc.expediente_id,
-                    updatedOrgId,
-                    updatedSeriesId,
-                    updatedSubseriesId,
-                    finalStatus,
-                    replacementPageCount,
-                    id
-                ],
-                function (err) {
-                    if (err) reject(err);
-                    else resolve();
+        const orderMap = await getTypologyOrderMapForIds(updatedSeriesId, updatedSubseriesId);
+
+        await withTwoExpedientesLock(doc.expediente_id, targetExpId, async () => {
+            // 2. Move / write / rename physical file for THIS document ONLY (never renumber sibling users' files)
+            if (isMovingExpediente && targetDirs) {
+                const moveExt = replacementExt || getExt(doc.filename) || '.pdf';
+                const plannedName = await allocateUniqueFilename({
+                    expedienteId: targetExpId,
+                    expDir: targetDirs.expDir,
+                    typName: finalTypology,
+                    customName: isCustomOverride ? cleanRequestedName : null,
+                    ext: moveExt,
+                    typologyOrderMap: orderMap,
+                    excludeDocId: doc.id
+                });
+                let written;
+                if (replacementPdfBytes) {
+                    written = writeExclusiveBuffer(targetDirs.expDir, plannedName, replacementPdfBytes);
+                    await safeUnlinkIfUnreferenced(oldPath, doc.id);
+                } else if (replacementNativeTempPath) {
+                    written = copyExclusiveFile(targetDirs.expDir, plannedName, replacementNativeTempPath);
+                    cleanupTempUpload();
+                    await safeUnlinkIfUnreferenced(oldPath, doc.id);
+                } else if (oldPath && fs.existsSync(oldPath)) {
+                    written = copyExclusiveFile(targetDirs.expDir, plannedName, oldPath);
+                    await safeUnlinkIfUnreferenced(oldPath, doc.id);
+                } else {
+                    written = { filename: plannedName, outputPath: path.join(targetDirs.expDir, plannedName) };
                 }
-            );
-        });
+                if (targetDirs.backupExpDir && fs.existsSync(written.outputPath)) {
+                    try { fs.copyFileSync(written.outputPath, path.join(targetDirs.backupExpDir, written.filename)); } catch (_) {}
+                }
+                resolvedFilename = written.filename;
+                resolvedPath = written.outputPath;
+            } else if (hasReplacementFile) {
+                const destDir = oldPath ? path.dirname(oldPath) : (targetDirs ? targetDirs.expDir : path.join(__dirname, '../uploads/Gestion_Documental'));
+                if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
+                const isSharedOld = await isPathSharedByOtherRow(oldPath, doc.id);
+                const oldExt = getExt(resolvedFilename || oldPath || '.pdf').toLowerCase();
+                if (!oldPath || isSharedOld || replacementExt.toLowerCase() !== oldExt || isCustomOverride) {
+                    const plannedName = await allocateUniqueFilename({
+                        expedienteId: targetExpId || doc.expediente_id,
+                        expDir: destDir,
+                        typName: finalTypology,
+                        customName: isCustomOverride ? cleanRequestedName : (typologyChanged ? null : stripKnownExtension(resolvedFilename || 'documento')),
+                        ext: replacementExt,
+                        typologyOrderMap: orderMap,
+                        excludeDocId: doc.id
+                    });
+                    let written;
+                    if (replacementPdfBytes) {
+                        written = writeExclusiveBuffer(destDir, plannedName, replacementPdfBytes);
+                    } else {
+                        written = copyExclusiveFile(destDir, plannedName, replacementNativeTempPath);
+                        cleanupTempUpload();
+                    }
+                    if (!isSharedOld) await safeUnlinkIfUnreferenced(oldPath, doc.id);
+                    resolvedFilename = written.filename;
+                    resolvedPath = written.outputPath;
+                } else {
+                    // Unshared same-path replacement: overwrite this document's own file cleanly
+                    if (replacementPdfBytes) {
+                        fs.writeFileSync(oldPath, replacementPdfBytes);
+                    } else if (replacementNativeTempPath) {
+                        fs.copyFileSync(replacementNativeTempPath, oldPath);
+                        cleanupTempUpload();
+                    }
+                    resolvedPath = oldPath;
+                }
+                if (targetDirs && targetDirs.backupExpDir && fs.existsSync(resolvedPath)) {
+                    try { fs.copyFileSync(resolvedPath, path.join(targetDirs.backupExpDir, resolvedFilename)); } catch (_) {}
+                }
+            } else if ((isCustomOverride && cleanRequestedName && cleanRequestedName.length < 120) || typologyChanged) {
+                const activeExt = getExt(doc.filename) || getExt(oldPath) || '.pdf';
+                const destDir = oldPath ? path.dirname(oldPath) : (targetDirs ? targetDirs.expDir : null);
+                if (destDir && !fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
 
-        // 3. Re-sequence TRD filenames on old and/or target expediente
-        if (isMovingExpediente && doc.expediente_id) {
-            await fixExpedienteNames(doc.expediente_id);
-        }
-        if (targetExpId) {
-            await fixExpedienteNames(targetExpId);
-        }
+                const desiredFilename = await allocateUniqueFilename({
+                    expedienteId: targetExpId || doc.expediente_id,
+                    expDir: destDir,
+                    typName: finalTypology,
+                    customName: (isCustomOverride && cleanRequestedName) ? cleanRequestedName : null,
+                    ext: activeExt,
+                    typologyOrderMap: orderMap,
+                    excludeDocId: doc.id
+                });
 
-        // 4. If user explicitly provided a custom filename override, apply it after auto-sequencing
-        const cleanRequestedName = filename
-            ? String(filename).replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*]/g, '').trim()
-            : '';
-        const oldNameNoExt = String(doc.filename || '').replace(/\.pdf$/i, '').trim();
-        const isCustomOverride = custom_filename_override === 'true' || custom_filename_override === true ||
-            (cleanRequestedName && cleanRequestedName !== oldNameNoExt && typology_name === doc.typology_name);
-
-        if (isCustomOverride && cleanRequestedName && cleanRequestedName.length < 120) {
-            const refreshedDoc = await new Promise((resolve) => {
-                db.get("SELECT filename, path FROM documents WHERE id = ?", [id], (e, r) => resolve(r || null));
-            });
-            if (refreshedDoc && refreshedDoc.path) {
-                const desiredFilename = `${cleanRequestedName}.pdf`;
-                if (refreshedDoc.filename !== desiredFilename) {
-                    const desiredPath = path.join(path.dirname(refreshedDoc.path), desiredFilename);
-                    try {
-                        if (fs.existsSync(refreshedDoc.path) && refreshedDoc.path !== desiredPath) {
-                            fs.renameSync(refreshedDoc.path, desiredPath);
+                if (desiredFilename !== doc.filename && destDir) {
+                    const desiredPath = path.join(destDir, desiredFilename);
+                    const isSharedOld = await isPathSharedByOtherRow(oldPath, doc.id);
+                    if (oldPath && fs.existsSync(oldPath) && oldPath !== desiredPath) {
+                        if (isSharedOld) {
+                            const copied = copyExclusiveFile(destDir, desiredFilename, oldPath);
+                            resolvedFilename = copied.filename;
+                            resolvedPath = copied.outputPath;
+                        } else if (!fs.existsSync(desiredPath)) {
+                            fs.renameSync(oldPath, desiredPath);
+                            resolvedFilename = desiredFilename;
+                            resolvedPath = desiredPath;
+                        } else {
+                            const copied = copyExclusiveFile(destDir, desiredFilename, oldPath);
+                            await safeUnlinkIfUnreferenced(oldPath, doc.id);
+                            resolvedFilename = copied.filename;
+                            resolvedPath = copied.outputPath;
                         }
-                        await new Promise((resolve) => {
-                            db.run("UPDATE documents SET filename = ?, path = ? WHERE id = ?", [desiredFilename, desiredPath, id], () => resolve());
-                        });
-                    } catch (renameErr) {
-                        console.warn('[PUT /:id] No se pudo aplicar nombre personalizado:', renameErr.message);
+                    } else {
+                        resolvedFilename = desiredFilename;
+                        resolvedPath = desiredPath;
                     }
                 }
             }
-        }
 
-        // 5. Propagate synchronized edits across shared_group_id siblings if requested
+            const updatedMd5 = hasReplacementFile
+                ? computeFileMd5Hex(replacementPdfBytes || resolvedPath)
+                : (doc.file_md5 || computeFileMd5Hex(resolvedPath));
+
+            await new Promise((resolve, reject) => {
+                const updateQ = `
+                    UPDATE documents
+                    SET filename = ?, path = ?, storage_path = ?, typology_name = ?, document_date = ?, origen = ?,
+                        metadata_values = ?, expediente_id = ?, organization_id = ?,
+                        trd_series_id = ?, trd_subseries_id = ?, status = ?,
+                        page_count = COALESCE(?::int, page_count),
+                        file_ext = ?, mime_type = ?, file_md5 = COALESCE(?, file_md5),
+                        onbase_verified = CASE WHEN ? = 1 THEN 0 ELSE onbase_verified END,
+                        onbase_doc_id = CASE WHEN ? = 1 THEN NULL ELSE onbase_doc_id END,
+                        onbase_verify_stage = CASE WHEN ? = 1 THEN NULL ELSE onbase_verify_stage END
+                    WHERE id = ?
+                `;
+                db.run(
+                    updateQ,
+                    [
+                        resolvedFilename,
+                        resolvedPath,
+                        resolvedPath,
+                        finalTypology,
+                        document_date || doc.document_date,
+                        origen || doc.origen,
+                        finalMeta,
+                        targetExpId || doc.expediente_id,
+                        updatedOrgId,
+                        updatedSeriesId,
+                        updatedSubseriesId,
+                        finalStatus,
+                        replacementPageCount,
+                        getExt(resolvedFilename) || '.pdf',
+                        getMimeTypeForFilename(resolvedFilename),
+                        updatedMd5,
+                        shouldResetStatus ? 1 : 0,
+                        shouldResetStatus ? 1 : 0,
+                        shouldResetStatus ? 1 : 0,
+                        id
+                    ],
+                    function (err) {
+                        if (err) reject(err);
+                        else resolve();
+                    }
+                );
+            });
+        });
+
+        // 3. Propagate synchronized edits across shared_group_id siblings if requested (never renumber whole expedientes)
         const shouldSyncShared = !isMovingExpediente && doc.shared_group_id && (sync_shared === 'true' || sync_shared === true);
         let syncedSiblings = 0;
         if (shouldSyncShared) {
@@ -1153,10 +1475,13 @@ router.put('/:id', requireAuth, upload.single('file'), async (req, res) => {
             });
             for (const sib of siblings) {
                 try {
-                    if (replacementPdfBytes && sib.path && currentPrimary?.path && fs.existsSync(currentPrimary.path)) {
-                        linkOrCopyFileSync(currentPrimary.path, sib.path);
+                    if (hasReplacementFile && sib.path && currentPrimary?.path && fs.existsSync(currentPrimary.path)) {
+                        const sibShared = await isPathSharedByOtherRow(sib.path, sib.id);
+                        if (!sibShared) {
+                            linkOrCopyFileSync(currentPrimary.path, sib.path);
+                        }
                     }
-                    const sibStatus = (replacementPdfBytes && sib.status === 'Cargado' && reset_status !== 'false') ? 'Pendiente' : sib.status;
+                    const sibStatus = (hasReplacementFile && sib.status === 'Cargado' && reset_status !== 'false') ? 'Pendiente' : sib.status;
                     await new Promise((resolve) => {
                         db.run(
                             `UPDATE documents SET typology_name = ?, document_date = ?, origen = ?, metadata_values = ?, status = ?, page_count = COALESCE(?::int, page_count) WHERE id = ?`,
@@ -1172,9 +1497,6 @@ router.put('/:id', requireAuth, upload.single('file'), async (req, res) => {
                             () => resolve()
                         );
                     });
-                    if (sib.expediente_id && finalTypology !== sib.typology_name) {
-                        await fixExpedienteNames(sib.expediente_id);
-                    }
                     syncedSiblings++;
                 } catch (sibErr) {
                     console.warn(`[PUT /:id sync_shared] Error actualizando hermano ${sib.id}:`, sibErr.message);
@@ -1201,12 +1523,14 @@ router.put('/:id', requireAuth, upload.single('file'), async (req, res) => {
     }
 });
 
-// DELETE /:id - Remove document from DB and delete physical file
+// DELETE /:id - Remove document from DB and safely delete physical file only if unreferenced
 router.delete('/:id', requireAuth, async (req, res) => {
     const { id } = req.params;
 
-    db.get("SELECT * FROM documents WHERE id = ?", [id], async (err, doc) => {
-        if (err) return res.status(500).json({ error: err.message });
+    try {
+        const doc = await new Promise((resolve, reject) => {
+            db.get("SELECT * FROM documents WHERE id = ?", [id], (err, row) => (err ? reject(err) : resolve(row)));
+        });
         if (!doc) return res.status(404).json({ error: 'Documento no encontrado' });
 
         const canDelete = await userCanManageDocOrExp(req.user, doc, null);
@@ -1214,26 +1538,26 @@ router.delete('/:id', requireAuth, async (req, res) => {
             return res.status(403).json({ error: 'No tiene permisos para eliminar este documento.' });
         }
 
-        const filePath = doc.path;
+        await withExpedienteLock(doc.expediente_id, async () => {
+            // 1. Delete from DB first so reference count drops accurately
+            await pgPool.query("DELETE FROM documents WHERE id = $1", [id]);
 
-        // 1. Delete physical file
-        try {
-            if (filePath && fs.existsSync(filePath)) {
-                fs.unlinkSync(filePath);
-                console.log(`[DELETE] Archivo eliminado: ${filePath}`);
-            } else {
-                console.warn(`[DELETE] El archivo no existía físicamente: ${filePath}`);
+            // 2. Delete physical file ONLY if no other document row points to the same path
+            const candidates = Array.from(new Set([doc.path, doc.storage_path].filter(Boolean)));
+            for (const fp of candidates) {
+                const deleted = await safeUnlinkIfUnreferenced(fp, null);
+                if (deleted) {
+                    console.log(`[DELETE] Archivo eliminado: ${fp}`);
+                } else if (fs.existsSync(fp)) {
+                    console.log(`[DELETE] Archivo físico conservado porque otro registro en BD apunta a: ${fp}`);
+                }
             }
-        } catch (fsErr) {
-            console.error("[DELETE] Error eliminando archivo físico:", fsErr);
-        }
-
-        // 2. Delete from DB
-        db.run("DELETE FROM documents WHERE id = ?", [id], function(err) {
-            if (err) return res.status(500).json({ error: err.message });
-            res.json({ success: true, message: 'Documento eliminado correctamente' });
         });
-    });
+
+        res.json({ success: true, message: 'Documento eliminado correctamente' });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
 });
 
 // GET /stats/summary - Summary for Dashboard (legado, mantener compatibilidad)
@@ -1250,85 +1574,354 @@ router.get('/stats/summary', (req, res) => {
     });
 });
 
-// GET /stats/dashboard - Estadísticas completas para el Dashboard
-router.get('/stats/dashboard', requireAuth, (req, res) => {
+// GET /stats/dashboard - Estadísticas completas para el Dashboard (con soporte Supervisor y desglose por Ficha/Serie)
+router.get('/stats/dashboard', requireAuth, async (req, res) => {
     const user = req.user;
     if (!user) return res.status(401).json({ error: 'No autenticado' });
 
+    const { pool: pgPool } = require('../database_pg');
     const isSuperOrAdmin = user.role === 'admin' || user.role === 'superadmin';
 
-    // Función auxiliar para obtener las estadísticas de expedientes asignados a un usuario
-    const getAssignedStats = (userId) => {
-        return new Promise((resolve, reject) => {
-            const query = `
-                SELECT
-                    COUNT(DISTINCT e.id) AS total_expedientes,
-                    COUNT(DISTINCT CASE WHEN d.id IS NOT NULL THEN e.id END) AS expedientes_con_docs,
-                    COUNT(DISTINCT CASE WHEN d.id IS NULL THEN e.id END) AS expedientes_sin_docs,
-                    COUNT(CASE WHEN d.status = 'Pendiente' THEN 1 END) AS docs_pendientes,
-                    COUNT(CASE WHEN (d.user_id = ? OR ea.user_id = ?) AND DATE(d.created_at) = CURRENT_DATE THEN 1 END) AS docs_cargados_hoy,
-                    COUNT(CASE WHEN d.user_id = ? THEN 1 WHEN d.user_id IS NULL AND d.id IS NOT NULL THEN 1 END) AS docs_cargados_total,
-                    COUNT(d.id) AS total_docs
-                FROM expediente_assignments ea
-                JOIN expedientes e ON e.id = ea.expediente_id
-                LEFT JOIN documents d ON d.expediente_id = e.id
-                WHERE ea.user_id = ?
-            `;
-            db.get(query, [userId, userId, userId, userId], (err, row) => {
-                if (err) reject(err);
-                else resolve(row || {
-                    total_expedientes: 0, expedientes_con_docs: 0,
-                    expedientes_sin_docs: 0, docs_pendientes: 0,
-                    docs_cargados_hoy: 0, docs_cargados_total: 0, total_docs: 0
-                });
-            });
-        });
+    const getAssignedStats = async (userId) => {
+        const res = await pgPool.query(`
+            WITH exp_docs AS (
+                SELECT d.expediente_id,
+                       COUNT(*)::int AS total_docs,
+                       COUNT(*) FILTER (WHERE d.status = 'Pendiente')::int AS docs_pend,
+                       COUNT(*) FILTER (WHERE DATE(d.created_at) = CURRENT_DATE)::int AS docs_hoy,
+                       COUNT(*) FILTER (WHERE d.user_id = $1 OR (d.user_id IS NULL AND d.id IS NOT NULL))::int AS docs_cargados
+                FROM documents d
+                JOIN expediente_assignments ea ON ea.expediente_id = d.expediente_id AND ea.user_id = $1
+                GROUP BY d.expediente_id
+            )
+            SELECT
+                COUNT(DISTINCT ea.expediente_id)::int AS total_expedientes,
+                COUNT(DISTINCT CASE WHEN COALESCE(ed.total_docs, 0) > 0 THEN ea.expediente_id END)::int AS expedientes_con_docs,
+                COUNT(DISTINCT CASE WHEN COALESCE(ed.total_docs, 0) = 0 THEN ea.expediente_id END)::int AS expedientes_sin_docs,
+                COALESCE(SUM(COALESCE(ed.docs_pend, 0)), 0)::int AS docs_pendientes,
+                COALESCE(SUM(COALESCE(ed.docs_hoy, 0)), 0)::int AS docs_cargados_hoy,
+                COALESCE(SUM(COALESCE(ed.docs_cargados, 0)), 0)::int AS docs_cargados_total,
+                COALESCE(SUM(COALESCE(ed.total_docs, 0)), 0)::int AS total_docs
+            FROM expediente_assignments ea
+            JOIN expedientes e_valid ON e_valid.id = ea.expediente_id
+            LEFT JOIN exp_docs ed ON ed.expediente_id = ea.expediente_id
+            WHERE ea.user_id = $1
+        `, [userId]);
+        return res.rows[0] || {
+            total_expedientes: 0, expedientes_con_docs: 0,
+            expedientes_sin_docs: 0, docs_pendientes: 0,
+            docs_cargados_hoy: 0, docs_cargados_total: 0, total_docs: 0
+        };
     };
 
-    if (isSuperOrAdmin) {
-        // Para admin/superadmin: stats globales de TODOS los expedientes
-        const globalQuery = `
-            SELECT
-                (SELECT COUNT(*) FROM expedientes) AS total_expedientes,
-                (SELECT COUNT(DISTINCT e.id) 
-                 FROM expedientes e 
-                 INNER JOIN documents d ON d.expediente_id = e.id
-                ) AS expedientes_con_docs,
-                (SELECT COUNT(DISTINCT e.id) 
-                 FROM expedientes e 
-                 LEFT JOIN documents d ON d.expediente_id = e.id
-                 WHERE d.id IS NULL
-                ) AS expedientes_sin_docs,
-                (SELECT COUNT(*) FROM documents WHERE status = 'Pendiente') AS docs_pendientes,
-                (SELECT COUNT(*) FROM documents WHERE DATE(created_at) = CURRENT_DATE) AS docs_cargados_hoy,
-                (SELECT COUNT(*) FROM documents WHERE status = 'Cargado') AS docs_cargados_total,
-                (SELECT COUNT(*) FROM documents) AS total_docs
-        `;
-        db.get(globalQuery, [], async (err, globalRow) => {
-            if (err) return res.status(500).json({ error: err.message });
-            try {
-                const assignedRow = await getAssignedStats(user.id);
-                res.json({
-                    data: globalRow || {},
-                    assigned: assignedRow,
-                    scope: 'global'
-                });
-            } catch (assignedErr) {
-                res.status(500).json({ error: assignedErr.message });
-            }
-        });
-    } else {
-        // Para usuarios normales: stats de expedientes asignados
-        getAssignedStats(user.id)
-            .then(assignedRow => {
-                res.json({
-                    data: assignedRow,
-                    scope: 'assigned'
-                });
-            })
-            .catch(err => {
-                res.status(500).json({ error: err.message });
+    const getTrdAuthorizedStats = async (userId) => {
+        const permCheck = await pgPool.query(`
+            SELECT p.series_id, p.subseries_id,
+                   COALESCE(sub.subseries_code, ser.series_code) AS trd_code,
+                   (
+                       SELECT COUNT(*)::int
+                       FROM expediente_assignments ea
+                       JOIN expedientes e2 ON e2.id = ea.expediente_id
+                       LEFT JOIN trd_subseries sub2 ON (e2.subserie = sub2.subseries_code OR e2.subserie LIKE '%-' || sub2.subseries_code)
+                       LEFT JOIN trd_series ser2 ON (e2.subserie = ser2.series_code OR e2.subserie LIKE '%-' || ser2.series_code OR sub2.series_id = ser2.id)
+                       WHERE ea.user_id = $1
+                         AND ((p.subseries_id IS NOT NULL AND sub2.id = p.subseries_id)
+                           OR (p.series_id IS NOT NULL AND ser2.id = p.series_id))
+                   ) AS ea_in_trd
+            FROM user_trd_permissions p
+            LEFT JOIN trd_subseries sub ON sub.id = p.subseries_id
+            LEFT JOIN trd_series ser ON ser.id = p.series_id
+            WHERE p.user_id = $1 AND p.can_view = 1
+        `, [userId]);
+
+        const perms = permCheck.rows || [];
+        if (perms.length === 0) {
+            return { hasTrdPerms: false, hasSeriesWideTrd: false, stats: null, seriesBreakdown: [] };
+        }
+
+        const seriesIds = perms.map(p => Number(p.series_id)).filter(Boolean);
+        const subseriesIds = perms.map(p => Number(p.subseries_id)).filter(Boolean);
+        const paramSeries = seriesIds.length > 0 ? seriesIds : [-1];
+        const paramSubseries = subseriesIds.length > 0 ? subseriesIds : [-1];
+        const hasSeriesWideTrd = perms.some(p => Number(p.ea_in_trd || 0) < 5);
+
+        const [statsRes, breakdownRes] = await Promise.all([
+            pgPool.query(`
+                WITH auth_exps AS (
+                    SELECT ea.expediente_id AS id
+                    FROM expediente_assignments ea
+                    WHERE ea.user_id = $1
+                    UNION
+                    SELECT e.id
+                    FROM expedientes e
+                    LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
+                    LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
+                    WHERE ser.id = ANY($2::int[]) OR sub.id = ANY($3::int[])
+                ),
+                exp_docs AS (
+                    SELECT d.expediente_id,
+                           COUNT(*)::int AS total_docs,
+                           COUNT(*) FILTER (WHERE d.status = 'Pendiente')::int AS docs_pend,
+                           COUNT(*) FILTER (WHERE DATE(d.created_at) = CURRENT_DATE)::int AS docs_hoy,
+                           COUNT(*) FILTER (WHERE d.status = 'Cargado')::int AS docs_cargados
+                    FROM documents d
+                    JOIN auth_exps ae ON ae.id = d.expediente_id
+                    GROUP BY d.expediente_id
+                )
+                SELECT
+                    COUNT(ae.id)::int AS total_expedientes,
+                    COUNT(ae.id) FILTER (WHERE COALESCE(ed.total_docs, 0) > 0)::int AS expedientes_con_docs,
+                    COUNT(ae.id) FILTER (WHERE COALESCE(ed.total_docs, 0) = 0)::int AS expedientes_sin_docs,
+                    COALESCE(SUM(COALESCE(ed.docs_pend, 0)), 0)::int AS docs_pendientes,
+                    COALESCE(SUM(COALESCE(ed.docs_hoy, 0)), 0)::int AS docs_cargados_hoy,
+                    COALESCE(SUM(COALESCE(ed.docs_cargados, 0)), 0)::int AS docs_cargados_total,
+                    COALESCE(SUM(COALESCE(ed.total_docs, 0)), 0)::int AS total_docs
+                FROM auth_exps ae
+                LEFT JOIN exp_docs ed ON ed.expediente_id = ae.id
+            `, [userId, paramSeries, paramSubseries]),
+            pgPool.query(`
+                WITH auth_exps AS (
+                    SELECT ea.expediente_id AS id
+                    FROM expediente_assignments ea
+                    WHERE ea.user_id = $1
+                    UNION
+                    SELECT e.id
+                    FROM expedientes e
+                    LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
+                    LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
+                    WHERE ser.id = ANY($2::int[]) OR sub.id = ANY($3::int[])
+                ),
+                exp_docs AS (
+                    SELECT d.expediente_id,
+                           COUNT(*)::int AS total_docs,
+                           COUNT(*) FILTER (WHERE d.status = 'Cargado')::int AS docs_aes
+                    FROM documents d
+                    JOIN auth_exps ae ON ae.id = d.expediente_id
+                    GROUP BY d.expediente_id
+                )
+                SELECT
+                    COALESCE(NULLIF(TRIM(sub.subseries_code), ''), NULLIF(TRIM(ser.series_code), ''), NULLIF(TRIM(e.subserie), ''), 'SIN_TRD') AS grupo_codigo,
+                    COALESCE(NULLIF(TRIM(sub.subseries_name), ''), NULLIF(TRIM(ser.series_name), ''), e.subserie) AS grupo_nombre,
+                    e.subserie,
+                    COUNT(DISTINCT e.id)::int AS total_expedientes,
+                    COUNT(DISTINCT CASE WHEN COALESCE(ed.total_docs, 0) > 0 THEN e.id END)::int AS expedientes_con_docs,
+                    COUNT(DISTINCT CASE WHEN COALESCE(ed.total_docs, 0) = 0 THEN e.id END)::int AS expedientes_sin_docs,
+                    COALESCE(SUM(COALESCE(ed.total_docs, 0)), 0)::int AS total_docs,
+                    COALESCE(SUM(COALESCE(ed.docs_aes, 0)), 0)::int AS docs_aes,
+                    ROUND(
+                        CASE WHEN COUNT(DISTINCT e.id) > 0
+                             THEN COUNT(DISTINCT CASE WHEN COALESCE(ed.total_docs, 0) > 0 THEN e.id END)::numeric / COUNT(DISTINCT e.id) * 100
+                             ELSE 0
+                        END, 1
+                    ) AS porcentaje
+                FROM auth_exps ae
+                JOIN expedientes e ON e.id = ae.id
+                LEFT JOIN exp_docs ed ON ed.expediente_id = e.id
+                LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
+                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+                GROUP BY 1, 2, e.subserie
+                ORDER BY total_expedientes DESC, grupo_codigo ASC
+            `, [userId, paramSeries, paramSubseries])
+        ]);
+
+        return {
+            hasTrdPerms: true,
+            hasSeriesWideTrd,
+            stats: statsRes.rows[0] || null,
+            seriesBreakdown: breakdownRes.rows || []
+        };
+    };
+
+    const getUserMetaAndBreakdown = async (userId) => {
+        const [uRes, fichaRes] = await Promise.all([
+            pgPool.query(`
+                SELECT u.id, u.full_name, u.document_no, u.area, u.position, u.role,
+                       u.supervisor_id, COALESCE(u.is_supervisor, 0) AS is_supervisor, u.contract_number,
+                       sup.full_name AS supervisor_name, sup.position AS supervisor_position, sup.document_no AS supervisor_document_no
+                FROM users u
+                LEFT JOIN users sup ON sup.id = u.supervisor_id
+                WHERE u.id = $1 LIMIT 1
+            `, [userId]),
+            pgPool.query(`
+                WITH exp_docs AS (
+                    SELECT expediente_id,
+                           COUNT(*)::int AS total_docs,
+                           COUNT(*) FILTER (WHERE status = 'Cargado')::int AS docs_aes
+                    FROM documents
+                    WHERE expediente_id IS NOT NULL
+                    GROUP BY expediente_id
+                )
+                SELECT
+                    COALESCE(
+                        NULLIF(TRIM((e.metadata_values::jsonb)->>'valor4'), ''),
+                        NULLIF(TRIM(e.subserie), ''),
+                        'SIN CLASIFICAR'
+                    ) AS grupo_codigo,
+                    COALESCE(
+                        NULLIF(TRIM((e.metadata_values::jsonb)->>'valor3'), ''),
+                        NULLIF(TRIM(sub.subseries_name), ''),
+                        NULLIF(TRIM(ser.series_name), ''),
+                        e.subserie
+                    ) AS grupo_nombre,
+                    e.subserie,
+                    COUNT(DISTINCT e.id)::int AS total_expedientes,
+                    COUNT(DISTINCT CASE WHEN COALESCE(ed.total_docs, 0) > 0 THEN e.id END)::int AS expedientes_con_docs,
+                    COUNT(DISTINCT CASE WHEN COALESCE(ed.total_docs, 0) = 0 THEN e.id END)::int AS expedientes_sin_docs,
+                    COALESCE(SUM(COALESCE(ed.total_docs, 0)), 0)::int AS total_docs,
+                    COALESCE(SUM(COALESCE(ed.docs_aes, 0)), 0)::int AS docs_aes,
+                    ROUND(
+                        CASE WHEN COUNT(DISTINCT e.id) > 0
+                             THEN COUNT(DISTINCT CASE WHEN COALESCE(ed.total_docs, 0) > 0 THEN e.id END)::numeric / COUNT(DISTINCT e.id) * 100
+                             ELSE 0
+                        END, 1
+                    ) AS porcentaje
+                FROM expediente_assignments ea
+                JOIN expedientes e ON e.id = ea.expediente_id
+                LEFT JOIN exp_docs ed ON ed.expediente_id = e.id
+                LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
+                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+                WHERE ea.user_id = $1
+                GROUP BY 1, 2, e.subserie
+                ORDER BY total_expedientes DESC, grupo_codigo ASC
+            `, [userId])
+        ]);
+
+        const userMeta = uRes.rows[0] || {};
+        let supervisedTeam = null;
+
+        const supCheck = await pgPool.query(
+            'SELECT COUNT(*)::int AS cnt FROM users WHERE supervisor_id = $1 AND is_active = 1',
+            [userId]
+        );
+        const hasSupervised = (supCheck.rows[0]?.cnt || 0) > 0 || Number(userMeta.is_supervisor) === 1;
+
+        if (hasSupervised) {
+            const teamRes = await pgPool.query(`
+                WITH exp_docs AS (
+                    SELECT expediente_id,
+                           COUNT(*)::int AS total_docs,
+                           COUNT(*) FILTER (WHERE status = 'Pending' OR status = 'Pendiente')::int AS docs_pend,
+                           COUNT(*) FILTER (WHERE status = 'Cargado')::int AS docs_aes,
+                           COUNT(*) FILTER (WHERE DATE(created_at) = CURRENT_DATE)::int AS docs_hoy
+                    FROM documents
+                    WHERE expediente_id IS NOT NULL
+                    GROUP BY expediente_id
+                )
+                SELECT
+                    u.id AS user_id,
+                    u.full_name,
+                    u.document_no,
+                    u.position,
+                    u.contract_number,
+                    COUNT(DISTINCT ea.expediente_id)::int AS total_expedientes,
+                    COUNT(DISTINCT CASE WHEN COALESCE(ed.total_docs, 0) > 0 THEN ea.expediente_id END)::int AS expedientes_con_docs,
+                    COUNT(DISTINCT CASE WHEN ea.expediente_id IS NOT NULL AND COALESCE(ed.total_docs, 0) = 0 THEN ea.expediente_id END)::int AS expedientes_sin_docs,
+                    COALESCE(SUM(COALESCE(ed.total_docs, 0)), 0)::int AS total_docs,
+                    COALESCE(SUM(COALESCE(ed.docs_pend, 0)), 0)::int AS docs_pendientes,
+                    COALESCE(SUM(COALESCE(ed.docs_hoy, 0)), 0)::int AS docs_cargados_hoy,
+                    COALESCE(SUM(COALESCE(ed.docs_aes, 0)), 0)::int AS docs_cargados_total,
+                    ROUND(
+                        CASE WHEN COUNT(DISTINCT ea.expediente_id) > 0
+                             THEN COUNT(DISTINCT CASE WHEN COALESCE(ed.total_docs, 0) > 0 THEN ea.expediente_id END)::numeric / COUNT(DISTINCT ea.expediente_id) * 100
+                             ELSE 0
+                        END, 1
+                    ) AS porcentaje
+                FROM users u
+                LEFT JOIN expediente_assignments ea ON ea.user_id = u.id
+                LEFT JOIN exp_docs ed ON ed.expediente_id = ea.expediente_id
+                WHERE u.supervisor_id = $1 AND u.is_active = 1
+                GROUP BY u.id, u.full_name, u.document_no, u.position, u.contract_number
+                ORDER BY total_expedientes DESC, u.full_name ASC
+            `, [userId]);
+
+            const contractors = teamRes.rows || [];
+            const summary = contractors.reduce((acc, c) => {
+                acc.total_contratistas += 1;
+                if (c.total_expedientes > 0) acc.contratistas_con_asignacion += 1;
+                acc.total_expedientes += Number(c.total_expedientes || 0);
+                acc.expedientes_con_docs += Number(c.expedientes_con_docs || 0);
+                acc.expedientes_sin_docs += Number(c.expedientes_sin_docs || 0);
+                acc.total_docs += Number(c.total_docs || 0);
+                acc.docs_pendientes += Number(c.docs_pendientes || 0);
+                acc.docs_cargados_hoy += Number(c.docs_cargados_hoy || 0);
+                acc.docs_cargados_total += Number(c.docs_cargados_total || 0);
+                return acc;
+            }, {
+                total_contratistas: 0,
+                contratistas_con_asignacion: 0,
+                total_expedientes: 0,
+                expedientes_con_docs: 0,
+                expedientes_sin_docs: 0,
+                total_docs: 0,
+                docs_pendientes: 0,
+                docs_cargados_hoy: 0,
+                docs_cargados_total: 0
             });
+            summary.porcentaje = summary.total_expedientes > 0
+                ? Number(((summary.expedientes_con_docs / summary.total_expedientes) * 100).toFixed(1))
+                : 0;
+            supervisedTeam = { summary, contractors };
+        }
+
+        return {
+            userMeta: { ...userMeta, is_supervisor: hasSupervised ? 1 : 0 },
+            fichaBreakdown: fichaRes.rows || [],
+            supervisedTeam
+        };
+    };
+
+    try {
+        const extra = await getUserMetaAndBreakdown(user.id);
+        if (isSuperOrAdmin) {
+            const globalQuery = `
+                SELECT
+                    (SELECT COUNT(*) FROM expedientes) AS total_expedientes,
+                    (SELECT COUNT(DISTINCT e.id) 
+                     FROM expedientes e 
+                     INNER JOIN documents d ON d.expediente_id = e.id
+                    ) AS expedientes_con_docs,
+                    (SELECT COUNT(DISTINCT e.id) 
+                     FROM expedientes e 
+                     LEFT JOIN documents d ON d.expediente_id = e.id
+                     WHERE d.id IS NULL
+                    ) AS expedientes_sin_docs,
+                    (SELECT COUNT(*) FROM documents WHERE status = 'Pendiente') AS docs_pendientes,
+                    (SELECT COUNT(*) FROM documents WHERE DATE(created_at) = CURRENT_DATE) AS docs_cargados_hoy,
+                    (SELECT COUNT(*) FROM documents WHERE status = 'Cargado') AS docs_cargados_total,
+                    (SELECT COUNT(*) FROM documents) AS total_docs
+            `;
+            const globalRes = await pgPool.query(globalQuery);
+            const assignedRow = await getAssignedStats(user.id);
+            return res.json({
+                data: globalRes.rows[0] || {},
+                assigned: assignedRow,
+                user_meta: extra.userMeta,
+                ficha_breakdown: extra.fichaBreakdown,
+                supervised_team: extra.supervisedTeam,
+                scope: 'global'
+            });
+        } else {
+            const [assignedRow, trdInfo] = await Promise.all([
+                getAssignedStats(user.id),
+                getTrdAuthorizedStats(user.id)
+            ]);
+            const useTrdByDefault = Boolean(trdInfo.hasSeriesWideTrd && trdInfo.stats);
+            return res.json({
+                data: useTrdByDefault ? trdInfo.stats : assignedRow,
+                assigned: assignedRow,
+                trd_authorized: trdInfo.stats || assignedRow,
+                has_trd_series: Boolean(trdInfo.hasTrdPerms),
+                has_series_wide_trd: Boolean(trdInfo.hasSeriesWideTrd),
+                trd_series_breakdown: trdInfo.seriesBreakdown || [],
+                user_meta: extra.userMeta,
+                ficha_breakdown: (useTrdByDefault && trdInfo.seriesBreakdown.length > 0) ? trdInfo.seriesBreakdown : extra.fichaBreakdown,
+                supervised_team: extra.supervisedTeam,
+                scope: useTrdByDefault ? 'trd_series' : 'assigned'
+            });
+        }
+    } catch (err) {
+        console.error('[GET /stats/dashboard] Error:', err);
+        return res.status(500).json({ error: err.message });
     }
 });
 
@@ -1372,11 +1965,19 @@ router.get('/file/:id', async (req, res) => {
             }
         }
 
-        // Helper para servir el archivo
+        // Helper para servir cualquier formato con su MIME real y nombre UTF-8 seguro
         const serveFile = (filePath, source) => {
-            console.log(`[file/:id] ✅ Sirviendo desde ${source}: ${filePath}`);
-            res.setHeader('Content-Type', 'application/pdf');
-            res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+            const effectiveName = filename || path.basename(filePath);
+            const detectedMime = getMimeTypeForFilename(effectiveName);
+            const forceDownload = req.query.download === '1' || req.query.download === 'true';
+            const dispMode = forceDownload ? 'attachment' : 'inline';
+            const asciiFallback = String(effectiveName)
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^\x20-\x7E]/g, '_')
+                .replace(/["\\]/g, '_');
+            console.log(`[file/:id] ✅ Sirviendo (${detectedMime}) desde ${source}: ${filePath}`);
+            res.setHeader('Content-Type', detectedMime);
+            res.setHeader('Content-Disposition', `${dispMode}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(effectiveName)}`);
             res.sendFile(filePath, { root: '/' }, (sendErr) => {
                 if (sendErr && !res.headersSent) {
                     console.error('[file/:id] Error al enviar archivo:', sendErr.message);
@@ -1428,6 +2029,62 @@ router.get('/file/:id', async (req, res) => {
             primaryPath
         });
     });
+});
+
+
+// GET /preview/:id - Rich in-page preview JSON for Word, Excel, PowerPoint, Email, ZIP, Text, Media
+router.get('/preview/:id', async (req, res) => {
+    try {
+        const doc = await new Promise((resolve, reject) => {
+            db.get('SELECT id, path, filename FROM documents WHERE id = ?', [req.params.id], (err, row) => (err ? reject(err) : resolve(row)));
+        });
+        if (!doc) return res.status(404).json({ error: 'Documento no encontrado.' });
+        const physPath = await resolveExistingPhysicalFile(doc);
+        if (!physPath || !fs.existsSync(physPath)) {
+            return res.status(404).json({ error: 'El archivo físico no está disponible en el almacenamiento.' });
+        }
+        const payload = await buildRichPreview(physPath, doc.filename || path.basename(physPath));
+        return res.json(payload);
+    } catch (e) {
+        console.error('[GET /preview/:id] Error:', e);
+        return res.status(500).json({ error: 'No se pudo generar la vista previa: ' + e.message });
+    }
+});
+
+// POST /preview-staged - Rich in-page preview JSON for an attached local file before saving
+router.post('/preview-staged', upload.single('file'), async (req, res) => {
+    const tempPath = req.file?.path;
+    try {
+        if (!tempPath || !fs.existsSync(tempPath)) {
+            return res.status(400).json({ error: 'No se recibió archivo para vista previa.' });
+        }
+        const payload = await buildRichPreview(tempPath, req.file.originalname);
+        return res.json(payload);
+    } catch (e) {
+        console.error('[POST /preview-staged] Error:', e);
+        return res.status(500).json({ error: 'No se pudo generar la vista previa del archivo adjunto: ' + e.message });
+    } finally {
+        if (tempPath && fs.existsSync(tempPath)) {
+            try { fs.unlinkSync(tempPath); } catch (_) {}
+        }
+    }
+});
+
+// POST /preview-tiff - Render first page of an attached TIFF into PNG for browser preview
+router.post('/preview-tiff', multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } }).single('file'), async (req, res) => {
+    try {
+        if (!req.file?.buffer) return res.status(400).json({ error: 'No se recibió archivo.' });
+        const sharpLib = require('sharp');
+        const pngBuf = await sharpLib(req.file.buffer, { page: 0, limitInputPixels: false })
+            .flatten({ background: '#ffffff' })
+            .rotate()
+            .png()
+            .toBuffer();
+        res.setHeader('Content-Type', 'image/png');
+        return res.send(pngBuf);
+    } catch (e) {
+        return res.status(500).json({ error: 'No se pudo convertir imagen TIFF para vista previa: ' + e.message });
+    }
 });
 
 // POST /merge-upload - Merge multiple files into one PDF and save
@@ -1601,144 +2258,75 @@ router.post('/merge-upload', requireAuth, upload.array('files'), async (req, res
         const mergedPdf = await PDFDocument.create();
 
         for (const file of req.files) {
-            const fileBytes = fs.readFileSync(file.path);
-            let pagePdfDoc;
-
-            const ext = path.extname(file.originalname).toLowerCase().trim();
-            const imageExtensions = ['.jpg', '.jpeg', '.png', '.tif', '.tiff'];
-
-            if (imageExtensions.includes(ext)) {
-                const pdfDocTemp = await PDFDocument.create();
-                if (ext === '.tif' || ext === '.tiff') {
-                    const metadata = await sharp(file.path).metadata();
-                    const pages = metadata.pages || 1;
-                    for (let i = 0; i < pages; i++) {
-                        const pageBuffer = await sharp(file.path, { page: i }).jpeg().toBuffer();
-                        const image = await pdfDocTemp.embedJpg(pageBuffer);
-                        const pdfPage = pdfDocTemp.addPage([image.width, image.height]);
-                        pdfPage.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
-                    }
-                } else {
-                    const image = ext === '.png' ? await pdfDocTemp.embedPng(fileBytes) : await pdfDocTemp.embedJpg(fileBytes);
-                    const page = pdfDocTemp.addPage([image.width, image.height]);
-                    page.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
-                }
-                const tempPdfBytes = await pdfDocTemp.save();
-                pagePdfDoc = await PDFDocument.load(tempPdfBytes, { ignoreEncryption: true });
-            } else {
-                pagePdfDoc = await PDFDocument.load(fileBytes, { ignoreEncryption: true });
-            }
-
+            assertSafeExtension(file.originalname);
+            const { buffer: partPdfBuf } = await convertFileToPdfBuffer(file.path, file.originalname);
+            const pagePdfDoc = await PDFDocument.load(partPdfBuf, { ignoreEncryption: true });
             const copiedPages = await mergedPdf.copyPages(pagePdfDoc, pagePdfDoc.getPageIndices());
             copiedPages.forEach((page) => mergedPdf.addPage(page));
         }
 
-        // 5. GENERATE FILENAME
-        const getTypologyOrderMap = async (seriesId, subseriesId) => {
-            return new Promise((resolve) => {
-                let q, params;
-                if (subseriesId) {
-                    q = "SELECT typology_name FROM trd_typologies WHERE subseries_id = ? ORDER BY id ASC";
-                    params = [subseriesId];
-                } else if (seriesId) {
-                    q = "SELECT typology_name FROM trd_typologies WHERE series_id = ? ORDER BY id ASC";
-                    params = [seriesId];
-                } else {
-                    return resolve({});
-                }
-                db.all(q, params, (err, rows) => {
-                    const map = {};
-                    if (!err && rows) {
-                        rows.forEach((r, idx) => {
-                            const normalized = r.typology_name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
-                            map[normalized] = idx + 1;
-                        });
-                    }
-                    resolve(map);
-                });
-            });
-        };
-
-        const typologyOrderMap = await getTypologyOrderMap(trdInfo?.series_id, trdInfo?.id);
-
-        const getTypologyCountMap = () => {
-            return new Promise((resolve) => {
-                const countQ = "SELECT typology_name, COUNT(id) as total FROM documents WHERE expediente_id = ? GROUP BY typology_name";
-                db.all(countQ, [expediente.id], (err, rows) => {
-                    const map = {};
-                    if (!err && rows) {
-                        rows.forEach(r => map[r.typology_name] = r.total);
-                    }
-                    resolve(map);
-                });
-            });
-        };
-        const typologyCounts = await getTypologyCountMap();
-        typologyCounts[typology_name] = (typologyCounts[typology_name] || 0) + 1;
-
-        const generateFilename = (typName, currentDocIndex, customName = null) => {
-            if (customName && String(customName).trim() !== '') {
-                let cleanCustom = String(customName).replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*]/g, '').trim();
-                if (cleanCustom) {
-                    return `${cleanCustom}.pdf`;
-                }
-            }
-            const safeName = typName.replace(/[^a-zA-Z0-9\s-_]/g, '').trim();
-            const normalizedTypName = typName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
-            const trdOrder = typologyOrderMap[normalizedTypName] || 99;
-            const paddedOrder = String(trdOrder).padStart(2, '0');
-            
-            if (currentDocIndex > 1) {
-                return `${paddedOrder}_${safeName}_${currentDocIndex}.pdf`;
-            }
-            return `${paddedOrder}_${safeName}.pdf`;
-        };
-
-        const filename = generateFilename(typology_name, typologyCounts[typology_name], req.body.custom_filename);
-        const outputPath = path.join(expDir, filename);
-
+        // 5. GENERATE FILENAME & SAVE EXCLUSIVELY WITH PER-EXPEDIENTE LOCK
+        const typologyOrderMap = await getTypologyOrderMapForIds(trdInfo?.series_id, trdInfo?.id);
         const pdfBytes = await mergedPdf.save();
-        fs.writeFileSync(outputPath, pdfBytes);
-
-        if (backupExpDir) {
-            try {
-                const backupFilePath = path.join(backupExpDir, filename);
-                fs.writeFileSync(backupFilePath, pdfBytes);
-            } catch (e) {
-                console.error("[BACKUP] Error guardando copia de seguridad:", e);
-            }
-        }
-
-        // 6. SAVE RECORD TO DB
         const mergedPageCount = mergedPdf.getPageCount();
-        const saveToDb = (filename, filePath, typologyName, descriptionText = null) => {
-            return new Promise((resolve, reject) => {
+        const mergedMd5 = computeFileMd5Hex(pdfBytes);
+
+        let filename = '';
+        let outputPath = '';
+
+        await withExpedienteLock(expediente.id, async () => {
+            const plannedName = await allocateUniqueFilename({
+                expedienteId: expediente.id,
+                expDir,
+                typName: typology_name,
+                customName: req.body.custom_filename,
+                ext: '.pdf',
+                typologyOrderMap
+            });
+            const written = writeExclusiveBuffer(expDir, plannedName, pdfBytes);
+            filename = written.filename;
+            outputPath = written.outputPath;
+
+            if (backupExpDir) {
+                try {
+                    const backupFilePath = path.join(backupExpDir, filename);
+                    fs.writeFileSync(backupFilePath, pdfBytes);
+                } catch (e) {
+                    console.error("[BACKUP] Error guardando copia de seguridad:", e);
+                }
+            }
+
+            await new Promise((resolve, reject) => {
                 const query = `INSERT INTO documents (
                     organization_id, trd_series_id, trd_subseries_id, expediente_id,
-                    filename, path, typology_name, document_date, origen, metadata_values, user_id, page_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-                
+                    filename, path, storage_path, typology_name, document_date, origen, metadata_values,
+                    user_id, page_count, file_ext, mime_type, file_size, file_md5
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
                 db.run(query, [
                     trdInfo?.dependency_id || null,
                     trdInfo?.series_id || null,
                     trdInfo?.id || null, // subseries_id
                     expediente.id || null,
                     filename,
-                    filePath,
-                    typologyName,
+                    outputPath,
+                    outputPath,
+                    typology_name,
                     req.body.document_date || new Date().toISOString(),
                     origen,
-                    descriptionText ? JSON.stringify({ description: descriptionText }) : null,
+                    description ? JSON.stringify({ description }) : null,
                     req.user?.id || null,
-                    mergedPageCount
+                    mergedPageCount,
+                    '.pdf',
+                    'application/pdf',
+                    pdfBytes.length,
+                    mergedMd5
                 ], function(err) {
                     if (err) reject(err);
                     else resolve(this.lastID);
                 });
             });
-        };
-
-        await saveToDb(filename, outputPath, typology_name, description);
+        });
 
         // 7. CLEAN UP TEMP FILES
         for (const file of req.files) {
@@ -1931,47 +2519,62 @@ router.post('/:id/share', requireAuth, async (req, res) => {
                 continue;
             }
 
-            const targetDirs = await resolveTargetDirsForExpediente(expId, effectiveTypology);
-            const tempName = `shared_${Date.now()}_${expId}_${path.basename(doc.filename || 'documento.pdf')}`;
-            const targetPath = path.join(targetDirs.expDir, tempName);
-            linkOrCopyFileSync(physicalSourcePath, targetPath);
+            await withExpedienteLock(expId, async () => {
+                const targetDirs = await resolveTargetDirsForExpediente(expId, effectiveTypology);
+                const orderMap = await getTypologyOrderMapForIds(targetDirs.trdInfo?.series_id, targetDirs.trdInfo?.id);
+                const docExt = getExt(doc.filename) || getExt(physicalSourcePath) || '.pdf';
+                const plannedName = await allocateUniqueFilename({
+                    expedienteId: expId,
+                    expDir: targetDirs.expDir,
+                    typName: effectiveTypology,
+                    customName: null,
+                    ext: docExt,
+                    typologyOrderMap: orderMap
+                });
+                const copied = copyExclusiveFile(targetDirs.expDir, plannedName, physicalSourcePath);
 
-            if (targetDirs.backupExpDir) {
-                try { linkOrCopyFileSync(physicalSourcePath, path.join(targetDirs.backupExpDir, tempName)); } catch (_) {}
-            }
+                if (targetDirs.backupExpDir) {
+                    try { fs.copyFileSync(physicalSourcePath, path.join(targetDirs.backupExpDir, copied.filename)); } catch (_) {}
+                }
 
-            const ins = await pgPool.query(
-                `INSERT INTO documents (
-                    organization_id, trd_series_id, trd_subseries_id, expediente_id,
-                    filename, path, typology_name, document_date, origen, metadata_values,
-                    user_id, status, shared_group_id, source_document_id, page_count
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'Pendiente',$12,$13,$14)
-                RETURNING id`,
-                [
-                    targetDirs.trdInfo?.dependency_id || doc.organization_id || null,
-                    targetDirs.trdInfo?.series_id || doc.trd_series_id || null,
-                    targetDirs.trdInfo?.id || doc.trd_subseries_id || null,
-                    expId,
-                    tempName,
-                    targetPath,
-                    effectiveTypology,
-                    doc.document_date || new Date().toISOString(),
-                    doc.origen || 'ELECTRONICO',
-                    doc.metadata_values || null,
-                    req.user?.id || doc.user_id || null,
-                    sharedGroupId,
-                    rootSourceDocId,
-                    doc.page_count || null
-                ]
-            );
-            const newDocId = ins.rows[0].id;
-            await fixExpedienteNames(expId);
+                const statSz = fs.existsSync(copied.outputPath) ? fs.statSync(copied.outputPath).size : (doc.file_size || null);
+                const sharedMd5 = doc.file_md5 || computeFileMd5Hex(copied.outputPath);
+                const ins = await pgPool.query(
+                    `INSERT INTO documents (
+                        organization_id, trd_series_id, trd_subseries_id, expediente_id,
+                        filename, path, storage_path, typology_name, document_date, origen, metadata_values,
+                        user_id, status, shared_group_id, source_document_id, page_count, file_ext, mime_type, file_size, file_md5
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,'Pendiente',$12,$13,$14,$15,$16,$17,$18)
+                    RETURNING id`,
+                    [
+                        targetDirs.trdInfo?.dependency_id || doc.organization_id || null,
+                        targetDirs.trdInfo?.series_id || doc.trd_series_id || null,
+                        targetDirs.trdInfo?.id || doc.trd_subseries_id || null,
+                        expId,
+                        copied.filename,
+                        copied.outputPath,
+                        effectiveTypology,
+                        doc.document_date || new Date().toISOString(),
+                        doc.origen || 'ELECTRONICO',
+                        doc.metadata_values || null,
+                        req.user?.id || doc.user_id || null,
+                        sharedGroupId,
+                        rootSourceDocId,
+                        doc.page_count || null,
+                        docExt,
+                        getMimeTypeForFilename(copied.filename),
+                        statSz,
+                        sharedMd5
+                    ]
+                );
+                const newDocId = ins.rows[0].id;
 
-            const refreshed = await pgPool.query(
-                'SELECT id, filename, path, typology_name, status, expediente_id, shared_group_id FROM documents WHERE id = $1',
-                [newDocId]
-            );
-            if (refreshed.rows[0]) createdDocs.push(refreshed.rows[0]);
+                const refreshed = await pgPool.query(
+                    'SELECT id, filename, path, typology_name, status, expediente_id, shared_group_id FROM documents WHERE id = $1',
+                    [newDocId]
+                );
+                if (refreshed.rows[0]) createdDocs.push(refreshed.rows[0]);
+            });
             existingExpSet.add(expId);
         }
 
@@ -2040,71 +2643,39 @@ router.post('/classify-multi-expediente', requireAuth, upload.array('files'), as
             }
         }
 
-        // Build single normalized PDF (merging if multiple files were passed, converting images to PDF pages)
-        const imageExtensions = ['.jpg', '.jpeg', '.png', '.tif', '.tiff'];
         let finalPdfBytes = null;
+        let nativeSinglePath = null;
+        let finalOutExt = '.pdf';
         let finalPageCount = 1;
+        const wantConvertPdf = req.body.convert_to_pdf === 'true' || req.body.convert_to_pdf === true;
 
         if (req.files.length === 1) {
             const singleFile = req.files[0];
-            const ext = path.extname(singleFile.originalname).toLowerCase().trim();
-            if (imageExtensions.includes(ext)) {
-                const pdfDoc = await PDFDocument.create();
-                if (ext === '.tif' || ext === '.tiff') {
-                    const metadata = await sharp(singleFile.path).metadata();
-                    const pages = metadata.pages || 1;
-                    for (let i = 0; i < pages; i++) {
-                        const pageBuffer = await sharp(singleFile.path, { page: i }).jpeg().toBuffer();
-                        const img = await pdfDoc.embedJpg(pageBuffer);
-                        const page = pdfDoc.addPage([img.width, img.height]);
-                        page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
-                    }
-                } else {
-                    const imgBytes = fs.readFileSync(singleFile.path);
-                    const img = ext === '.png' ? await pdfDoc.embedPng(imgBytes) : await pdfDoc.embedJpg(imgBytes);
-                    const page = pdfDoc.addPage([img.width, img.height]);
-                    page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
-                }
-                finalPageCount = pdfDoc.getPageCount();
-                finalPdfBytes = await pdfDoc.save();
+            const singleExt = assertSafeExtension(singleFile.originalname);
+            const singleKind = classifyExt(singleExt);
+            if (singleKind === 'pdf' || singleKind === 'image' || wantConvertPdf) {
+                const converted = await convertFileToPdfBuffer(singleFile.path, singleFile.originalname);
+                finalPdfBytes = converted.buffer;
+                finalPageCount = converted.pageCount;
+                finalOutExt = '.pdf';
             } else {
-                const rawBytes = fs.readFileSync(singleFile.path);
-                const validated = await PDFDocument.load(rawBytes, { ignoreEncryption: true });
-                finalPageCount = validated.getPageCount();
-                finalPdfBytes = await validated.save();
+                nativeSinglePath = singleFile.path;
+                finalOutExt = singleExt;
+                finalPageCount = await countNativeUnits(singleFile.path, singleFile.originalname);
             }
         } else {
             const mergedPdf = await PDFDocument.create();
             for (const file of req.files) {
-                const ext = path.extname(file.originalname).toLowerCase().trim();
-                if (imageExtensions.includes(ext)) {
-                    if (ext === '.tif' || ext === '.tiff') {
-                        const metadata = await sharp(file.path).metadata();
-                        const pages = metadata.pages || 1;
-                        for (let i = 0; i < pages; i++) {
-                            const pageBuffer = await sharp(file.path, { page: i }).jpeg().toBuffer();
-                            const img = await mergedPdf.embedJpg(pageBuffer);
-                            const page = mergedPdf.addPage([img.width, img.height]);
-                            page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
-                        }
-                    } else {
-                        const imgBytes = fs.readFileSync(file.path);
-                        const img = ext === '.png' ? await mergedPdf.embedPng(imgBytes) : await mergedPdf.embedJpg(imgBytes);
-                        const page = mergedPdf.addPage([img.width, img.height]);
-                        page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
-                    }
-                } else {
-                    const fileBytes = fs.readFileSync(file.path);
-                    const srcPdf = await PDFDocument.load(fileBytes, { ignoreEncryption: true });
-                    const copiedPages = await mergedPdf.copyPages(srcPdf, srcPdf.getPageIndices());
-                    copiedPages.forEach(p => mergedPdf.addPage(p));
-                }
+                assertSafeExtension(file.originalname);
+                const { buffer: partBuf } = await convertFileToPdfBuffer(file.path, file.originalname);
+                const srcPdf = await PDFDocument.load(partBuf, { ignoreEncryption: true });
+                const copiedPages = await mergedPdf.copyPages(srcPdf, srcPdf.getPageIndices());
+                copiedPages.forEach(p => mergedPdf.addPage(p));
             }
             finalPageCount = mergedPdf.getPageCount();
             finalPdfBytes = await mergedPdf.save();
+            finalOutExt = '.pdf';
         }
-
-        cleanupUploadedFiles();
 
         const { pool: pgPool } = require('../database_pg');
         const sharedGroupId = targetExpIds.length > 1 ? crypto.randomUUID() : null;
@@ -2119,81 +2690,75 @@ router.post('/classify-multi-expediente', requireAuth, upload.array('files'), as
 
         for (let idx = 0; idx < targetExpIds.length; idx++) {
             const expId = targetExpIds[idx];
-            const targetDirs = await resolveTargetDirsForExpediente(expId, finalTypology);
-            const tempName = `batch_${Date.now()}_${idx}_${expId}.pdf`;
-            const targetPath = path.join(targetDirs.expDir, tempName);
+            let insertedId = null;
 
-            if (!primarySavedPath) {
-                fs.writeFileSync(targetPath, finalPdfBytes);
-                primarySavedPath = targetPath;
-            } else {
-                linkOrCopyFileSync(primarySavedPath, targetPath);
-            }
+            await withExpedienteLock(expId, async () => {
+                const targetDirs = await resolveTargetDirsForExpediente(expId, finalTypology);
+                const orderMap = await getTypologyOrderMapForIds(targetDirs.trdInfo?.series_id, targetDirs.trdInfo?.id);
+                const customOverride = (targetExpIds.length === 1 && custom_filename && String(custom_filename).trim())
+                    ? String(custom_filename).trim()
+                    : null;
 
-            if (targetDirs.backupExpDir) {
-                try {
-                    const backupTarget = path.join(targetDirs.backupExpDir, tempName);
-                    linkOrCopyFileSync(primarySavedPath, backupTarget);
-                } catch (_) {}
-            }
+                const plannedName = await allocateUniqueFilename({
+                    expedienteId: expId,
+                    expDir: targetDirs.expDir,
+                    typName: finalTypology,
+                    customName: customOverride,
+                    ext: finalOutExt,
+                    typologyOrderMap: orderMap
+                });
 
-            const ins = await pgPool.query(
-                `INSERT INTO documents (
-                    organization_id, trd_series_id, trd_subseries_id, expediente_id,
-                    filename, path, typology_name, document_date, origen, metadata_values,
-                    user_id, status, shared_group_id, source_document_id, page_count
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'Pendiente',$12,$13,$14)
-                RETURNING id`,
-                [
-                    targetDirs.trdInfo?.dependency_id || null,
-                    targetDirs.trdInfo?.series_id || null,
-                    targetDirs.trdInfo?.id || null,
-                    expId,
-                    tempName,
-                    targetPath,
-                    finalTypology,
-                    docDateVal,
-                    origen || 'ELECTRONICO',
-                    metaJson,
-                    req.user?.id || null,
-                    sharedGroupId,
-                    idx === 0 ? null : rootDocId,
-                    finalPageCount
-                ]
-            );
-            const insertedId = ins.rows[0].id;
-            if (idx === 0) rootDocId = insertedId;
-
-            await fixExpedienteNames(expId);
-
-            // Update primarySavedPath after fixExpedienteNames renamed the first file!
-            if (idx === 0) {
-                const firstAfterRename = await pgPool.query('SELECT path FROM documents WHERE id = $1', [insertedId]);
-                if (firstAfterRename.rows[0]?.path && fs.existsSync(firstAfterRename.rows[0].path)) {
-                    primarySavedPath = firstAfterRename.rows[0].path;
-                }
-            }
-
-            // Apply custom filename override when uploading to a single expediente
-            if (targetExpIds.length === 1 && custom_filename && String(custom_filename).trim()) {
-                const cleanCustom = String(custom_filename).replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*]/g, '').trim();
-                if (cleanCustom && cleanCustom.length < 120) {
-                    const cur = await pgPool.query('SELECT filename, path FROM documents WHERE id = $1', [insertedId]);
-                    const row = cur.rows[0];
-                    if (row && row.path) {
-                        const desiredFilename = `${cleanCustom}.pdf`;
-                        const desiredPath = path.join(path.dirname(row.path), desiredFilename);
-                        if (row.filename !== desiredFilename) {
-                            try {
-                                if (fs.existsSync(row.path) && row.path !== desiredPath) {
-                                    fs.renameSync(row.path, desiredPath);
-                                }
-                                await pgPool.query('UPDATE documents SET filename = $1, path = $2 WHERE id = $3', [desiredFilename, desiredPath, insertedId]);
-                            } catch (_) {}
-                        }
+                let written;
+                if (!primarySavedPath) {
+                    if (finalPdfBytes) {
+                        written = writeExclusiveBuffer(targetDirs.expDir, plannedName, finalPdfBytes);
+                    } else {
+                        written = copyExclusiveFile(targetDirs.expDir, plannedName, nativeSinglePath);
                     }
+                    primarySavedPath = written.outputPath;
+                } else {
+                    written = copyExclusiveFile(targetDirs.expDir, plannedName, primarySavedPath);
                 }
-            }
+
+                if (targetDirs.backupExpDir) {
+                    try {
+                        fs.copyFileSync(written.outputPath, path.join(targetDirs.backupExpDir, written.filename));
+                    } catch (_) {}
+                }
+
+                const statSz = fs.existsSync(written.outputPath) ? fs.statSync(written.outputPath).size : null;
+                const fileMd5Hex = finalPdfBytes ? computeFileMd5Hex(finalPdfBytes) : computeFileMd5Hex(written.outputPath);
+                const ins = await pgPool.query(
+                    `INSERT INTO documents (
+                        organization_id, trd_series_id, trd_subseries_id, expediente_id,
+                        filename, path, storage_path, typology_name, document_date, origen, metadata_values,
+                        user_id, status, shared_group_id, source_document_id, page_count, file_ext, mime_type, file_size, file_md5
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,'Pendiente',$12,$13,$14,$15,$16,$17,$18)
+                    RETURNING id`,
+                    [
+                        targetDirs.trdInfo?.dependency_id || null,
+                        targetDirs.trdInfo?.series_id || null,
+                        targetDirs.trdInfo?.id || null,
+                        expId,
+                        written.filename,
+                        written.outputPath,
+                        finalTypology,
+                        docDateVal,
+                        origen || 'ELECTRONICO',
+                        metaJson,
+                        req.user?.id || null,
+                        sharedGroupId,
+                        idx === 0 ? null : rootDocId,
+                        finalPageCount,
+                        finalOutExt,
+                        getMimeTypeForFilename(written.filename),
+                        statSz,
+                        fileMd5Hex
+                    ]
+                );
+                insertedId = ins.rows[0].id;
+                if (idx === 0) rootDocId = insertedId;
+            });
 
             // Auto-assign package if applicable
             if (req.user) {
@@ -2226,6 +2791,7 @@ router.post('/classify-multi-expediente', requireAuth, upload.array('files'), as
             if (finalRow.rows[0]) createdDocs.push(finalRow.rows[0]);
         }
 
+        cleanupUploadedFiles();
         res.json({
             success: true,
             count: createdDocs.length,
@@ -2311,10 +2877,14 @@ const wrapPdfText = (rawText, font, fontSize, maxWidth, maxLines = 4) => {
     return lines.length > 0 ? lines : [''];
 };
 
-const ensurePageCountsForDocs = async (rows, pgPool, maxDeepReads = 120) => {
+const ensurePageCountsForDocs = async (rows, pgPool, maxDeepReads = 30) => {
     let diskReads = 0;
-    const hardCap = Math.max(0, Number(maxDeepReads) || 0);
-    for (const row of rows) {
+    const hardCap = Math.min(40, Math.max(0, Number(maxDeepReads) || 0));
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (i > 0 && i % 250 === 0) {
+            await new Promise(r => setImmediate(r));
+        }
         if (row.page_count && Number(row.page_count) > 0) {
             row.page_count = Number(row.page_count);
             continue;
@@ -2326,15 +2896,22 @@ const ensurePageCountsForDocs = async (rows, pgPool, maxDeepReads = 120) => {
         diskReads++;
         let detected = null;
         try {
-            const physPath = await resolveExistingPhysicalFile(row);
-            if (physPath && fs.existsSync(physPath)) {
-                const buf = fs.readFileSync(physPath);
-                if (diskReads <= Math.min(hardCap, 60)) {
-                    const pdf = await PDFDocument.load(buf, { ignoreEncryption: true });
-                    detected = pdf.getPageCount();
-                } else {
+            const physPath = (row.path && fs.existsSync(row.path)) ? row.path : await resolveExistingPhysicalFile(row);
+            if (physPath) {
+                const kind = classifyExt(row.filename || physPath);
+                if (kind === 'pdf') {
+                    const buf = await fs.promises.readFile(physPath);
                     const m = buf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g);
-                    detected = m && m.length > 0 ? m.length : 1;
+                    if (m && m.length > 0) {
+                        detected = m.length;
+                    } else if (buf.length < 4 * 1024 * 1024 && diskReads <= 8) {
+                        const pdf = await PDFDocument.load(buf, { ignoreEncryption: true });
+                        detected = pdf.getPageCount();
+                    } else {
+                        detected = 1;
+                    }
+                } else {
+                    detected = await countNativeUnits(physPath, row.filename);
                 }
                 if (detected && detected > 0) {
                     pgPool.query('UPDATE documents SET page_count = $1 WHERE id = $2', [detected, row.id]).catch(() => {});
@@ -2342,6 +2919,7 @@ const ensurePageCountsForDocs = async (rows, pgPool, maxDeepReads = 120) => {
             }
         } catch (_) {}
         row.page_count = detected && detected > 0 ? detected : 1;
+        await new Promise(r => setImmediate(r));
     }
 };
 
@@ -2449,14 +3027,25 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
     const isAdmin = req.user && (req.user.role === 'admin' || req.user.role === 'superadmin');
 
     const rawUserId = req.query.user_id;
-    const effectiveUserId = isAdmin
-        ? (rawUserId === 'all' ? 'all' : Number(rawUserId || req.user.id))
-        : Number(req.user.id);
+    let effectiveUserId = Number(req.user.id);
+    if (isAdmin) {
+        effectiveUserId = (rawUserId === 'all' ? 'all' : Number(rawUserId || req.user.id));
+    } else if (rawUserId && rawUserId !== 'all' && Number(rawUserId) !== Number(req.user.id)) {
+        // Verificar si req.user.id es el Supervisor del contratista solicitado
+        const supCheck = await pgPool.query(
+            'SELECT id FROM users WHERE id = $1 AND supervisor_id = $2 LIMIT 1',
+            [Number(rawUserId), Number(req.user.id)]
+        );
+        if (supCheck.rowCount > 0) {
+            effectiveUserId = Number(rawUserId);
+        }
+    }
 
     const rawMode = String(req.query.mode || 'fuid').toLowerCase();
-    const mode = (rawMode === 'hoja_control' || rawMode === 'detallado' || rawMode === 'gdf003')
-        ? 'hoja_control'
-        : 'fuid';
+    const isCallerFuidOnly = req.user?.role === 'instructor_fuid';
+    const mode = isCallerFuidOnly
+        ? 'fuid'
+        : ((rawMode === 'hoja_control' || rawMode === 'detallado' || rawMode === 'gdf003') ? 'hoja_control' : 'fuid');
 
     const dateFrom = req.query.date_from ? String(req.query.date_from).trim() : '';
     const dateTo = req.query.date_to ? String(req.query.date_to).trim() : '';
@@ -2490,7 +3079,12 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
 
     if (effectiveUserId !== 'all' && Number.isFinite(effectiveUserId)) {
         const uRes = await pgPool.query(
-            'SELECT id, full_name, document_no, area, position, role FROM users WHERE id = $1 LIMIT 1',
+            `SELECT u.id, u.full_name, u.document_no, u.area, u.position, u.role,
+                    u.supervisor_id, COALESCE(u.is_supervisor, 0) AS is_supervisor, u.contract_number,
+                    sup.full_name AS supervisor_name, sup.position AS supervisor_position, sup.document_no AS supervisor_document_no
+             FROM users u
+             LEFT JOIN users sup ON sup.id = u.supervisor_id
+             WHERE u.id = $1 LIMIT 1`,
             [effectiveUserId]
         );
         if (uRes.rows[0]) {
@@ -2502,7 +3096,9 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
                 document_no: req.user?.document_no || '',
                 area: '',
                 position: '',
-                role: req.user?.role || 'user'
+                role: req.user?.role || 'user',
+                supervisor_name: '',
+                supervisor_position: ''
             };
         }
     }
@@ -2513,20 +3109,45 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
     if (effectiveUserId !== 'all' && Number.isFinite(effectiveUserId)) {
         params.push(effectiveUserId);
         const pIdx = params.length;
-        if (includeAssigned) {
+        if (targetUser && targetUser.role === 'instructor_fuid') {
+            // Para instructores con permiso exclusivo de descarga FUID, reflejar únicamente los expedientes asignados que ya cuenten con documentos en el sistema
             where.push(`(
-                d.user_id = $${pIdx}
-                OR (
-                    d.expediente_id IS NOT NULL
-                    AND EXISTS (
+                d.expediente_id IS NOT NULL
+                AND EXISTS (
+                    SELECT 1 FROM expediente_assignments ea
+                    WHERE ea.expediente_id = d.expediente_id
+                      AND ea.user_id = $${pIdx}
+                )
+            )`);
+        } else if (includeAssigned && targetUser && targetUser.role !== 'admin' && targetUser.role !== 'superadmin') {
+            where.push(`(
+                d.expediente_id IS NOT NULL
+                AND (
+                    d.user_id = $${pIdx}
+                    OR EXISTS (
                         SELECT 1 FROM expediente_assignments ea
-                        WHERE ea.expediente_id = d.expediente_id AND ea.user_id = $${pIdx}
+                        WHERE ea.expediente_id = d.expediente_id
+                          AND ea.user_id = $${pIdx}
                     )
                 )
             )`);
         } else {
-            where.push(`d.user_id = $${pIdx}`);
+            where.push(`(
+                d.expediente_id IS NOT NULL
+                AND d.user_id = $${pIdx}
+            )`);
         }
+    } else if (includeAssigned) {
+        where.push(`(
+            d.expediente_id IS NOT NULL
+            AND (
+                d.user_id IS NOT NULL
+                OR EXISTS (
+                    SELECT 1 FROM expediente_assignments ea
+                    WHERE ea.expediente_id = d.expediente_id
+                )
+            )
+        )`);
     }
 
     if (dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
@@ -2596,19 +3217,27 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
         LEFT JOIN LATERAL (
             SELECT ts.id, ts.series_id, ts.subseries_code, ts.subseries_name
             FROM trd_subseries ts
-            WHERE ts.id = d.trd_subseries_id
-               OR e.subserie = ts.subseries_code
+            WHERE e.subserie = ts.subseries_code
                OR e.subserie ILIKE '%-' || ts.subseries_code
-            ORDER BY (ts.id = d.trd_subseries_id) DESC, ts.id ASC
+               OR (COALESCE(TRIM(e.subserie), '') = '' AND ts.id = d.trd_subseries_id)
+            ORDER BY
+                COALESCE(e.subserie = ts.subseries_code OR e.subserie ILIKE '%-' || ts.subseries_code, false) DESC,
+                COALESCE(ts.id = d.trd_subseries_id, false) DESC,
+                ts.id ASC
             LIMIT 1
         ) sub ON true
         LEFT JOIN LATERAL (
             SELECT sr.id, sr.series_code, sr.series_name, sr.dependency_id
             FROM trd_series sr
-            WHERE sr.id = d.trd_series_id
-               OR sr.id = sub.series_id
+            WHERE sr.id = sub.series_id
                OR e.subserie = sr.series_code
-            ORDER BY (sr.id = d.trd_series_id) DESC, (sr.id = sub.series_id) DESC, sr.id ASC
+               OR e.subserie ILIKE '%-' || sr.series_code
+               OR (COALESCE(TRIM(e.subserie), '') = '' AND sr.id = d.trd_series_id)
+            ORDER BY
+                COALESCE(sr.id = sub.series_id, false) DESC,
+                COALESCE(e.subserie = sr.series_code OR e.subserie ILIKE '%-' || sr.series_code, false) DESC,
+                COALESCE(sr.id = d.trd_series_id, false) DESC,
+                sr.id ASC
             LIMIT 1
         ) ser ON true
         ${whereSql}
@@ -2618,7 +3247,7 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
             d.filename ASC,
             d.created_at ASC,
             d.id ASC
-        LIMIT 35000
+        LIMIT 100000
     `;
 
     const resDocs = await pgPool.query(sql, params);
@@ -2635,10 +3264,15 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
     const expGroupsMap = new Map();
 
     const inferOrgForDoc = (d) => {
-        const subTxt = String(d.expediente_subserie || d.trd_code || '');
+        const subTxt = String(d.expediente_subserie || d.trd_code || d.series_code || '').trim();
         if (subTxt.includes('9224.4')) return orgRows.find(o => o.subsection_code === '9224.4') || firstOrg;
         if (subTxt.includes('9224.2')) return orgRows.find(o => o.subsection_code === '9224.2') || firstOrg;
-        const oid = Number(d.organization_id || d.ser_dependency_id || 0);
+        const serDepId = Number(d.ser_dependency_id || 0);
+        if (serDepId && orgById.has(serDepId)) return orgById.get(serDepId);
+        if (/68\.9224-\d/.test(subTxt)) {
+            return orgRows.find(o => !o.subsection_code || String(o.subsection_code).trim() === '') || firstOrg;
+        }
+        const oid = Number(d.organization_id || 0);
         if (oid && orgById.has(oid)) return orgById.get(oid);
         return firstOrg;
     };
@@ -2675,7 +3309,7 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
                 series_name: d.series_name || '',
                 series_code: d.series_code || '',
                 subseries_name: d.subseries_name || '',
-                subseries_code: d.subseries_code || subCode || '',
+                subseries_code: d.subseries_code || '',
                 expediente_code: d.expediente_code || '',
                 titulo: fullIdentificacion,
                 box_id: d.box_id || '',
@@ -2729,11 +3363,10 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
     }
 
     const buildOficinaName = (org) => {
-        let ofi = org?.section_name || 'SUBDIRECCION DE CENTRO DE FORMACION PROFESIONAL';
-        if (org?.subsection_name) {
-            ofi += ` / ${org.subsection_name}`;
+        if (org?.subsection_name && String(org.subsection_name).trim() !== '') {
+            return String(org.subsection_name).trim();
         }
-        return ofi;
+        return String(org?.section_name || 'SUBDIRECCION DE CENTROS DE FORMACION PROFESIONAL').trim();
     };
 
     const buildOficinaCode = (org) => {
@@ -2758,30 +3391,131 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
         reg_mes: '',
         reg_dia: '',
         nut: '',
-        objeto: 'ARCHIVO DE GESTIÓN'
+        objeto: 'ENTREGA DE CONTRATO'
     };
 
     const signatureDefaults = {
         elaborado_nombre: targetUser.full_name || '',
-        elaborado_cargo: targetUser.position || (targetUser.full_name ? 'APOYO GESTIÓN DOCUMENTAL' : ''),
+        elaborado_cargo: targetUser.position || (targetUser.full_name ? 'CONTRATISTA' : ''),
         elaborado_fecha: targetUser.full_name ? todayISO : '',
         entregado_nombre: targetUser.full_name || '',
-        entregado_cargo: targetUser.position || '',
+        entregado_cargo: targetUser.position || (targetUser.full_name ? 'CONTRATISTA' : ''),
         entregado_fecha: targetUser.full_name ? todayISO : '',
-        recibido_nombre: '',
-        recibido_cargo: '',
-        recibido_fecha: ''
+        recibido_nombre: targetUser.supervisor_name || '',
+        recibido_cargo: targetUser.supervisor_position || (targetUser.supervisor_name ? 'SUPERVISOR DE CONTRATO' : ''),
+        recibido_fecha: targetUser.supervisor_name ? todayISO : ''
     };
 
-    // Exact 14-column GD-F-004 Versión: 06 rows
-    const fuidRows = Array.from(expGroupsMap.values()).map((g, idx) => {
+    // Ordenar expedientes por Dependencia TRD -> Código Serie -> Código Subserie -> Expediente
+    const sortedExpGroups = Array.from(expGroupsMap.values()).sort((a, b) => {
+        const orgA = Number(a.org?.id || 0);
+        const orgB = Number(b.org?.id || 0);
+        if (orgA !== orgB) return orgA - orgB;
+        const serA = String(a.series_code || a.codigo_trd || '').trim();
+        const serB = String(b.series_code || b.codigo_trd || '').trim();
+        if (serA !== serB) return serA.localeCompare(serB, 'es', { numeric: true });
+        const subA = String(a.subseries_code || '').trim();
+        const subB = String(b.subseries_code || '').trim();
+        if (subA !== subB) return subA.localeCompare(subB, 'es', { numeric: true });
+        const titA = String(a.expediente_code || a.titulo || '').trim();
+        const titB = String(b.expediente_code || b.titulo || '').trim();
+        return titA.localeCompare(titB, 'es', { numeric: true });
+    });
+
+    // Exact 14-column GD-F-004 Versión: 06 rows con jerarquía reglamentaria:
+    // - Serie Simple: Renglón 1 = Código Serie + Nombre Serie -> Renglones siguientes = Expedientes
+    // - Serie Compuesta: Renglón 1 = Código Serie + Nombre Serie -> Renglón 2 = Código Subserie + Nombre Subserie -> Expedientes
+    const fuidRows = [];
+    let lastOrgId = null;
+    let lastSeriesKey = null;
+    let lastSubseriesKey = null;
+    let itemSeq = 0;
+
+    for (const g of sortedExpGroups) {
+        const orgObj = g.org || dominantOrg;
+        const orgId = Number(orgObj?.id || 0);
+        const oficinaGroupName = buildOficinaName(orgObj);
+
+        if (lastOrgId !== orgId) {
+            lastOrgId = orgId;
+            lastSeriesKey = null;
+            lastSubseriesKey = null;
+        }
+
+        const rawTrdCode = String(g.codigo_trd || '').trim();
+        const derivedSeriesCode = String(
+            g.series_code ||
+            (rawTrdCode.includes('.') && rawTrdCode.includes('-')
+                ? rawTrdCode.replace(/\.\d+$/, '')
+                : rawTrdCode)
+        ).trim();
+        const cleanSeriesName = String(g.series_name || (!g.subseries_name ? rawTrdCode : derivedSeriesCode) || '').replace(/\s+/g, ' ').trim();
+        const hasSubserie = Boolean(
+            (g.subseries_name && String(g.subseries_name).trim() !== '') ||
+            (g.subseries_code && derivedSeriesCode && String(g.subseries_code).trim() !== '' && String(g.subseries_code).trim() !== derivedSeriesCode)
+        );
+        const cleanSubseriesCode = hasSubserie ? String(g.subseries_code || rawTrdCode || '').trim() : '';
+        const cleanSubseriesName = hasSubserie ? String(g.subseries_name || cleanSubseriesCode).replace(/\s+/g, ' ').trim() : '';
+
+        const seriesKey = `${orgId}::${derivedSeriesCode}::${cleanSeriesName}`;
+        if (seriesKey !== lastSeriesKey && (derivedSeriesCode || cleanSeriesName)) {
+            fuidRows.push({
+                n: '',
+                cod: derivedSeriesCode,
+                nombre: cleanSeriesName.toUpperCase(),
+                ini: '',
+                fin: '',
+                caja: '',
+                carp: '',
+                tomo: '',
+                otro: '',
+                del: '',
+                al: '',
+                sop: '',
+                frec: '',
+                notas: '',
+                rowType: 'serie',
+                isBold: true,
+                oficina_productora: oficinaGroupName
+            });
+            lastSeriesKey = seriesKey;
+            lastSubseriesKey = null;
+        }
+
+        if (hasSubserie) {
+            const subKey = `${seriesKey}::${cleanSubseriesCode}::${cleanSubseriesName}`;
+            if (subKey !== lastSubseriesKey) {
+                fuidRows.push({
+                    n: '',
+                    cod: cleanSubseriesCode,
+                    nombre: cleanSubseriesName.toUpperCase(),
+                    ini: '',
+                    fin: '',
+                    caja: '',
+                    carp: '',
+                    tomo: '',
+                    otro: '',
+                    del: '',
+                    al: '',
+                    sop: '',
+                    frec: '',
+                    notas: '',
+                    rowType: 'subserie',
+                    isBold: true,
+                    oficina_productora: oficinaGroupName
+                });
+                lastSubseriesKey = subKey;
+            }
+        }
+
+        itemSeq += 1;
         const sup = resolveInstitutionalSupport(g.storage_type, g.origen);
         const notaParts = [];
         if (g.expediente_code) notaParts.push(g.expediente_code);
         if (g.num_docs > 0) notaParts.push(`${g.num_docs} doc${g.num_docs === 1 ? '' : 's'}`);
-        return {
-            n: idx + 1,
-            cod: g.codigo_trd || '',
+        fuidRows.push({
+            n: itemSeq,
+            cod: hasSubserie ? cleanSubseriesCode : (derivedSeriesCode || rawTrdCode),
             nombre: g.titulo || '',
             ini: g.minDateStr || '',
             fin: g.maxDateStr || '',
@@ -2794,12 +3528,15 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
             sop: sup.sop,
             frec: defaultFrecuencia,
             notas: notaParts.join(' - '),
+            rowType: 'expediente',
+            isBold: false,
+            oficina_productora: oficinaGroupName,
             expediente_id: g.expediente_id,
             expediente_code: g.expediente_code,
             num_docs: g.num_docs,
             num_folios: g.num_folios
-        };
-    });
+        });
+    }
 
     // Exact GD-F-003 Versión: 04 groups (one Hoja de Control per Expediente)
     const hojaControlGroups = Array.from(expGroupsMap.values()).map((g) => {
@@ -2845,13 +3582,16 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
     let assignedSinDocs = 0;
     try {
         if (effectiveUserId !== 'all' && Number.isFinite(effectiveUserId)) {
-            const emptyRes = await pgPool.query(
-                `SELECT COUNT(DISTINCT ea.expediente_id)::int AS c
-                 FROM expediente_assignments ea
-                 WHERE ea.user_id = $1
-                   AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = ea.expediente_id)`,
-                [effectiveUserId]
-            );
+            const emptyQuery = (targetUser && (targetUser.role === 'instructor_fuid' || (includeAssigned && targetUser.role !== 'admin' && targetUser.role !== 'superadmin')))
+                ? `SELECT COUNT(DISTINCT ea.expediente_id)::int AS c
+                   FROM expediente_assignments ea
+                   WHERE ea.user_id = $1
+                     AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = ea.expediente_id)`
+                : `SELECT COUNT(DISTINCT ea.expediente_id)::int AS c
+                   FROM expediente_assignments ea
+                   WHERE ea.user_id = $1
+                     AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = ea.expediente_id AND d.user_id = $1)`;
+            const emptyRes = await pgPool.query(emptyQuery, [effectiveUserId]);
             assignedSinDocs = emptyRes.rows?.[0]?.c || 0;
         } else {
             const emptyRes = await pgPool.query(
@@ -2979,6 +3719,7 @@ const drawBlackBoxCell = (page, x, topY, w, h, opts = {}) => {
 // Formato Único de Inventario Documental — 100% idéntico a InventarioDocumental.jsx
 // ============================================================================
 const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [] }) => {
+    const { buildIntegritySeal, drawPdfVerificationFooter } = require('../utils/qrMatrix');
     const pdfDoc = await PDFDocument.create();
     const fontReg = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
@@ -2989,33 +3730,49 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
     const BX = 24;
     const BW = 744; // 792 - 48
     const TOP_Y = 592;
-    const MIN_BOTTOM_Y = 22;
+    const MIN_BOTTOM_Y = 30;
     const BLACK = rgb(0, 0, 0);
 
     // Pad to minimum 8 rows just like InventarioDocumental.jsx
-    const cleanRows = Array.isArray(filas) ? filas.map((r, i) => ({
-        n: r.n ?? (i + 1),
-        cod: r.cod ?? r.codigo_trd ?? '',
-        nombre: r.nombre ?? r.titulo ?? '',
-        ini: r.ini ?? '',
-        fin: r.fin ?? '',
-        caja: r.caja ?? '',
-        carp: r.carp ?? '',
-        tomo: r.tomo ?? '',
-        otro: r.otro ?? '',
-        del: r.del ?? '',
-        al: r.al ?? '',
-        sop: r.sop ?? r.soporte ?? '',
-        frec: r.frec ?? 'ALTA',
-        notas: r.notas ?? ''
-    })) : [];
+    const cleanRows = Array.isArray(filas) ? filas.map((r, i) => {
+        const nVal = r.n !== undefined && r.n !== null ? r.n : '';
+        const codVal = r.cod ?? r.codigo_trd ?? '';
+        const nomVal = r.nombre ?? r.titulo ?? '';
+        const delVal = r.del ?? '';
+        const inferredHeader = Boolean(
+            r.isBold ||
+            r.rowType === 'serie' ||
+            r.rowType === 'subserie' ||
+            (String(nVal).trim() === '' && String(codVal).trim() !== '' && String(nomVal).trim() !== '' && String(delVal).trim() === '')
+        );
+        return {
+            n: nVal,
+            cod: codVal,
+            nombre: nomVal,
+            ini: r.ini ?? '',
+            fin: r.fin ?? '',
+            caja: r.caja ?? '',
+            carp: r.carp ?? '',
+            tomo: r.tomo ?? '',
+            otro: r.otro ?? '',
+            del: delVal,
+            al: r.al ?? '',
+            sop: r.sop ?? r.soporte ?? '',
+            frec: inferredHeader ? (r.frec ?? '') : (r.frec ?? 'ALTA'),
+            notas: r.notas ?? '',
+            isBold: inferredHeader,
+            rowType: r.rowType || (inferredHeader ? 'serie' : 'expediente'),
+            oficina_productora: r.oficina_productora || ''
+        };
+    }) : [];
 
     while (cleanRows.length < 8) {
         cleanRows.push({
-            n: cleanRows.length + 1,
+            n: '',
             cod: '', nombre: '', ini: '', fin: '',
             caja: '', carp: '', tomo: '', otro: '',
-            del: '', al: '', sop: '', frec: '', notas: ''
+            del: '', al: '', sop: '', frec: '', notas: '',
+            isBold: false, rowType: 'empty', oficina_productora: ''
         });
     }
 
@@ -3039,7 +3796,7 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
 
     const pageEntries = []; // { page, hojaCell: { x, topY, w, h }, bottomY }
 
-    const drawGdF004PageHeader = (page) => {
+    const drawGdF004PageHeader = (page, activeOficinaOverride = '') => {
         let y = TOP_Y;
 
         // ── TABLA 1: ENCABEZADO INSTITUCIONAL (85% | 15%) ──
@@ -3102,8 +3859,9 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
         y -= 15;
 
         // Row 3 (h = 25)
+        const effectiveOficina = activeOficinaOverride || header.oficina_productora || '';
         drawBlackBoxCell(page, x0, y, c0, 25, { text: 'OFICINA PRODUCTORA', font: fontBold, fontSize: 7.5, padX: 4 });
-        drawBlackBoxCell(page, x1, y, c1, 25, { text: header.oficina_productora || '', font: fontReg, fontSize: 6.5, padX: 4, maxLines: 3, lineHeight: 7.4 });
+        drawBlackBoxCell(page, x1, y, c1, 25, { text: effectiveOficina, font: fontReg, fontSize: 6.5, padX: 4, maxLines: 3, lineHeight: 7.4 });
         drawBlackBoxCell(page, x2, y, c2, 25, { text: header.reg_anio || '', font: fontReg, fontSize: 8, align: 'center' });
         drawBlackBoxCell(page, x3, y, c3, 25, { text: header.reg_mes || '', font: fontReg, fontSize: 8, align: 'center' });
         drawBlackBoxCell(page, x4, y, c4, 25, { text: header.reg_dia || '', font: fontReg, fontSize: 8, align: 'center' });
@@ -3160,36 +3918,75 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
         return { y, hojaCell };
     };
 
-    const openNewPage = () => {
+    const ROW_FONT_SIZE = 7.0;
+    const ROW_LINE_H = 8.4;
+    const SIG_TOTAL_H = 94;
+    const allowDynamicOficina = header.allow_dynamic_oficina !== false;
+
+    const computeRowMetrics = (r) => {
+        const activeFont = r.isBold ? fontBold : fontReg;
+        const cellLines = COLS.map((col) => {
+            const val = r[col.key] !== undefined && r[col.key] !== null ? String(r[col.key]) : '';
+            return wrapPdfText(val, activeFont, ROW_FONT_SIZE, col.w - 4, col.maxLines);
+        });
+        const maxLn = Math.max(...cellLines.map(arr => arr.filter(Boolean).length || 1), 1);
+        const rowH = Math.max(15, maxLn * ROW_LINE_H + 5);
+        return { cellLines, rowH, activeFont };
+    };
+
+    let currentOficina = (allowDynamicOficina && cleanRows[0]?.oficina_productora)
+        ? cleanRows[0].oficina_productora
+        : (header.oficina_productora || '');
+
+    const openNewPage = (ofiOverride = currentOficina) => {
         const p = pdfDoc.addPage([PAGE_W, PAGE_H]);
-        const { y, hojaCell } = drawGdF004PageHeader(p);
+        const { y, hojaCell } = drawGdF004PageHeader(p, ofiOverride);
         const entry = { page: p, hojaCell, bottomY: y };
         pageEntries.push(entry);
         return entry;
     };
 
-    let curEntry = openNewPage();
+    let curEntry = openNewPage(currentOficina);
     let y = curEntry.bottomY;
-    const ROW_FONT_SIZE = 7.0;
-    const ROW_LINE_H = 8.4;
-    const SIG_TOTAL_H = 94;
     let rowsOnCurPage = 0;
 
     for (let i = 0; i < cleanRows.length; i++) {
+        if (i > 0 && i % 40 === 0) {
+            await new Promise(r => setImmediate(r));
+        }
         const r = cleanRows[i];
-        const cellLines = COLS.map((col) => {
-            const val = r[col.key] !== undefined && r[col.key] !== null ? String(r[col.key]) : '';
-            return wrapPdfText(val, fontReg, ROW_FONT_SIZE, col.w - 4, col.maxLines);
-        });
-        const maxLn = Math.max(...cellLines.map(arr => arr.filter(Boolean).length || 1), 1);
-        const rowH = Math.max(15, maxLn * ROW_LINE_H + 5);
+
+        // Si en un reporte multi-dependencia cambia la Oficina Productora de la TRD, abrir página nueva con su dependencia exacta
+        if (allowDynamicOficina && r.oficina_productora && r.oficina_productora !== currentOficina) {
+            currentOficina = r.oficina_productora;
+            if (rowsOnCurPage > 0) {
+                curEntry.bottomY = y;
+                curEntry = openNewPage(currentOficina);
+                y = curEntry.bottomY;
+                rowsOnCurPage = 0;
+            }
+        }
+
+        const { cellLines, rowH, activeFont } = computeRowMetrics(r);
+
+        // Evitar que encabezados de Serie / Subserie queden huérfanos al final de la hoja sin su primer expediente
+        let lookaheadExtraH = 0;
+        if (r.isBold) {
+            let j = i + 1;
+            while (j < cleanRows.length && j <= i + 2) {
+                const nxt = cleanRows[j];
+                lookaheadExtraH += computeRowMetrics(nxt).rowH;
+                if (!nxt.isBold) break;
+                j++;
+            }
+        }
 
         const isLastDataRow = i === cleanRows.length - 1;
         const requiredFloor = isLastDataRow ? (MIN_BOTTOM_Y + SIG_TOTAL_H) : MIN_BOTTOM_Y;
 
-        if (rowsOnCurPage > 0 && (y - rowH < requiredFloor)) {
+        if (rowsOnCurPage > 0 && (y - (rowH + lookaheadExtraH) < requiredFloor)) {
             curEntry.bottomY = y;
-            curEntry = openNewPage();
+            curEntry = openNewPage(currentOficina);
             y = curEntry.bottomY;
             rowsOnCurPage = 0;
         }
@@ -3199,7 +3996,7 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
             const col = COLS[c];
             drawBlackBoxCell(curEntry.page, cx, y, col.w, rowH, {
                 lines: cellLines[c],
-                font: fontReg,
+                font: activeFont,
                 fontSize: ROW_FONT_SIZE,
                 align: col.align,
                 padX: 2.5,
@@ -3270,7 +4067,17 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
     y -= 16;
     curEntry.bottomY = y;
 
-    // Stamp outer 1.5pt black border (.inv-box) and "Hoja _X_ de _Y_" on every page
+    // Sello QR criptográfico SHA-256 de integridad archivística
+    const realExpCount = cleanRows.filter(r => !r.isBold && r.rowType !== 'empty' && (String(r.nombre || '').trim() || String(r.cod || '').trim())).length;
+    const fuidSeal = buildIntegritySeal({
+        formatCode: 'GD-F-004-V06',
+        responsable: sanitizeWinAnsi(signatures.elaborado_nombre || signatures.entregado_nombre || 'CONSOLIDADO'),
+        supervisor: sanitizeWinAnsi(signatures.recibido_nombre || ''),
+        totalRecords: realExpCount,
+        dateStr: sanitizeWinAnsi(signatures.elaborado_fecha || new Date().toISOString().slice(0, 10))
+    });
+
+    // Stamp outer 1.5pt black border (.inv-box), "Hoja _X_ de _Y_" and QR Verification Seal on every page
     const totalPages = pageEntries.length;
     pageEntries.forEach((entry, idx) => {
         const p = entry.page;
@@ -3282,6 +4089,13 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
             height: boxH,
             borderColor: BLACK,
             borderWidth: 1.4
+        });
+
+        drawPdfVerificationFooter(p, {
+            BX, BW, bottomY: entry.bottomY, fontReg, fontBold, rgb,
+            seal: fuidSeal,
+            formatLabel: `FORMATO GD-F-004 v06 (HOJA ${idx + 1}/${totalPages})`,
+            totalLabel: `Expedientes: ${realExpCount}`
         });
 
         // Exact "Hoja  _X_  de  _Y_" with underlined inline spans matching InventarioDocumental.jsx
@@ -3318,6 +4132,7 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
 // Hoja de Control por Expediente — 100% idéntico a HojaControl.jsx
 // ============================================================================
 const renderOfficialGdF003Pdf = async ({ groups = [], fallbackHeader = {}, fallbackResponsable = '' }) => {
+    const { buildIntegritySeal, drawPdfVerificationFooter } = require('../utils/qrMatrix');
     const pdfDoc = await PDFDocument.create();
     const fontReg = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
@@ -3328,7 +4143,7 @@ const renderOfficialGdF003Pdf = async ({ groups = [], fallbackHeader = {}, fallb
     const BX = 28;
     const BW = 556; // 612 - 56
     const TOP_Y = 764;
-    const MIN_BOTTOM_Y = 28;
+    const MIN_BOTTOM_Y = 32;
     const BLACK = rgb(0, 0, 0);
 
     // 13% | 37% | 8% | 8% | 10% | 24% of 556pt
@@ -3352,7 +4167,11 @@ const renderOfficialGdF003Pdf = async ({ groups = [], fallbackHeader = {}, fallb
         documentos: []
     }];
 
-    for (const grp of effectiveGroups) {
+    for (let gIdx = 0; gIdx < effectiveGroups.length; gIdx++) {
+        if (gIdx > 0 && gIdx % 10 === 0) {
+            await new Promise(r => setImmediate(r));
+        }
+        const grp = effectiveGroups[gIdx];
         const docs = Array.isArray(grp.documentos) ? [...grp.documentos] : [];
         while (docs.length < 15) {
             docs.push({ fecha: '', tipo: '', fisico: '', electronico: '', folios: '', obs: '' });
@@ -3461,10 +4280,18 @@ const renderOfficialGdF003Pdf = async ({ groups = [], fallbackHeader = {}, fallb
 
         // Footer row on each page of this expediente (matching HojaControl.jsx lines 562-570)
         const totalGrpPages = grpPages.length;
+        const realDocsInGrp = (grp.documentos || []).filter(d => String(d.tipo || '').trim() !== '').length;
+        const hcSeal = buildIntegritySeal({
+            formatCode: 'GD-F-003-V04',
+            responsable: sanitizeWinAnsi(grp.responsable || fallbackResponsable || 'SENA CIMI'),
+            supervisor: sanitizeWinAnsi(grp.identificacion_expediente || '').slice(0, 32),
+            totalRecords: realDocsInGrp,
+            dateStr: new Date().toISOString().slice(0, 10)
+        });
         grpPages.forEach((entry, pIdx) => {
             const p = entry.page;
             let fy = entry.bottomY;
-            if (fy - FOOTER_H < 14) fy = 14 + FOOTER_H;
+            if (fy - FOOTER_H < 30) fy = 30 + FOOTER_H;
 
             drawBlackBoxCell(p, BX, fy, BW, FOOTER_H, { font: fontReg });
             p.drawText('NOMBRES Y APELLIDOS DEL RESPONSABLE DE ARCHIVAR LA INFORMACIÓN:', {
@@ -3503,40 +4330,75 @@ const renderOfficialGdF003Pdf = async ({ groups = [], fallbackHeader = {}, fallb
                 borderColor: BLACK,
                 borderWidth: 1.2
             });
+            drawPdfVerificationFooter(p, {
+                BX, BW, bottomY: finalBottom, fontReg, fontBold, rgb,
+                seal: hcSeal,
+                formatLabel: `HOJA DE CONTROL GD-F-003 v04 (PAG ${pIdx + 1}/${totalGrpPages})`,
+                totalLabel: `Tipos documentales: ${realDocsInGrp}`
+            });
         });
     }
 
     return pdfDoc.save();
 };
 
-// GET /inventory-users - Users list with uploaded document & expediente counts
+// GET /inventory-users - Users list with uploaded document & expediente counts (supports Admin, Supervisor & Contratista)
 router.get('/inventory-users', requireAuth, async (req, res) => {
     try {
         const { pool: pgPool } = require('../database_pg');
         const isAdmin = req.user && (req.user.role === 'admin' || req.user.role === 'superadmin');
 
-        if (!isAdmin) {
-            const own = await pgPool.query(
-                `SELECT u.id, u.full_name, u.document_no, u.area, u.position, u.role,
-                        (SELECT COUNT(*)::int FROM documents d
-                         WHERE d.user_id = u.id
-                            OR (d.expediente_id IS NOT NULL AND EXISTS (SELECT 1 FROM expediente_assignments ea WHERE ea.expediente_id = d.expediente_id AND ea.user_id = u.id))
-                        ) AS docs_uploaded,
-                        (SELECT COUNT(DISTINCT d.expediente_id)::int FROM documents d
-                         WHERE d.expediente_id IS NOT NULL
-                           AND (d.user_id = u.id OR EXISTS (SELECT 1 FROM expediente_assignments ea WHERE ea.expediente_id = d.expediente_id AND ea.user_id = u.id))
-                        ) AS expedientes_uploaded,
-                        (SELECT COUNT(DISTINCT ea.expediente_id)::int FROM expediente_assignments ea WHERE ea.user_id = u.id) AS assigned_expedientes,
-                        (SELECT COUNT(DISTINCT ea.expediente_id)::int FROM expediente_assignments ea
-                         WHERE ea.user_id = u.id AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = ea.expediente_id)
-                        ) AS assigned_sin_docs
-                 FROM users u WHERE u.id = $1 LIMIT 1`,
-                [req.user.id]
-            );
-            return res.json({ isAdmin: false, data: own.rows });
-        }
-
         const allRes = await pgPool.query(`
+            WITH doc_agg AS (
+                SELECT
+                    d.user_id AS uid,
+                    COUNT(d.id)::int AS docs_uploaded,
+                    COUNT(DISTINCT d.expediente_id)::int AS expedientes_uploaded
+                FROM documents d
+                WHERE d.expediente_id IS NOT NULL AND d.user_id IS NOT NULL
+                GROUP BY d.user_id
+            ),
+            user_uploaded_exps AS (
+                SELECT DISTINCT user_id AS uid, expediente_id
+                FROM documents
+                WHERE expediente_id IS NOT NULL AND user_id IS NOT NULL
+            ),
+            assign_agg AS (
+                SELECT
+                    ea.user_id AS uid,
+                    COUNT(DISTINCT ea.expediente_id)::int AS assigned_expedientes,
+                    COUNT(DISTINCT CASE WHEN uue.expediente_id IS NULL THEN ea.expediente_id END)::int AS assigned_sin_docs
+                FROM expediente_assignments ea
+                JOIN expedientes e_valid ON e_valid.id = ea.expediente_id
+                LEFT JOIN user_uploaded_exps uue ON uue.expediente_id = ea.expediente_id AND uue.uid = ea.user_id
+                GROUP BY ea.user_id
+            ),
+            assigned_docs_agg AS (
+                SELECT
+                    ea.user_id AS uid,
+                    COUNT(d.id)::int AS docs_in_assigned,
+                    COUNT(DISTINCT d.expediente_id)::int AS exps_with_docs_assigned
+                FROM expediente_assignments ea
+                JOIN documents d ON d.expediente_id = ea.expediente_id
+                GROUP BY ea.user_id
+            ),
+            combined_user_docs AS (
+                SELECT
+                    u2.id AS uid,
+                    COUNT(DISTINCT d.id)::int AS docs_total,
+                    COUNT(DISTINCT d.expediente_id)::int AS exps_total
+                FROM users u2
+                JOIN documents d ON d.expediente_id IS NOT NULL
+                    AND (
+                        d.user_id = u2.id
+                        OR EXISTS (
+                            SELECT 1 FROM expediente_assignments ea
+                            WHERE ea.expediente_id = d.expediente_id AND ea.user_id = u2.id
+                        )
+                    )
+                WHERE u2.role NOT IN ('admin', 'superadmin', 'instructor_fuid')
+                GROUP BY u2.id
+            )
             SELECT
                 u.id,
                 u.full_name,
@@ -3545,22 +4407,58 @@ router.get('/inventory-users', requireAuth, async (req, res) => {
                 u.position,
                 u.role,
                 u.is_active,
-                (SELECT COUNT(*)::int FROM documents d
-                 WHERE d.user_id = u.id
-                    OR (d.expediente_id IS NOT NULL AND EXISTS (SELECT 1 FROM expediente_assignments ea WHERE ea.expediente_id = d.expediente_id AND ea.user_id = u.id))
-                ) AS docs_uploaded,
-                (SELECT COUNT(DISTINCT d.expediente_id)::int FROM documents d
-                 WHERE d.expediente_id IS NOT NULL
-                   AND (d.user_id = u.id OR EXISTS (SELECT 1 FROM expediente_assignments ea WHERE ea.expediente_id = d.expediente_id AND ea.user_id = u.id))
-                ) AS expedientes_uploaded,
-                (SELECT COUNT(DISTINCT ea.expediente_id)::int FROM expediente_assignments ea WHERE ea.user_id = u.id) AS assigned_expedientes,
-                (SELECT COUNT(DISTINCT ea.expediente_id)::int FROM expediente_assignments ea
-                 WHERE ea.user_id = u.id AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = ea.expediente_id)
-                ) AS assigned_sin_docs
+                u.supervisor_id,
+                COALESCE(u.is_supervisor, 0) AS is_supervisor,
+                u.contract_number,
+                sup.full_name AS supervisor_name,
+                sup.position AS supervisor_position,
+                CASE
+                    WHEN u.role = 'instructor_fuid' THEN COALESCE(ada.docs_in_assigned, 0)
+                    WHEN u.role IN ('admin', 'superadmin') THEN COALESCE(da.docs_uploaded, 0)
+                    ELSE COALESCE(cud.docs_total, da.docs_uploaded, 0)
+                END AS docs_uploaded,
+                CASE
+                    WHEN u.role = 'instructor_fuid' THEN COALESCE(ada.exps_with_docs_assigned, 0)
+                    WHEN u.role IN ('admin', 'superadmin') THEN COALESCE(da.expedientes_uploaded, 0)
+                    ELSE COALESCE(cud.exps_total, da.expedientes_uploaded, 0)
+                END AS expedientes_uploaded,
+                COALESCE(aa.assigned_expedientes, 0) AS assigned_expedientes,
+                CASE
+                    WHEN u.role NOT IN ('admin', 'superadmin') THEN GREATEST(COALESCE(aa.assigned_expedientes, 0) - COALESCE(ada.exps_with_docs_assigned, 0), 0)
+                    ELSE COALESCE(aa.assigned_sin_docs, 0)
+                END AS assigned_sin_docs
             FROM users u
+            LEFT JOIN users sup ON sup.id = u.supervisor_id
+            LEFT JOIN doc_agg da ON da.uid = u.id
+            LEFT JOIN assign_agg aa ON aa.uid = u.id
+            LEFT JOIN assigned_docs_agg ada ON ada.uid = u.id
+            LEFT JOIN combined_user_docs cud ON cud.uid = u.id
             ORDER BY docs_uploaded DESC, u.full_name ASC
         `);
-        res.json({ isAdmin: true, data: allRes.rows });
+
+        const rows = allRes.rows || [];
+        if (isAdmin) {
+            return res.json({ isAdmin: true, isSupervisor: false, data: rows });
+        }
+
+        const myId = Number(req.user.id);
+        const meRow = rows.find(r => Number(r.id) === myId);
+        const supervisedRows = rows.filter(r => Number(r.supervisor_id) === myId || Number(r.id) === myId);
+        const isSupervisor = (meRow && Number(meRow.is_supervisor) === 1) || supervisedRows.length > 1;
+
+        if (isSupervisor) {
+            return res.json({
+                isAdmin: false,
+                isSupervisor: true,
+                data: supervisedRows
+            });
+        }
+
+        return res.json({
+            isAdmin: false,
+            isSupervisor: false,
+            data: meRow ? [meRow] : []
+        });
     } catch (err) {
         console.error('[GET /inventory-users] Error:', err);
         res.status(500).json({ error: err.message || 'Error consultando usuarios del inventario.' });
@@ -3583,7 +4481,7 @@ router.get('/inventory-preview', requireAuth, async (req, res) => {
             subseries: dataset.subseriesList,
             total_rows: isHojaControl ? dataset.hojaControlGroups.length : dataset.fuidRows.length,
             rows: dataset.fuidRows.slice(0, reqLimit),
-            hojaControlGroups: dataset.hojaControlGroups.slice(0, Math.min(reqLimit, 50))
+            hojaControlGroups: req.user?.role === 'instructor_fuid' ? [] : dataset.hojaControlGroups.slice(0, Math.min(reqLimit, 50))
         });
     } catch (err) {
         console.error('[GET /inventory-preview] Error:', err);
@@ -3597,6 +4495,10 @@ router.get('/inventory-pdf', requireAuth, async (req, res) => {
         const dataset = await buildInventoryDataset(req, 600);
         const q = req.query || {};
 
+        const customOficinaOverridden = q.oficina_productora !== undefined &&
+            String(q.oficina_productora).trim() !== '' &&
+            String(q.oficina_productora).trim() !== String(dataset.headerDefaults.oficina_productora || '').trim();
+
         const mergedHeader = {
             sede: q.sede !== undefined ? q.sede : dataset.headerDefaults.sede,
             cod_sede: q.cod_sede !== undefined ? q.cod_sede : dataset.headerDefaults.cod_sede,
@@ -3608,7 +4510,8 @@ router.get('/inventory-pdf', requireAuth, async (req, res) => {
             reg_mes: q.reg_mes !== undefined ? q.reg_mes : dataset.headerDefaults.reg_mes,
             reg_dia: q.reg_dia !== undefined ? q.reg_dia : dataset.headerDefaults.reg_dia,
             nut: q.nut !== undefined ? q.nut : dataset.headerDefaults.nut,
-            objeto: q.objeto !== undefined ? q.objeto : dataset.headerDefaults.objeto
+            objeto: q.objeto !== undefined ? q.objeto : dataset.headerDefaults.objeto,
+            allow_dynamic_oficina: !customOficinaOverridden
         };
 
         const mergedSignatures = {
@@ -3675,5 +4578,19 @@ router.post('/inventory-pdf', requireAuth, async (req, res) => {
         res.status(500).json({ error: err.message || 'Error generando el PDF GD-F-004.' });
     }
 });
+
+router.helpers = {
+    withExpedienteLock,
+    withTwoExpedientesLock,
+    allocateUniqueFilename,
+    writeExclusiveBuffer,
+    copyExclusiveFile,
+    resolveTargetDirsForExpediente,
+    getTypologyOrderMapForIds,
+    computeFileMd5Hex,
+    userCanManageDocOrExp,
+    isPathSharedByOtherRow,
+    safeUnlinkIfUnreferenced
+};
 
 module.exports = router;

@@ -6,6 +6,13 @@ const path = require('path');
 const { requireAuth } = require('../middleware/authMiddleware');
 const { recordAesDocConfirmation } = require('./aes_confirmations');
 
+// Caché corta para /api/ades/pending (15 s) con invalidación automática en escritura
+const adesPendingCache = new Map();
+const ADES_PENDING_CACHE_TTL_MS = 15000;
+function invalidateAdesPendingCache() {
+    adesPendingCache.clear();
+}
+
 // Resolutor inteligente de rutas físicas de documentos en servidor (soporta /mnt/almacen/9224 vs /689224/ y rutas relativas)
 const resolveDocumentPath = (docPath, filename) => {
     if (!docPath) return null;
@@ -60,16 +67,28 @@ const resolveDocDependency = (row, orgList = [], sessionUser = null) => {
     const text = `${row.subserie || ''} ${row.filename || ''} ${row.expediente_code || ''} ${row.title || ''}`.toUpperCase();
 
     const findOrg = (secCode, subCode) => {
-        return orgList.find(o => 
-            (subCode ? o.subsection_code === subCode : (!o.subsection_code || o.subsection_code === ''))
-        ) || null;
+        return orgList.find(o => {
+            if (subCode) return String(o.subsection_code || '').trim() === subCode;
+            return String(o.section_code || '').trim() === secCode && (!o.subsection_code || String(o.subsection_code).trim() === '');
+        }) || null;
     };
 
-    const orgSubdireccion = findOrg('9224', '') || { id: 6, section_name: 'SUBDIRECCION DE CENTRO', subsection_name: '', onbase_user: 'TVILLAMIZARJ' };
+    const orgSubdireccion = findOrg('9224', '') || orgList.find(o => Number(o.id) === 6) || { id: 6, section_name: 'SUBDIRECCION DE CENTRO', subsection_name: '', onbase_user: 'TVILLAMIZARJ' };
     const orgAdminEducativa = findOrg('9224', '9224.2') || { id: 7, section_name: 'SUBDIRECCION DE CENTRO', subsection_name: 'GRUPO ADMINISTRACION EDUCATIVA', onbase_user: 'luepitar' };
     const orgFormacion = findOrg('9224', '9224.4') || { id: 8, section_name: 'SUBDIRECCION DE CENTRO', subsection_name: 'GRUPO DE FORMACION PROFESIONAL INTEGRAL', onbase_user: 'EDHERNANDEZM' };
+    const orgRelCorp = orgList.find(o => String(o.section_code || '').trim() === '681040' || String(o.center_code || '').trim() === '681040' || Number(o.id) === 9)
+        || { id: 9, section_name: 'GRUPO DE PROMOCION Y RELACIONES CORPORATIVAS', subsection_name: '', onbase_user: '' };
 
     // 1. Detección por código de subserie o serie TRD
+    if (text.includes('681040') || text.includes('68.1080')) {
+        return {
+            dependency_id: orgRelCorp.id || 9,
+            dependency_name: orgRelCorp.section_name || 'Grupo de Promoción y Relaciones Corporativas',
+            dependency_code: '681040',
+            onbase_user: String(orgRelCorp.onbase_user || orgRelCorp.onbase_username || '').trim() || 'Sin configurar',
+            rule: 'TRD 681040 (Relaciones Corporativas)'
+        };
+    }
     if (text.includes('9224.4') || text.includes('68.9224.4')) {
         return {
             dependency_id: 8,
@@ -99,6 +118,15 @@ const resolveDocDependency = (row, orgList = [], sessionUser = null) => {
     }
 
     // 2. Por organization_id del documento
+    if (Number(row.organization_id) === 9) {
+        return {
+            dependency_id: orgRelCorp.id || 9,
+            dependency_name: orgRelCorp.section_name || 'Grupo de Promoción y Relaciones Corporativas',
+            dependency_code: '681040',
+            onbase_user: String(orgRelCorp.onbase_user || orgRelCorp.onbase_username || '').trim() || 'Sin configurar',
+            rule: 'Org ID 9'
+        };
+    }
     if (row.organization_id === 8) {
         return { dependency_id: 8, dependency_name: orgFormacion.subsection_name || 'Formación Profesional Integral', dependency_code: '9224.4', onbase_user: orgFormacion.onbase_user || 'EDHERNANDEZM', rule: 'Org ID 8' };
     }
@@ -111,6 +139,15 @@ const resolveDocDependency = (row, orgList = [], sessionUser = null) => {
 
     // 3. Por dependencia del usuario autenticado (si no es admin)
     if (sessionUser && sessionUser.organization_id) {
+        if (Number(sessionUser.organization_id) === 9) {
+            return {
+                dependency_id: orgRelCorp.id || 9,
+                dependency_name: orgRelCorp.section_name || 'Grupo de Promoción y Relaciones Corporativas',
+                dependency_code: '681040',
+                onbase_user: String(orgRelCorp.onbase_user || orgRelCorp.onbase_username || '').trim() || 'Sin configurar',
+                rule: 'Usuario Sesión (Relaciones Corporativas)'
+            };
+        }
         if (sessionUser.organization_id === 8) {
             return { dependency_id: 8, dependency_name: orgFormacion.subsection_name || 'Formación Profesional Integral', dependency_code: '9224.4', onbase_user: orgFormacion.onbase_user || 'EDHERNANDEZM', rule: 'Usuario Sesión (Formación)' };
         }
@@ -171,6 +208,14 @@ const validateExpedienteTypologies = (expedienteId, callback) => {
 router.get('/pending', requireAuth, (req, res) => {
     const { status } = req.query;
     const activeStatus = status || 'Pendiente';
+    const reqDepFilterKey = req.query.dependency ? String(req.query.dependency).trim() : 'all';
+    const pendingCacheKey = `${req.user?.role || 'anon'}:${req.user?.id || 0}:${activeStatus}:${reqDepFilterKey}`;
+    if (req.query?.refresh !== '1') {
+        const cachedPending = adesPendingCache.get(pendingCacheKey);
+        if (cachedPending && (Date.now() - cachedPending.ts < ADES_PENDING_CACHE_TTL_MS)) {
+            return res.json(cachedPending.payload);
+        }
+    }
     
     const params = [];
     let whereClause = '';
@@ -227,6 +272,8 @@ router.get('/pending', requireAuth, (req, res) => {
         whereClause += ` AND (e.subserie LIKE '%9224.2%' OR (e.subserie IS NULL AND d.organization_id = 7))`;
     } else if (reqDepFilter === '9224.4') {
         whereClause += ` AND (e.subserie LIKE '%9224.4%' OR (e.subserie IS NULL AND d.organization_id = 8))`;
+    } else if (reqDepFilter === '681040') {
+        whereClause += ` AND (e.subserie LIKE '%681040%' OR d.organization_id = 9)`;
     }
 
     const query = `
@@ -243,7 +290,7 @@ router.get('/pending', requireAuth, (req, res) => {
         FROM documents d
         LEFT JOIN expedientes e ON d.expediente_id = e.id
         ${whereClause}
-        LIMIT 50000
+        LIMIT 150000
     `;
     db.all(query, params, async (err, rawRows) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -261,7 +308,18 @@ router.get('/pending', requireAuth, (req, res) => {
             if (s.series_code) serByCode.set(String(s.series_code).trim(), s);
         });
         const subById = new Map();
-        subRows.forEach(sb => subById.set(sb.id, sb));
+        const subByCode = new Map();
+        const subBySuffix = new Map();
+        subRows.forEach(sb => {
+            subById.set(sb.id, sb);
+            const code = String(sb.subseries_code || '').trim().toUpperCase();
+            if (code) {
+                if (!subByCode.has(code)) subByCode.set(code, sb);
+                const dashParts = code.split('-');
+                const suffix = dashParts[dashParts.length - 1];
+                if (suffix && !subBySuffix.has(suffix)) subBySuffix.set(suffix, sb);
+            }
+        });
 
         const cleanTyp = (s) => String(s || '').trim().replace(/^[0-9]+\s*[._)-]\s*/, '').replace(/_[0-9]+$/, '').trim().toUpperCase();
         const typMap = new Map();
@@ -279,16 +337,32 @@ router.get('/pending', requireAuth, (req, res) => {
 
         const rows = (rawRows || []).map(r => {
             const eSub = String(r.subserie || '').trim();
+            const eSubUpper = eSub.toUpperCase();
             let sb = r.trd_subseries_id ? subById.get(r.trd_subseries_id) : null;
-            if (!sb && eSub) {
-                sb = subRows.find(x => x.subseries_code === eSub || eSub.toUpperCase().endsWith('-' + String(x.subseries_code || '').toUpperCase())) || null;
+            if (!sb && eSubUpper) {
+                sb = subByCode.get(eSubUpper) || null;
+                if (!sb) {
+                    const lastDash = eSubUpper.lastIndexOf('-');
+                    if (lastDash !== -1) {
+                        sb = subBySuffix.get(eSubUpper.slice(lastDash + 1)) || null;
+                    }
+                }
             }
             let sr = r.trd_series_id ? serById.get(r.trd_series_id) : (sb ? serById.get(sb.series_id) : null);
             if (!sr && eSub) sr = serByCode.get(eSub) || null;
 
             const tInfo = typMap.get(cleanTyp(r.typology_name));
+            let parsedDocMeta = {};
+            try {
+                parsedDocMeta = typeof r.metadata_values === 'string'
+                    ? JSON.parse(r.metadata_values || '{}')
+                    : (r.metadata_values || {});
+            } catch (_) {}
+            const docNotes = r.notes || r.observaciones || parsedDocMeta.notes || parsedDocMeta.observaciones || parsedDocMeta.nota || parsedDocMeta.description || '';
             return {
                 ...r,
+                notes: docNotes,
+                observaciones: docNotes,
                 subserie_name: sb?.subseries_name || sr?.series_name || '',
                 series_name: sr?.series_name || '',
                 typology_order: tInfo ? tInfo.min_id : 9999,
@@ -348,20 +422,52 @@ router.get('/pending', requireAuth, (req, res) => {
             // Control de duplicados y orden de oleada de tipología por expediente
             const seenTypByExp = new Map();
             const waveCounterByExp = new Map();
-            const normTypName = (t, fname = '') => {
-                const base = String(t || '').trim().replace(/^[0-9]+\s*[._)-]\s*/, '').replace(/_[0-9]+$/, '').toUpperCase();
+            const parsedExpMetaByExpId = new Map();
+            const normTypName = (t, fname = '', docRow = null) => {
+                const base = String(t || '').trim().replace(/^[0-9]+\s*[._)-]\s*/, '').replace(/\s*\(\s*ANEXO[^)]*\)\s*/gi, '').replace(/_[0-9]+$/, '').trim().toUpperCase();
+                const isHistoriaAcademica = docRow && (
+                    Number(docRow.trd_series_id) === 97 ||
+                    String(docRow.subserie || docRow.series_code || '').includes('68.9224.4-37')
+                );
+                if (isHistoriaAcademica) {
+                    const fileId = String(docRow.path || docRow.storage_path || fname || '').trim().toUpperCase();
+                    if (fileId) return `${base}__HA_FILE_${fileId}`;
+                }
+                const isCompetenciasLaborales = docRow && (
+                    Number(docRow.trd_series_id) === 105 ||
+                    String(docRow.subserie || docRow.series_code || '').includes('68.9224.4-77')
+                );
+                if (isCompetenciasLaborales) {
+                    const fileId = String(docRow.path || docRow.storage_path || fname || '').trim().toUpperCase();
+                    if (fileId) return `${base}__COMP_FILE_${fileId}`;
+                }
+                const radMatch = String(fname || '').match(/_([0-9]+(?:-[0-9]+){1,4})(?=\.[^.]+$|$)/);
+                if (radMatch) return `${base}__RAD_${radMatch[1]}`;
                 const sfx = String(fname || '').match(/_([2-9]|[1-9][0-9]+)(?=\.[^.]+$|$)/);
-                return sfx ? `${base}__ANEXO_${sfx[1]}` : base;
+                if (sfx) return `${base}__ANEXO_${sfx[1]}`;
+                const parenAnexo = String(fname || '').match(/\(\s*ANEXO\s*([0-9]*)\s*\)/i);
+                if (parenAnexo) {
+                    const num = parenAnexo[1] ? parenAnexo[1].trim() : '1';
+                    const leadMatch = String(fname || '').match(/^([0-9]+)_/);
+                    return `${base}__PAREN_ANEXO_${num}_${leadMatch ? leadMatch[1] : ''}`;
+                }
+                return base;
             };
 
             rows.forEach(row => {
                 let docMeta = {};
                 let expMeta = {};
                 try { if (row.metadata_values) docMeta = JSON.parse(row.metadata_values); } catch (e) {}
-                try { if (row.expediente_metadata) expMeta = JSON.parse(row.expediente_metadata); } catch (e) {}
-                
                 const expId = row.expediente_id;
-                const hasFirstThree = expId ? (validationResults[expId] ?? true) : true;
+                if (expId && parsedExpMetaByExpId.has(expId)) {
+                    expMeta = parsedExpMetaByExpId.get(expId);
+                } else {
+                    try { if (row.expediente_metadata) expMeta = JSON.parse(row.expediente_metadata); } catch (e) {}
+                    if (!expMeta || typeof expMeta !== 'object') expMeta = {};
+                    if (expId) parsedExpMetaByExpId.set(expId, expMeta);
+                }
+                const isRelCorpOrSerie27 = Number(row.organization_id) === 9 || String(row.subserie || '').includes('681040') || String(row.subserie || '').endsWith('-27');
+                const hasFirstThree = isRelCorpOrSerie27 ? true : (expId ? (validationResults[expId] ?? true) : true);
 
                 // If not admin/superadmin, and it doesn't have the first three, we omit it.
                 if (!isUserAdmin && !hasFirstThree) {
@@ -376,10 +482,11 @@ router.get('/pending', requireAuth, (req, res) => {
                     if (reqDep === '9224' && depInfo.dependency_code !== '9224') return;
                     if (reqDep === '9224.2' && depInfo.dependency_code !== '9224.2') return;
                     if (reqDep === '9224.4' && depInfo.dependency_code !== '9224.4') return;
+                    if (reqDep === '681040' && depInfo.dependency_code !== '681040') return;
                 }
 
                 const expKey = expId || `DOC_${row.id}`;
-                const cleanTypKey = normTypName(row.typology_name || row.filename, row.filename);
+                const cleanTypKey = normTypName(row.typology_name || row.filename, row.filename, row);
                 if (!seenTypByExp.has(expKey)) seenTypByExp.set(expKey, new Set());
                 const expTypSet = seenTypByExp.get(expKey);
                 const isDuplicateTypology = cleanTypKey ? expTypSet.has(cleanTypKey) : false;
@@ -404,6 +511,8 @@ router.get('/pending', requireAuth, (req, res) => {
                 });
             });
 
+            if (adesPendingCache.size >= 40) adesPendingCache.clear();
+            adesPendingCache.set(pendingCacheKey, { ts: Date.now(), payload: processed });
             res.json(processed);
         });
     });
@@ -468,6 +577,8 @@ router.get('/all', requireAuth, (req, res) => {
                     trd_rule: depInfo.rule
                 };
             });
+            if (adesPendingCache.size >= 40) adesPendingCache.clear();
+            adesPendingCache.set(pendingCacheKey, { ts: Date.now(), payload: processed });
             res.json(processed);
         });
     });
@@ -501,6 +612,7 @@ router.post('/update-status', (req, res) => {
                 sourceMode: 'CONFIRMACION_MANUAL'
             }).catch(() => {});
         }
+        invalidateAdesPendingCache();
         res.json({ message: 'Document status updated', id });
     });
 });
@@ -577,6 +689,7 @@ router.post('/mark-cargado', requireAuth, (req, res) => {
     function checkDone() {
         completedCount++;
         if (completedCount >= cleanedCodes.length) {
+            invalidateAdesPendingCache();
             return res.json({ success: true, message: `Expedientes procesados. Documentos actualizados: ${totalUpdated}` });
         }
     }
@@ -585,19 +698,26 @@ router.post('/mark-cargado', requireAuth, (req, res) => {
 // Marcar IDs de documentos o expedientes específicos como Cargado y Verificado Manualmente OK
 router.post('/mark-documents-cargado', requireAuth, (req, res) => {
     const { document_ids, expediente_ids } = req.body;
-    
+    const isAdminUser = req.user && (req.user.role === 'admin' || req.user.role === 'superadmin');
+    const orgClause = isAdminUser ? '' : ' AND organization_id = ?';
+    const extraOrgParam = isAdminUser ? [] : [req.user?.organization_id || 0];
+
     if (Array.isArray(document_ids) && document_ids.length > 0) {
         const placeholders = document_ids.map(() => '?').join(',');
-        const sql = `UPDATE documents SET status = 'Cargado', load_date = COALESCE(load_date, NOW()), onbase_verified = 2, onbase_verify_stage = 'Verificado Manualmente OK ✅', onbase_verified_at = NOW() WHERE id IN (${placeholders})`;
-        db.run(sql, document_ids, function(err) {
+        const sql = `UPDATE documents SET status = 'Cargado', load_date = COALESCE(load_date, NOW()), onbase_verified = 2, onbase_verify_stage = 'Verificado Manualmente OK ✅', onbase_verified_at = NOW() WHERE id IN (${placeholders})${orgClause}`;
+        db.run(sql, [...document_ids, ...extraOrgParam], function(err) {
             if (err) return res.status(500).json({ error: err.message });
+            try { require('../controllers/automationController').syncManualVerifyInVerifierMemory({ action: 'ok', documentIds: document_ids }); } catch (_) {}
+            invalidateAdesPendingCache();
             return res.json({ success: true, count: this.changes || 0, message: `${this.changes || 0} documento(s) marcados como Cargado y OK en AES` });
         });
     } else if (Array.isArray(expediente_ids) && expediente_ids.length > 0) {
         const placeholders = expediente_ids.map(() => '?').join(',');
-        const sql = `UPDATE documents SET status = 'Cargado', load_date = COALESCE(load_date, NOW()), onbase_verified = 2, onbase_verify_stage = 'Verificado Manualmente OK ✅', onbase_verified_at = NOW() WHERE expediente_id IN (${placeholders})`;
-        db.run(sql, expediente_ids, function(err) {
+        const sql = `UPDATE documents SET status = 'Cargado', load_date = COALESCE(load_date, NOW()), onbase_verified = 2, onbase_verify_stage = 'Verificado Manualmente OK ✅', onbase_verified_at = NOW() WHERE expediente_id IN (${placeholders})${orgClause}`;
+        db.run(sql, [...expediente_ids, ...extraOrgParam], function(err) {
             if (err) return res.status(500).json({ error: err.message });
+            try { require('../controllers/automationController').syncManualVerifyInVerifierMemory({ action: 'ok', expedienteIds: expediente_ids }); } catch (_) {}
+            invalidateAdesPendingCache();
             return res.json({ success: true, count: this.changes || 0, message: `Documentos del expediente marcados como Cargado y OK en AES` });
         });
     } else {
@@ -609,29 +729,36 @@ router.post('/mark-documents-cargado', requireAuth, (req, res) => {
 router.post('/manual-verify', requireAuth, (req, res) => {
     const { action = 'ok', document_ids = [], expediente_ids = [] } = req.body || {};
     const isOk = action === 'ok';
+    const isAdminUser = req.user && (req.user.role === 'admin' || req.user.role === 'superadmin');
+    const orgClause = isAdminUser ? '' : ' AND organization_id = ?';
+    const extraOrgParam = isAdminUser ? [] : [req.user?.organization_id || 0];
 
     if (Array.isArray(document_ids) && document_ids.length > 0) {
         const placeholders = document_ids.map(() => '?').join(',');
         const sql = isOk
-            ? `UPDATE documents SET status = 'Cargado', load_date = COALESCE(load_date, NOW()), onbase_verified = 2, onbase_verify_stage = 'Verificado Manualmente OK ✅', onbase_verified_at = NOW() WHERE id IN (${placeholders})`
-            : `UPDATE documents SET status = 'Pendiente', load_date = NULL, onbase_verified = 0, onbase_verify_stage = NULL, onbase_verified_at = NULL WHERE id IN (${placeholders})`;
-        db.run(sql, document_ids, function (err) {
+            ? `UPDATE documents SET status = 'Cargado', load_date = COALESCE(load_date, NOW()), onbase_verified = 2, onbase_verify_stage = 'Verificado Manualmente OK ✅', onbase_verified_at = NOW() WHERE id IN (${placeholders})${orgClause}`
+            : `UPDATE documents SET status = 'Pendiente', load_date = NULL, onbase_verified = 0, onbase_verify_stage = NULL, onbase_verified_at = NULL WHERE id IN (${placeholders})${orgClause}`;
+        db.run(sql, [...document_ids, ...extraOrgParam], function (err) {
             if (err) return res.status(500).json({ error: err.message });
+            try { require('../controllers/automationController').syncManualVerifyInVerifierMemory({ action: isOk ? 'ok' : 'pendiente', documentIds: document_ids }); } catch (_) {}
+            invalidateAdesPendingCache();
             return res.json({
                 success: true,
-                count: this.changes || document_ids.length,
+                count: this.changes || 0,
                 message: isOk
-                    ? `✅ ${document_ids.length} documento(s) aprobados con OK.`
-                    : `↩️ ${document_ids.length} documento(s) devueltos a Pendiente para cargue.`
+                    ? `✅ ${this.changes || document_ids.length} documento(s) aprobados con OK.`
+                    : `↩️ ${this.changes || document_ids.length} documento(s) devueltos a Pendiente para cargue.`
             });
         });
     } else if (Array.isArray(expediente_ids) && expediente_ids.length > 0) {
         const placeholders = expediente_ids.map(() => '?').join(',');
         const sql = isOk
-            ? `UPDATE documents SET status = 'Cargado', load_date = COALESCE(load_date, NOW()), onbase_verified = 2, onbase_verify_stage = 'Verificado Manualmente OK ✅', onbase_verified_at = NOW() WHERE expediente_id IN (${placeholders})`
-            : `UPDATE documents SET status = 'Pendiente', load_date = NULL, onbase_verified = 0, onbase_verify_stage = NULL, onbase_verified_at = NULL WHERE expediente_id IN (${placeholders})`;
-        db.run(sql, expediente_ids, function (err) {
+            ? `UPDATE documents SET status = 'Cargado', load_date = COALESCE(load_date, NOW()), onbase_verified = 2, onbase_verify_stage = 'Verificado Manualmente OK ✅', onbase_verified_at = NOW() WHERE expediente_id IN (${placeholders})${orgClause}`
+            : `UPDATE documents SET status = 'Pendiente', load_date = NULL, onbase_verified = 0, onbase_verify_stage = NULL, onbase_verified_at = NULL WHERE expediente_id IN (${placeholders})${orgClause}`;
+        db.run(sql, [...expediente_ids, ...extraOrgParam], function (err) {
             if (err) return res.status(500).json({ error: err.message });
+            try { require('../controllers/automationController').syncManualVerifyInVerifierMemory({ action: isOk ? 'ok' : 'pendiente', expedienteIds: expediente_ids }); } catch (_) {}
+            invalidateAdesPendingCache();
             return res.json({
                 success: true,
                 count: this.changes || 0,
@@ -655,6 +782,10 @@ router.post('/update-typology', requireAuth, (req, res) => {
 
     db.get("SELECT d.*, e.subserie FROM documents d LEFT JOIN expedientes e ON d.expediente_id = e.id WHERE d.id = ?", [id], (err, doc) => {
         if (err || !doc) return res.status(404).json({ error: 'Documento no encontrado' });
+        const isAdminUser = req.user && (req.user.role === 'admin' || req.user.role === 'superadmin');
+        if (!isAdminUser && Number(doc.organization_id) !== Number(req.user?.organization_id)) {
+            return res.status(403).json({ error: 'No tiene permisos para modificar documentos de otra dependencia.' });
+        }
 
         // Buscar onbase_name y orden en trd_typologies
         const normTyp = cleanTypology.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
@@ -711,6 +842,7 @@ router.post('/update-typology', requireAuth, (req, res) => {
                 [cleanTypology, finalFilename, finalPath, id],
                 function (uErr) {
                     if (uErr) return res.status(500).json({ error: uErr.message });
+                    invalidateAdesPendingCache();
                     return res.json({
                         success: true,
                         message: 'Tipología actualizada correctamente',

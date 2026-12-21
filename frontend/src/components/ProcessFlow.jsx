@@ -22,7 +22,7 @@ const ProcessFlow = ({ steps, currentStep = -1 }) => {
                                     top: '40px', 
                                     width: '2px', 
                                     height: 'calc(100% - 20px)', 
-                                    background: index < currentStep ? '#10b981' : '#e5e7eb',
+                                    background: index < currentStep ? '#2563EB' : '#e5e7eb',
                                     zIndex: 0
                                 }}></div>
                             )}
@@ -32,8 +32,8 @@ const ProcessFlow = ({ steps, currentStep = -1 }) => {
                                 width: '30px', 
                                 height: '30px', 
                                 borderRadius: '50%', 
-                                background: index < currentStep ? '#10b981' : (index === currentStep ? '#3b82f6' : '#fff'),
-                                border: `2px solid ${index <= currentStep ? (index === currentStep ? '#3b82f6' : '#10b981') : '#e5e7eb'}`,
+                                background: index < currentStep ? '#2563EB' : (index === currentStep ? '#3b82f6' : '#fff'),
+                                border: `2px solid ${index <= currentStep ? (index === currentStep ? '#3b82f6' : '#2563EB') : '#e5e7eb'}`,
                                 display: 'flex', 
                                 alignItems: 'center', 
                                 justifyContent: 'center',

@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const automationController = require('../controllers/automationController');
-const { requireAuth, requireAdmin } = require('../middleware/authMiddleware');
+const { requireAuth, requireAdmin, requireAesAccess } = require('../middleware/authMiddleware');
 
 const setLongTimeout = (req, res, next) => {
     req.setTimeout(600000);
@@ -9,31 +9,35 @@ const setLongTimeout = (req, res, next) => {
     next();
 };
 
-router.post('/execute', requireAuth, requireAdmin, setLongTimeout, automationController.executeAutomation);
-router.get('/status', requireAuth, requireAdmin, automationController.getAutomationStatus);
-router.get('/frame', requireAuth, requireAdmin, automationController.getAutomationFrame);
+router.post('/execute', requireAuth, requireAesAccess, setLongTimeout, automationController.executeAutomation);
+router.get('/status', requireAuth, requireAesAccess, automationController.getAutomationStatus);
+router.get('/frame', requireAuth, requireAesAccess, automationController.getAutomationFrame);
 router.post('/unity-execute', requireAuth, requireAdmin, setLongTimeout, automationController.executeUnityAutomation);
-router.get('/stream', requireAuth, requireAdmin, automationController.streamAutomation);
+router.get('/stream', requireAuth, requireAesAccess, automationController.streamAutomation);
 router.post('/diagnostic', requireAuth, requireAdmin, automationController.executeDiagnostic);
 router.post('/unity-robot', requireAuth, requireAdmin, automationController.runUnityRobot);
 router.get('/pm2-logs', automationController.getPM2Logs);
 
-// Rutas de Interacción Manual
-router.post('/click', requireAuth, requireAdmin, automationController.clickActivePage);
-router.post('/type', requireAuth, requireAdmin, automationController.typeActivePage);
-router.post('/press-key', requireAuth, requireAdmin, automationController.pressKeyActivePage);
-router.post('/kill', requireAuth, requireAdmin, automationController.killActiveAutomation);
+// Autogestión segura de credenciales OnBase por dependencia
+router.get('/my-onbase-credentials', requireAuth, requireAesAccess, automationController.getMyOnBaseCredentials);
+router.put('/my-onbase-credentials', requireAuth, requireAesAccess, automationController.saveMyOnBaseCredentials);
 
-// Rutas del Bot Verificador Independiente OnBase + Desbloqueo Remoto + Alertas Móvil/PC
-router.post('/verify-expedientes', requireAuth, setLongTimeout, automationController.verifyExpedientesOnBase);
-router.get('/verification-report', requireAuth, automationController.getVerificationReport);
-router.post('/toggle-auto-verify', requireAuth, automationController.toggleAutoVerify);
-router.post('/unlock-bot', requireAuth, automationController.unlockBotSession);
-router.post('/skip-verifier-wait', requireAuth, automationController.skipVerifierWait);
-router.get('/alert-settings', requireAuth, automationController.getAlertSettings);
-router.post('/alert-settings', requireAuth, automationController.saveAlertSettings);
-router.post('/test-alert', requireAuth, automationController.sendTestAlert);
-router.post('/clear-alerts', requireAuth, automationController.clearSystemAlerts);
+// Rutas de Interacción Manual
+router.post('/click', requireAuth, requireAesAccess, automationController.clickActivePage);
+router.post('/type', requireAuth, requireAesAccess, automationController.typeActivePage);
+router.post('/press-key', requireAuth, requireAesAccess, automationController.pressKeyActivePage);
+router.post('/kill', requireAuth, requireAesAccess, automationController.killActiveAutomation);
+
+// Rutas del Bot Verificador Independiente OnBase + Índice Electrónico + Desbloqueo Remoto + Alertas Móvil/PC
+router.post('/verify-expedientes', requireAuth, requireAesAccess, setLongTimeout, automationController.verifyExpedientesOnBase);
+router.get('/verification-report', requireAuth, requireAesAccess, automationController.getVerificationReport);
+router.get('/verification-excel', requireAuth, requireAesAccess, setLongTimeout, automationController.exportVerificationExcel);
+router.post('/toggle-auto-verify', requireAuth, requireAdmin, automationController.toggleAutoVerify);
+router.post('/unlock-bot', requireAuth, requireAesAccess, automationController.unlockBotSession);
+router.post('/skip-verifier-wait', requireAuth, requireAesAccess, automationController.skipVerifierWait);
+router.get('/alert-settings', requireAuth, requireAdmin, automationController.getAlertSettings);
+router.post('/alert-settings', requireAuth, requireAdmin, automationController.saveAlertSettings);
+router.post('/test-alert', requireAuth, requireAdmin, automationController.sendTestAlert);
+router.post('/clear-alerts', requireAuth, requireAdmin, automationController.clearSystemAlerts);
 
 module.exports = router;
-

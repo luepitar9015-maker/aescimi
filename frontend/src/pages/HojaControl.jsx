@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
-import html2pdf from 'html2pdf.js';
 import { Search, FileText, Download, Check, Briefcase, Save, CheckCircle2, AlertCircle } from 'lucide-react';
+import { buildQrSvgDataUri, computeIntegrityCode } from '../utils/qrSvg';
 
 const INTERNAL_HOJA_KEYS = new Set([
     'hoja_control_documentos', 'responsable_hoja_control',
@@ -110,9 +110,25 @@ function HojaControl() {
 
             const metaObj = expDetail.metadata_values || {};
 
-            // Load documents for this expediente
+            // Load documents for this expediente (strictly own uploaded documents for non-admins)
+            const storedUser = (() => { try { return JSON.parse(localStorage.getItem('user') || '{}'); } catch { return {}; } })();
+            const isAdminUser = storedUser.role === 'admin' || storedUser.role === 'superadmin';
             const res = await axios.get(`/api/documents/expediente/${exp.id}`);
-            const docs = res.data.data || [];
+            const rawDocs = res.data.data || [];
+            const docs = isAdminUser
+                ? rawDocs
+                : rawDocs.filter(d => Number(d.user_id) === Number(storedUser.id));
+
+            if (!isAdminUser && docs.length === 0) {
+                setSelectedExp(null);
+                setDocumentos([]);
+                setMensajeEstado({
+                    type: 'error',
+                    text: 'Usted aún no ha cargado documentos en este expediente. El expediente solo se refleja en su Inventario / Hoja de Control cuando haya cargado documentos.'
+                });
+                setLoading(false);
+                return;
+            }
             
             // Map saved docs metadata if present
             const savedDocsMap = {};
@@ -145,15 +161,13 @@ function HojaControl() {
             setFormCodSede(metaObj.regional_code || expDetail.regional_code || '');
             setFormUnidad(expDetail.center_name || expDetail.centro || '');
             setFormCodUnidad(metaObj.center_code || ((expDetail.regional_code && expDetail.center_code) ? `${expDetail.regional_code}.${expDetail.center_code}` : ''));
-            setFormOficina(expDetail.section_name || expDetail.dependencia || '');
+            setFormOficina(expDetail.subsection_name || expDetail.section_name || expDetail.dependencia || '');
             
-            let oficiaCode = metaObj.section_code || expDetail.section_code || '';
-            if (!metaObj.section_code && expDetail.regional_code && expDetail.center_code && expDetail.section_code) {
-                if (expDetail.section_code === expDetail.center_code) {
-                    oficiaCode = `${expDetail.regional_code}.${expDetail.center_code}`;
-                } else {
-                    oficiaCode = `${expDetail.regional_code}.${expDetail.center_code}.${expDetail.section_code}`;
-                }
+            let oficiaCode = metaObj.subsection_code || expDetail.subsection_code || metaObj.section_code || expDetail.section_code || '';
+            if (oficiaCode && expDetail.regional_code && !String(oficiaCode).startsWith(String(expDetail.regional_code))) {
+                oficiaCode = `${expDetail.regional_code}.${oficiaCode}`;
+            } else if (!oficiaCode && expDetail.regional_code && expDetail.center_code) {
+                oficiaCode = `${expDetail.regional_code}.${expDetail.center_code}`;
             }
             setFormCodOficina(oficiaCode);
         } catch (err) {
@@ -216,7 +230,7 @@ function HojaControl() {
         }
     };
 
-    const generarPDF = () => {
+    const generarPDF = async () => {
         if (!selectedExp) {
             alert("Por favor seleccione un expediente primero.");
             return;
@@ -224,8 +238,7 @@ function HojaControl() {
 
         setGenerandoPDF(true);
         
-        // Show template temporarily for capturing
-        if(templateRef.current) {
+        if (templateRef.current) {
             templateRef.current.style.display = 'block';
         }
 
@@ -237,18 +250,19 @@ function HojaControl() {
             jsPDF:        { unit: 'mm', format: 'letter', orientation: 'portrait' } 
         };
 
-        html2pdf().set(opt).from(templateRef.current).save().then(() => {
-            // Hide template again
-            if(templateRef.current) {
+        try {
+            const mod = await import('html2pdf.js');
+            const html2pdf = mod.default || mod;
+            await html2pdf().set(opt).from(templateRef.current).save();
+        } catch (err) {
+            console.error("Error generating PDF", err);
+            alert("Hubo un error al generar el PDF.");
+        } finally {
+            if (templateRef.current) {
                 templateRef.current.style.display = 'none';
             }
             setGenerandoPDF(false);
-        }).catch(err => {
-            console.error("Error generating PDF", err);
-            setGenerandoPDF(false);
-            if(templateRef.current) templateRef.current.style.display = 'none';
-            alert("Hubo un error al generar el PDF.");
-        });
+        }
     };
 
     return (
@@ -264,7 +278,7 @@ function HojaControl() {
             <div className="bg-white p-6 justify-between items-center rounded-lg shadow-sm border border-gray-200">
                 <div className="flex justify-between items-center mb-6">
                     <div>
-                        <h2 className="text-xl font-bold flex items-center gap-2 text-[#39A900]"><FileText /> Hoja de Control GD-F-003</h2>
+                        <h2 className="text-xl font-bold flex items-center gap-2 text-[#003893]"><FileText /> Hoja de Control GD-F-003</h2>
                         <p className="text-gray-500 text-sm mt-1">Busque un expediente para cargar sus documentos y generar la hoja de control.</p>
                     </div>
                 </div>
@@ -275,9 +289,9 @@ function HojaControl() {
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                         placeholder="Buscar expediente..." 
-                        className="flex-1 border border-gray-300 rounded p-2 focus:ring-2 focus:ring-[#39A900] outline-none"
+                        className="flex-1 border border-gray-300 rounded p-2 focus:ring-2 focus:ring-[#003893] outline-none"
                     />
-                    <button type="submit" disabled={loading} className="bg-[#39A900] text-white px-6 py-2 rounded hover:bg-green-700 flex items-center gap-2 font-medium">
+                    <button type="submit" disabled={loading} className="bg-[#003893] text-white px-6 py-2 rounded hover:bg-blue-700 flex items-center gap-2 font-medium">
                         <Search size={18} /> {loading ? 'Buscando...' : 'Buscar'}
                     </button>
                 </form>
@@ -314,20 +328,20 @@ function HojaControl() {
             {selectedExp && (
                 <div className="bg-white rounded-2xl shadow-xl overflow-hidden border border-gray-200 max-w-5xl mx-auto">
                     {/* Header App */}
-                    <div className="bg-[#39A900] p-6 text-white flex justify-between items-center flex-wrap gap-4">
+                    <div className="bg-[#003893] p-6 text-white flex justify-between items-center flex-wrap gap-4">
                         <div>
                             <h1 className="text-xl font-bold flex items-center gap-2"><Briefcase size={20}/> Diligenciamiento de Hoja de Control</h1>
-                            <p className="text-green-100 text-sm mt-1">Expediente: {selectedExp.expediente_code || selectedExp.title}</p>
+                            <p className="text-blue-100 text-sm mt-1">Expediente: {selectedExp.expediente_code || selectedExp.title}</p>
                         </div>
                         <div className="flex gap-2 flex-wrap items-center">
                              <button onClick={() => setSelectedExp(null)} className="bg-white/20 text-white hover:bg-white/30 font-bold py-2 px-4 rounded shadow transition-colors text-sm">
                                 Cambiar Exp.
                             </button>
-                            <button onClick={guardarHojaControl} disabled={guardando} className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2 px-4 rounded shadow transition-colors flex items-center gap-2 text-sm disabled:opacity-50 border border-emerald-500">
+                            <button onClick={guardarHojaControl} disabled={guardando} className="bg-blue-700 hover:bg-blue-800 text-white font-bold py-2 px-4 rounded shadow transition-colors flex items-center gap-2 text-sm disabled:opacity-50 border border-blue-500">
                                 <Save size={18} />
                                 {guardando ? 'Guardando...' : 'Guardar Exp.'}
                             </button>
-                            <button onClick={generarPDF} disabled={generandoPDF} className="bg-white text-[#39A900] hover:bg-gray-100 font-bold py-2 px-4 rounded shadow transition-colors flex items-center gap-2 text-sm disabled:opacity-50">
+                            <button onClick={generarPDF} disabled={generandoPDF} className="bg-white text-[#003893] hover:bg-gray-100 font-bold py-2 px-4 rounded shadow transition-colors flex items-center gap-2 text-sm disabled:opacity-50">
                                 <Download size={18} />
                                 {generandoPDF ? 'Generando...' : 'Generar PDF'}
                             </button>
@@ -339,10 +353,10 @@ function HojaControl() {
                         {mensajeEstado.text && (
                             <div className={`mb-6 p-4 rounded-xl flex items-center gap-3 border ${
                                 mensajeEstado.type === 'success' 
-                                    ? 'bg-green-50 border-green-200 text-green-800' 
+                                    ? 'bg-blue-50 border-blue-200 text-blue-800' 
                                     : 'bg-red-50 border-red-200 text-red-800'
                             }`}>
-                                {mensajeEstado.type === 'success' ? <CheckCircle2 size={20} className="text-green-600 flex-shrink-0" /> : <AlertCircle size={20} className="text-red-600 flex-shrink-0" />}
+                                {mensajeEstado.type === 'success' ? <CheckCircle2 size={20} className="text-blue-600 flex-shrink-0" /> : <AlertCircle size={20} className="text-red-600 flex-shrink-0" />}
                                 <span className="font-semibold text-sm">{mensajeEstado.text}</span>
                             </div>
                         )}
@@ -357,29 +371,29 @@ function HojaControl() {
                                 <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                                     <div className="md:col-span-8">
                                         <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Sede</label>
-                                        <input type="text" value={formSede} onChange={e=>setFormSede(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#39A900] outline-none" />
+                                        <input type="text" value={formSede} onChange={e=>setFormSede(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#003893] outline-none" />
                                     </div>
                                     <div className="md:col-span-4">
                                         <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Código Sede</label>
-                                        <input type="text" value={formCodSede} onChange={e=>setFormCodSede(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#39A900] outline-none" />
+                                        <input type="text" value={formCodSede} onChange={e=>setFormCodSede(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#003893] outline-none" />
                                     </div>
 
                                     <div className="md:col-span-8">
                                         <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Unidad Administrativa</label>
-                                        <input type="text" value={formUnidad} onChange={e=>setFormUnidad(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#39A900] outline-none" />
+                                        <input type="text" value={formUnidad} onChange={e=>setFormUnidad(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#003893] outline-none" />
                                     </div>
                                     <div className="md:col-span-4">
                                         <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Código Unidad</label>
-                                        <input type="text" value={formCodUnidad} onChange={e=>setFormCodUnidad(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#39A900] outline-none" />
+                                        <input type="text" value={formCodUnidad} onChange={e=>setFormCodUnidad(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#003893] outline-none" />
                                     </div>
 
                                     <div className="md:col-span-8">
                                         <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Oficina Productora</label>
-                                        <input type="text" value={formOficina} onChange={e=>setFormOficina(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#39A900] outline-none" />
+                                        <input type="text" value={formOficina} onChange={e=>setFormOficina(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#003893] outline-none" />
                                     </div>
                                     <div className="md:col-span-4">
                                         <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Código Oficina</label>
-                                        <input type="text" value={formCodOficina} onChange={e=>setFormCodOficina(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#39A900] outline-none" />
+                                        <input type="text" value={formCodOficina} onChange={e=>setFormCodOficina(e.target.value)} className="w-full border border-gray-300 rounded p-2 text-sm focus:ring-[#003893] outline-none" />
                                     </div>
 
                                     <div className="md:col-span-8">
@@ -455,14 +469,14 @@ function HojaControl() {
                             {/* SECCIÓN: RESPONSABLE Y BOTÓN DE GUARDADO AL PIE */}
                             <div className="pt-4 border-t border-gray-200">
                                 <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Nombres y Apellidos del Responsable de Archivar la Información:</label>
-                                <input type="text" value={responsable} onChange={e=>setResponsable(e.target.value)} className="w-full border border-gray-300 rounded p-2 focus:ring-[#39A900] outline-none" />
+                                <input type="text" value={responsable} onChange={e=>setResponsable(e.target.value)} className="w-full border border-gray-300 rounded p-2 focus:ring-[#003893] outline-none" />
                             </div>
 
                             <div className="flex justify-end pt-4">
                                 <button 
                                     onClick={guardarHojaControl} 
                                     disabled={guardando} 
-                                    className="bg-[#39A900] hover:bg-green-700 text-white font-bold py-3 px-8 rounded-xl shadow-lg transition-all flex items-center gap-2 text-base disabled:opacity-50"
+                                    className="bg-[#003893] hover:bg-blue-700 text-white font-bold py-3 px-8 rounded-xl shadow-lg transition-all flex items-center gap-2 text-base disabled:opacity-50"
                                 >
                                     <Save size={20} />
                                     {guardando ? 'Guardando cambios...' : 'Guardar Cambios de Hoja de Control'}
@@ -601,6 +615,21 @@ function HojaControl() {
                         </tr>
                     </tbody>
                 </table>
+                {selectedExp && (() => {
+                    const respStr = (responsable || 'SENA CIMI').toUpperCase();
+                    const dtStr = new Date().toISOString().slice(0, 10);
+                    const hashStr = computeIntegrityCode(`GD-F-003-V04|${respStr}|${selectedExp.id}|${documentos.length}|${dtStr}|SENA-CIMI-SGD`);
+                    const qrUri = buildQrSvgDataUri(`SENA-CIMI|GD-F-003-V04|EXP:${selectedExp.expediente_code || selectedExp.id}|DOCS:${documentos.length}|${dtStr}|HASH:${hashStr}`);
+                    return (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
+                            <img src={qrUri} alt="QR GD-F-003" style={{ width: '32px', height: '32px', border: '1px solid #cbd5e1' }} />
+                            <div style={{ fontSize: '7.5px', fontFamily: 'Arial, sans-serif', color: '#0C2146', lineHeight: 1.3 }}>
+                                <strong>SELLO DIGITAL DE INTEGRIDAD ARCHIVÍSTICA SENA-SGD · HOJA DE CONTROL GD-F-003 v04 · CÓDIGO: {hashStr}</strong><br />
+                                <span style={{ color: '#475569' }}>Expediente: {selectedExp.expediente_code || `ID-${selectedExp.id}`} · Tipos documentales: {documentos.length} · Emitido: {dtStr}</span>
+                            </div>
+                        </div>
+                    );
+                })()}
             </div>
             
         </div>

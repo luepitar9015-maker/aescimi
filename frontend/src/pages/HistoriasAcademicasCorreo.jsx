@@ -35,9 +35,10 @@ export default function HistoriasAcademicasCorreo() {
   // ── TAB 2: SINCRONIZACIÓN OUTLOOK 365 + IMPORTACIÓN ──
   const [mailboxEmail, setMailboxEmail] = useState('leparadam@sena.edu.co');
   const [mailboxPass, setMailboxPass] = useState('');
-  const [folderName, setFolderName] = useState('Bandeja de entrada');
+  const [folderName, setFolderName] = useState('PQRS RESPONDIDAS + PRODUCIDAS');
   const [outlookQuery, setOutlookQuery] = useState('');
-  const [maxMsgs, setMaxMsgs] = useState(30);
+  const [maxMsgs, setMaxMsgs] = useState(60);
+  const [autoLoadMatched, setAutoLoadMatched] = useState(true);
   const [outlookStatus, setOutlookStatus] = useState({
     isRunning: false,
     status: 'idle',
@@ -69,6 +70,9 @@ export default function HistoriasAcademicasCorreo() {
   const [uploadTypDate, setUploadTypDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [uploadTypNote, setUploadTypNote] = useState('');
   const [uploadingDirectPdf, setUploadingDirectPdf] = useState(false);
+  const [reclassifyDocId, setReclassifyDocId] = useState(null);
+  const [reclassifyTypName, setReclassifyTypName] = useState('');
+  const [reviewingDocId, setReviewingDocId] = useState(null);
 
   // ── TAB 4: ASIGNACIÓN A USUARIOS DE COORDINACIONES ──
   const [coordUsers, setCoordUsers] = useState([]);
@@ -242,7 +246,8 @@ export default function HistoriasAcademicasCorreo() {
         folder_name: folderName,
         search_query: outlookQuery,
         max_messages: maxMsgs,
-        force_restart: true
+        force_restart: true,
+        auto_load_matched: autoLoadMatched
       });
       setMailboxPass('');
       showNotice('info', 'Sincronización Outlook 365 iniciada. Observe el visor en vivo.');
@@ -294,11 +299,14 @@ export default function HistoriasAcademicasCorreo() {
       const fd = new FormData();
       fd.append('raw_email_text', manualInputText);
       fd.append('mailbox_email', mailboxEmail);
+      fd.append('folder_origin', folderName);
+      fd.append('auto_load_matched', autoLoadMatched ? 'true' : 'false');
       Array.from(importFiles).forEach(f => fd.append('files', f));
       const res = await axios.post('/api/historias-academicas/bandeja/importar', fd);
       showNotice('success', res.data?.message || 'Importación completada.');
       setManualInputText('');
       setImportFiles([]);
+      setBandejaStatus(res.data?.auto_loaded_count > 0 ? 'Cargado_Por_Revisar' : 'Pendiente');
       setActiveTab('bandeja');
     } catch (err) {
       alert(err.response?.data?.error || 'Error importando archivos.');
@@ -315,10 +323,34 @@ export default function HistoriasAcademicasCorreo() {
       setUploadTypTarget(res.data?.typology_matrix?.[0]?.typology_name || '');
       setUploadTypFiles([]);
       setUploadTypNote('');
+      setReclassifyDocId(null);
     } catch (err) {
       alert(err.response?.data?.error || 'Error cargando detalle de Historia Académica.');
     } finally {
       setLoadingDetail(false);
+    }
+  };
+
+  const handleReviewExtractedDoc = async (docId, action, newTypology = '') => {
+    if (action === 'descartar' && !window.confirm('¿Retirar este documento de la Historia Académica y devolverlo a la bandeja de correo?')) {
+      return;
+    }
+    setReviewingDocId(docId);
+    try {
+      const res = await axios.post(`/api/historias-academicas/documentos/${docId}/revisar`, {
+        action,
+        typology_name: newTypology
+      });
+      showNotice('success', res.data?.message || 'Revisión guardada.');
+      setReclassifyDocId(null);
+      if (detailModal?.expediente?.id) {
+        await openHistoriaDetail(detailModal.expediente.id);
+      }
+      fetchHistorias();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Error al registrar revisión.');
+    } finally {
+      setReviewingDocId(null);
     }
   };
 
@@ -412,18 +444,21 @@ export default function HistoriasAcademicasCorreo() {
   };
 
   return (
-    <div style={{ padding: 20, maxWidth: 1600, margin: '0 auto' }}>
-      {/* Cabecera */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
-        <div>
-          <h1 style={{ margin: 0, color: '#00324d', fontSize: 23, display: 'flex', alignItems: 'center', gap: 10 }}>
-            <FolderCheck size={26} color="#39a900" />
-            Historias Académicas (68.9224.4-37) · Validación TRD y Sincronización de Correo
-          </h1>
-          <p style={{ margin: '4px 0 0', fontSize: 13, color: '#475569' }}>
-            Verificación integral de Historias Académicas registradas, validación de las <strong>36 Tipologías Documentales</strong>, conversión a PDF y sincronización con correo institucional.
-          </p>
+    <div style={{ padding: 0, width: '100%', minWidth: 0 }}>
+      {/* Cabecera Institucional */}
+      <div className="module-hero">
+        <div className="module-hero-inner">
+          <div style={{ minWidth: 0 }}>
+            <h1 style={{ margin: 0, color: '#FFFFFF', fontSize: 21, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 10 }}>
+              <FolderCheck size={22} color="#93C5FD" />
+              Historias Académicas (68.9224.4-37)
+            </h1>
+            <p style={{ margin: '4px 0 0', fontSize: 12.5, color: 'rgba(226, 232, 240, 0.88)' }}>
+              Validación de las <strong>36 Tipologías Documentales</strong>, conversión a PDF y sincronización con correo institucional.
+            </p>
+          </div>
         </div>
+        <div className="tricolor-bar" />
       </div>
 
       {toast && (
@@ -433,9 +468,9 @@ export default function HistoriasAcademicasCorreo() {
           marginBottom: 14,
           fontWeight: 700,
           fontSize: 13,
-          background: toast.type === 'success' ? '#dcfce7' : '#e0f2fe',
-          color: toast.type === 'success' ? '#166534' : '#075985',
-          border: `1px solid ${toast.type === 'success' ? '#86efac' : '#7dd3fc'}`
+          background: toast.type === 'success' ? '#DBEAFE' : '#e0f2fe',
+          color: toast.type === 'success' ? '#0C2146' : '#075985',
+          border: `1px solid ${toast.type === 'success' ? '#93C5FD' : '#7dd3fc'}`
         }}>
           {toast.text}
         </div>
@@ -459,9 +494,9 @@ export default function HistoriasAcademicasCorreo() {
               cursor: 'pointer',
               fontWeight: 800,
               fontSize: 13,
-              background: activeTab === tab.id ? '#00324d' : '#f1f5f9',
+              background: activeTab === tab.id ? '#0C2146' : '#f1f5f9',
               color: activeTab === tab.id ? '#ffffff' : '#334155',
-              borderBottom: activeTab === tab.id ? '3px solid #39a900' : 'none'
+              borderBottom: activeTab === tab.id ? '3px solid #003893' : 'none'
             }}
           >
             {tab.label}
@@ -478,11 +513,11 @@ export default function HistoriasAcademicasCorreo() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginBottom: 16 }}>
             <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 16px' }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>TOTAL HISTORIAS (68.9224.4-37)</div>
-              <div style={{ fontSize: 24, fontWeight: 800, color: '#00324d' }}>{histKpis.total_historias || 0}</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: '#0C2146' }}>{histKpis.total_historias || 0}</div>
             </div>
-            <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '12px 16px' }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: '#166534' }}>CON DOCUMENTOS PDF</div>
-              <div style={{ fontSize: 24, fontWeight: 800, color: '#15803d' }}>{histKpis.con_documentos || 0}</div>
+            <div style={{ background: '#F0F5FF', border: '1px solid #93C5FD', borderRadius: 10, padding: '12px 16px' }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#0C2146' }}>CON DOCUMENTOS PDF</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: '#003893' }}>{histKpis.con_documentos || 0}</div>
             </div>
             <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 10, padding: '12px 16px' }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: '#991b1b' }}>SIN DOCUMENTOS (0 PDFs)</div>
@@ -492,6 +527,22 @@ export default function HistoriasAcademicasCorreo() {
               <div style={{ fontSize: 11, fontWeight: 700, color: '#1e40af' }}>CON CÓDIGO AES / SIN CÓDIGO</div>
               <div style={{ fontSize: 20, fontWeight: 800, color: '#1e3a8a' }}>
                 {histKpis.con_codigo_aes || 0} <span style={{ fontSize: 13, color: '#64748b' }}>/ {histKpis.sin_codigo_aes || 0}</span>
+              </div>
+            </div>
+            <div
+              onClick={() => setHistDocsFilter(histDocsFilter === 'por_revisar_correo' ? 'all' : 'por_revisar_correo')}
+              style={{
+                background: histDocsFilter === 'por_revisar_correo' ? '#fef3c7' : '#fffbeb',
+                border: '1.5px solid #f59e0b',
+                borderRadius: 10,
+                padding: '12px 16px',
+                cursor: 'pointer'
+              }}
+              title="Clic para filtrar Historias Académicas con documentos extraídos de correo pendientes de revisión"
+            >
+              <div style={{ fontSize: 11, fontWeight: 800, color: '#92400e' }}>📩 CORREO CARGADO POR REVISAR</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: '#b45309' }}>
+                {histKpis.con_pendientes_revision || 0}
               </div>
             </div>
           </div>
@@ -510,6 +561,7 @@ export default function HistoriasAcademicasCorreo() {
             </div>
             <select value={histDocsFilter} onChange={e => setHistDocsFilter(e.target.value)} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12.5 }}>
               <option value="all">Documentos: Todos</option>
+              <option value="por_revisar_correo">📩 Por Revisar (Extraídos de Correo)</option>
               <option value="con_docs">Con Documentos (&gt;0 PDFs)</option>
               <option value="sin_docs">Sin Documentos (0 PDFs)</option>
             </select>
@@ -518,7 +570,7 @@ export default function HistoriasAcademicasCorreo() {
               <option value="con_codigo">Con Código EX</option>
               <option value="sin_codigo">Sin Código EX</option>
             </select>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: '#00324d', cursor: 'pointer' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: '#0C2146', cursor: 'pointer' }}>
               <input type="checkbox" checked={onlyMine} onChange={e => setOnlyMine(e.target.checked)} />
               Solo Mis Asignadas
             </label>
@@ -531,7 +583,7 @@ export default function HistoriasAcademicasCorreo() {
           <div style={{ overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: 10 }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
               <thead>
-                <tr style={{ background: '#00324d', color: '#fff', textAlign: 'left' }}>
+                <tr style={{ background: '#0C2146', color: '#fff', textAlign: 'left' }}>
                   <th style={{ padding: '10px 12px' }}>Código AES</th>
                   <th style={{ padding: '10px 12px' }}>Ficha</th>
                   <th style={{ padding: '10px 12px' }}>Identificación</th>
@@ -552,10 +604,10 @@ export default function HistoriasAcademicasCorreo() {
                 ) : (
                   historias.map(h => (
                     <tr key={h.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                      <td style={{ padding: '9px 12px', fontWeight: 800, color: h.expediente_code ? '#15803d' : '#94a3b8' }}>
+                      <td style={{ padding: '9px 12px', fontWeight: 800, color: h.expediente_code ? '#003893' : '#94a3b8' }}>
                         {h.expediente_code || 'Sin código'}
                       </td>
-                      <td style={{ padding: '9px 12px', fontWeight: 800, color: '#00324d' }}>{h.ficha || '—'}</td>
+                      <td style={{ padding: '9px 12px', fontWeight: 800, color: '#0C2146' }}>{h.ficha || '—'}</td>
                       <td style={{ padding: '9px 12px', fontWeight: 600 }}>{h.doc_tipo} {h.doc_numero}</td>
                       <td style={{ padding: '9px 12px', fontWeight: 700, color: '#0f172a' }}>{h.aprendiz_nombre}</td>
                       <td style={{ padding: '9px 12px', fontSize: 11.5, color: '#475569', maxWidth: 280 }}>{h.programa}</td>
@@ -565,17 +617,24 @@ export default function HistoriasAcademicasCorreo() {
                           borderRadius: 99,
                           fontWeight: 800,
                           fontSize: 11.5,
-                          background: h.docs_count > 0 ? '#dcfce7' : '#fee2e2',
-                          color: h.docs_count > 0 ? '#166534' : '#991b1b'
+                          background: h.docs_count > 0 ? '#DBEAFE' : '#fee2e2',
+                          color: h.docs_count > 0 ? '#0C2146' : '#991b1b'
                         }}>
                           {h.docs_count} PDF(s)
                         </span>
+                        {h.docs_por_revisar > 0 && (
+                          <div style={{ marginTop: 4 }}>
+                            <span style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #f59e0b', borderRadius: 99, padding: '2px 7px', fontSize: 10.5, fontWeight: 800 }}>
+                              📩 {h.docs_por_revisar} por revisar
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: '9px 12px', fontSize: 11.5, color: '#334155' }}>{h.assigned_names || '—'}</td>
                       <td style={{ padding: '9px 12px', textAlign: 'center' }}>
                         <button
                           onClick={() => openHistoriaDetail(h.id)}
-                          style={{ padding: '6px 12px', borderRadius: 7, border: 'none', background: '#00324d', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}
+                          style={{ padding: '6px 12px', borderRadius: 7, border: 'none', background: '#0C2146', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}
                         >
                           Validar Tipologías / PDF
                         </button>
@@ -593,27 +652,32 @@ export default function HistoriasAcademicasCorreo() {
           PESTAÑA 2: BANDEJA DE VERIFICACIÓN DE CORREOS -> CONVERSIÓN PDF Y TIPOLOGÍA
          ═══════════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'bandeja' && (
-        <div style={{ display: 'grid', gridTemplateColumns: selectedItem ? '1.15fr 1fr' : '1fr', gap: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: selectedItem ? 'minmax(0, 1.15fr) minmax(0, 1fr)' : 'minmax(0, 1fr)', gap: 16 }}>
           {/* Columna Izquierda: Lista de Correos / Soportes */}
           <div style={{ background: '#fff', borderRadius: 12, padding: 16, boxShadow: '0 2px 12px rgba(0,0,0,0.05)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {['Pendiente', 'Verificado_Asignado', 'Todos'].map(st => (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {[
+                  { id: 'Pendiente', label: 'Pendientes de Vincular' },
+                  { id: 'Cargado_Por_Revisar', label: '📩 Cargados en Historia (Por Revisar)' },
+                  { id: 'Verificado_Asignado', label: '✅ Confirmados' },
+                  { id: 'Todos', label: 'Todos' }
+                ].map(st => (
                   <button
-                    key={st}
-                    onClick={() => setBandejaStatus(st)}
+                    key={st.id}
+                    onClick={() => setBandejaStatus(st.id)}
                     style={{
                       padding: '6px 12px',
                       borderRadius: 7,
                       border: '1px solid #cbd5e1',
-                      background: bandejaStatus === st ? '#00324d' : '#fff',
-                      color: bandejaStatus === st ? '#fff' : '#334155',
+                      background: bandejaStatus === st.id ? '#0C2146' : '#fff',
+                      color: bandejaStatus === st.id ? '#fff' : '#334155',
                       fontWeight: 700,
                       fontSize: 12,
                       cursor: 'pointer'
                     }}
                   >
-                    {st === 'Verificado_Asignado' ? 'Ya Asignados (PDF)' : st}
+                    {st.label}
                   </button>
                 ))}
               </div>
@@ -622,7 +686,7 @@ export default function HistoriasAcademicasCorreo() {
                   <button
                     onClick={handleApproveBatch}
                     disabled={approvingId === 'BATCH'}
-                    style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: '#39a900', color: '#fff', fontWeight: 800, fontSize: 12, cursor: 'pointer' }}
+                    style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: '#003893', color: '#fff', fontWeight: 800, fontSize: 12, cursor: 'pointer' }}
                   >
                     ⚡ Guardar y Asignar en Lote ({selectedBandejaIds.size})
                   </button>
@@ -657,8 +721,8 @@ export default function HistoriasAcademicasCorreo() {
                       style={{
                         padding: 12,
                         borderRadius: 10,
-                        border: isSel ? '2px solid #39a900' : '1px solid #e2e8f0',
-                        background: isSel ? '#f0fdf4' : '#ffffff',
+                        border: isSel ? '2px solid #003893' : '1px solid #e2e8f0',
+                        background: isSel ? '#F0F5FF' : '#ffffff',
                         cursor: 'pointer'
                       }}
                     >
@@ -686,8 +750,8 @@ export default function HistoriasAcademicasCorreo() {
                           fontWeight: 800,
                           padding: '2px 8px',
                           borderRadius: 99,
-                          background: item.matched_expediente_id ? '#dcfce7' : '#fef3c7',
-                          color: item.matched_expediente_id ? '#166534' : '#92400e',
+                          background: item.matched_expediente_id ? '#DBEAFE' : '#fef3c7',
+                          color: item.matched_expediente_id ? '#0C2146' : '#92400e',
                           whiteSpace: 'nowrap'
                         }}>
                           {item.matched_expediente_id ? `Ficha ${item.detected_ficha}` : 'Asignar Manual'}
@@ -698,8 +762,13 @@ export default function HistoriasAcademicasCorreo() {
                           ? `👤 ${item.detected_doc_tipo} ${item.detected_doc_numero} · ${item.detected_aprendiz_nombre}`
                           : `De: ${item.sender_email || ''}`}
                       </div>
-                      <div style={{ fontSize: 11, color: '#0369a1', fontWeight: 700, marginTop: 4 }}>
-                        📑 Tipología sugerida: {item.suggested_typology_name}
+                      <div style={{ fontSize: 11, color: '#0369a1', fontWeight: 700, marginTop: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span>📑 Tipología sugerida: {item.suggested_typology_name}</span>
+                        {item.folder_name && (
+                          <span style={{ background: '#e0f2fe', color: '#075985', padding: '1px 7px', borderRadius: 6, fontSize: 10, fontWeight: 800 }}>
+                            📂 {item.folder_name}
+                          </span>
+                        )}
                       </div>
                     </div>
                   );
@@ -712,7 +781,7 @@ export default function HistoriasAcademicasCorreo() {
           {selectedItem && (
             <div style={{ background: '#fff', borderRadius: 12, padding: 18, boxShadow: '0 2px 12px rgba(0,0,0,0.06)', border: '1px solid #cbd5e1' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <h3 style={{ margin: 0, color: '#00324d', fontSize: 16 }}>
+                <h3 style={{ margin: 0, color: '#0C2146', fontSize: 16 }}>
                   🔎 Verificación y Asignación Documental a PDF
                 </h3>
                 {selectedItem.verification_status === 'Pendiente' && (
@@ -727,11 +796,11 @@ export default function HistoriasAcademicasCorreo() {
 
               {/* 1. Expediente Destino */}
               <div style={{ background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 12 }}>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 800, color: '#00324d', marginBottom: 4 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 800, color: '#0C2146', marginBottom: 4 }}>
                   1. Historia Académica Destino (68.9224.4-37):
                 </label>
                 {editApprovalForm.expediente_id ? (
-                  <div style={{ fontSize: 12.5, color: '#166534', fontWeight: 700, marginBottom: 6 }}>
+                  <div style={{ fontSize: 12.5, color: '#0C2146', fontWeight: 700, marginBottom: 6 }}>
                     ✅ Vinculado a ID #{editApprovalForm.expediente_id} · {selectedItem.detected_aprendiz_nombre || selectedItem.matched_expediente_title} (Ficha {selectedItem.detected_ficha || '—'})
                   </div>
                 ) : (
@@ -775,13 +844,13 @@ export default function HistoriasAcademicasCorreo() {
 
               {/* 2. Selección entre las 36 Tipologías Oficiales */}
               <div style={{ marginBottom: 12 }}>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 800, color: '#00324d', marginBottom: 4 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 800, color: '#0C2146', marginBottom: 4 }}>
                   2. Tipología Documental Oficial a Asignar (36 Tipologías TRD):
                 </label>
                 <select
                   value={editApprovalForm.typology_name}
                   onChange={e => setEditApprovalForm(p => ({ ...p, typology_name: e.target.value }))}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1.5px solid #39a900', fontSize: 12, fontWeight: 700 }}
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1.5px solid #003893', fontSize: 12, fontWeight: 700 }}
                 >
                   {Object.entries(groupedTypologies).map(([stageLabel, list]) => (
                     <optgroup key={stageLabel} label={`── ${stageLabel} ──`}>
@@ -794,9 +863,9 @@ export default function HistoriasAcademicasCorreo() {
               </div>
 
               {/* 3. Modo de Conversión a PDF y Fecha */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 10, marginBottom: 14 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr)', gap: 10, marginBottom: 14 }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 800, color: '#00324d', marginBottom: 4 }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 800, color: '#0C2146', marginBottom: 4 }}>
                     3. Modo de Guardado en PDF:
                   </label>
                   <select
@@ -810,7 +879,7 @@ export default function HistoriasAcademicasCorreo() {
                   </select>
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 800, color: '#00324d', marginBottom: 4 }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 800, color: '#0C2146', marginBottom: 4 }}>
                     Fecha Creación Doc.:
                   </label>
                   <input
@@ -822,20 +891,49 @@ export default function HistoriasAcademicasCorreo() {
                 </div>
               </div>
 
-              {selectedItem.verification_status === 'Verificado_Asignado' && selectedItem.generated_document_id ? (
-                <a
-                  href={`/api/ades/view/${selectedItem.generated_document_id}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, padding: 11, borderRadius: 9, background: '#15803d', color: '#fff', fontWeight: 800, textDecoration: 'none', marginBottom: 14 }}
-                >
-                  <Eye size={16} /> Ver PDF Ya Guardado en el Expediente (#{selectedItem.generated_document_id})
-                </a>
+              {(selectedItem.verification_status === 'Verificado_Asignado' || selectedItem.verification_status === 'Cargado_Por_Revisar') && selectedItem.generated_document_id ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
+                  <a
+                    href={`/api/ades/view/${selectedItem.generated_document_id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, padding: 11, borderRadius: 9, background: '#003893', color: '#fff', fontWeight: 800, textDecoration: 'none' }}
+                  >
+                    <Eye size={16} /> Ver PDF + Anexos Guardado en la Historia Académica (#{selectedItem.generated_document_id})
+                  </a>
+                  {selectedItem.verification_status === 'Cargado_Por_Revisar' && (
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await axios.post(`/api/historias-academicas/documentos/${selectedItem.generated_document_id}/revisar`, {
+                            action: editApprovalForm.typology_name !== selectedItem.suggested_typology_name ? 'reclasificar' : 'confirmar',
+                            typology_name: editApprovalForm.typology_name,
+                            target_expediente_id: editApprovalForm.expediente_id || null
+                          });
+                          showNotice('success', 'Documento revisado y confirmado como correcto en la Historia Académica.');
+                          setSelectedItem(null);
+                          fetchBandeja();
+                        }}
+                        style={{ flex: 1, padding: '10px 14px', borderRadius: 8, border: 'none', background: '#003893', color: '#fff', fontWeight: 800, cursor: 'pointer' }}
+                      >
+                        ✅ Confirmar Documento Correcto en Historia Académica
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openHistoriaDetail(selectedItem.matched_expediente_id)}
+                        style={{ padding: '10px 14px', borderRadius: 8, border: '1px solid #0C2146', background: '#fff', color: '#0C2146', fontWeight: 800, cursor: 'pointer' }}
+                      >
+                        🎓 Abrir Historia
+                      </button>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <button
                   onClick={handleApproveSingle}
                   disabled={approvingId === selectedItem.id}
-                  style={{ width: '100%', padding: '11px 16px', borderRadius: 9, border: 'none', background: '#39a900', color: '#fff', fontWeight: 800, fontSize: 13.5, cursor: 'pointer', marginBottom: 14 }}
+                  style={{ width: '100%', padding: '11px 16px', borderRadius: 9, border: 'none', background: '#003893', color: '#fff', fontWeight: 800, fontSize: 13.5, cursor: 'pointer', marginBottom: 14 }}
                 >
                   {approvingId === selectedItem.id ? 'Generando PDF y Asignando...' : '✅ Verificar, Guardar en PDF y Asignar a la Historia Académica'}
                 </button>
@@ -859,12 +957,12 @@ export default function HistoriasAcademicasCorreo() {
           PESTAÑA 3: SINCRONIZAR MI CORREO (OUTLOOK 365 EN VIVO + CARGA RÁPIDA)
          ═══════════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'sync' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.15fr', gap: 18 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.15fr)', gap: 18 }}>
           {/* Izquierda: Formulario Outlook 365 + Carga Rápida de Archivos/Texto */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div style={{ background: '#fff', borderRadius: 12, padding: 18, boxShadow: '0 2px 12px rgba(0,0,0,0.05)' }}>
-              <h3 style={{ margin: '0 0 10px', color: '#00324d', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Mail size={19} color="#39a900" />
+              <h3 style={{ margin: '0 0 10px', color: '#0C2146', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Mail size={19} color="#003893" />
                 1. Sincronización Directa con Correo Institucional (Outlook 365)
               </h3>
               <form onSubmit={handleStartOutlookSync} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -878,7 +976,7 @@ export default function HistoriasAcademicasCorreo() {
                     style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', marginTop: 3 }}
                   />
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
                   <div>
                     <label style={{ fontSize: 12, fontWeight: 700 }}>Contraseña (solo si pide login):</label>
                     <input
@@ -890,19 +988,21 @@ export default function HistoriasAcademicasCorreo() {
                     />
                   </div>
                   <div>
-                    <label style={{ fontSize: 12, fontWeight: 700 }}>Carpeta del Buzón:</label>
+                    <label style={{ fontSize: 12, fontWeight: 700 }}>Carpetas del Buzón a Buscar:</label>
                     <select
                       value={folderName}
                       onChange={e => setFolderName(e.target.value)}
-                      style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', marginTop: 3 }}
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1.5px solid #003893', fontWeight: 700, marginTop: 3 }}
                     >
+                      <option value="PQRS RESPONDIDAS + PRODUCIDAS">📂 PQRS RESPONDIDAS y PRODUCIDAS (Ambas)</option>
+                      <option value="PQRS RESPONDIDAS">📂 Carpeta PQRS RESPONDIDAS</option>
+                      <option value="Producidas">📂 Carpeta PRODUCIDAS</option>
                       <option value="Bandeja de entrada">Bandeja de entrada</option>
                       <option value="Elementos enviados">Elementos enviados</option>
-                      <option value="Producidas">Carpeta Producidas</option>
                     </select>
                   </div>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)', gap: 10 }}>
                   <div>
                     <label style={{ fontSize: 12, fontWeight: 700 }}>Filtro opcional en Outlook (Ficha / Palabra clave):</label>
                     <input
@@ -918,18 +1018,29 @@ export default function HistoriasAcademicasCorreo() {
                     <input
                       type="number"
                       min={5}
-                      max={80}
+                      max={150}
                       value={maxMsgs}
                       onChange={e => setMaxMsgs(e.target.value)}
                       style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', marginTop: 3 }}
                     />
                   </div>
                 </div>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, background: '#F0F5FF', border: '1px solid #93C5FD', borderRadius: 8, padding: '8px 10px', fontSize: 12, color: '#0C2146', fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={autoLoadMatched}
+                    onChange={e => setAutoLoadMatched(e.target.checked)}
+                    style={{ marginTop: 2 }}
+                  />
+                  <span>
+                    ⚡ Convertir correo + anexos en PDF y cargarlo automáticamente en la Historia Académica del aprendiz (quedará marcado para revisión posterior del usuario; no afecta FUID si el usuario no ha cargado documentos propios).
+                  </span>
+                </label>
                 <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                   <button
                     type="submit"
                     disabled={outlookStatus.isRunning && outlookStatus.status !== 'waiting_auth'}
-                    style={{ flex: 1, padding: '10px 14px', borderRadius: 8, border: 'none', background: '#39a900', color: '#fff', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                    style={{ flex: 1, padding: '10px 14px', borderRadius: 8, border: 'none', background: '#003893', color: '#fff', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
                   >
                     <Play size={15} />
                     {outlookStatus.isRunning && outlookStatus.status !== 'waiting_auth'
@@ -953,7 +1064,7 @@ export default function HistoriasAcademicasCorreo() {
 
             {/* Importación Rápida de Soportes / EML / Texto */}
             <div style={{ background: '#fff', borderRadius: 12, padding: 18, boxShadow: '0 2px 12px rgba(0,0,0,0.05)' }}>
-              <h3 style={{ margin: '0 0 8px', color: '#00324d', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h3 style={{ margin: '0 0 8px', color: '#0C2146', display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Upload size={19} color="#0284c7" />
                 2. Carga Rápida de Correos (.eml / Texto) o Soportes (.pdf / .docx / Imagen)
               </h3>
@@ -961,7 +1072,7 @@ export default function HistoriasAcademicasCorreo() {
                 <input
                   type="file"
                   multiple
-                  accept=".pdf,.eml,.docx,.png,.jpg,.jpeg"
+                  accept=".pdf,.eml,.msg,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.zip,.png,.jpg,.jpeg,.txt"
                   onChange={e => setImportFiles(e.target.files)}
                   style={{ padding: 8, border: '1px dashed #94a3b8', borderRadius: 8, fontSize: 12 }}
                 />
@@ -975,7 +1086,7 @@ export default function HistoriasAcademicasCorreo() {
                 <button
                   type="submit"
                   disabled={importing}
-                  style={{ padding: '10px 14px', borderRadius: 8, border: 'none', background: '#00324d', color: '#fff', fontWeight: 800, cursor: 'pointer' }}
+                  style={{ padding: '10px 14px', borderRadius: 8, border: 'none', background: '#0C2146', color: '#fff', fontWeight: 800, cursor: 'pointer' }}
                 >
                   {importing ? 'Analizando y Cruzando...' : '📥 Procesar y Enviar a Bandeja de Verificación'}
                 </button>
@@ -987,8 +1098,8 @@ export default function HistoriasAcademicasCorreo() {
           <div style={{ background: '#0f172a', color: '#fff', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong style={{ fontSize: 13 }}>🖥️ Visor en Vivo Buzón Outlook 365 (Servidor)</strong>
-              <span style={{ fontSize: 11.5, color: '#86efac', fontWeight: 700 }}>
-                Escaneados: {outlookStatus.stats?.scanned || 0} · Nuevos: {outlookStatus.stats?.savedToInbox || 0} · Cruzados: {outlookStatus.stats?.matched || 0}
+              <span style={{ fontSize: 11.5, color: '#93C5FD', fontWeight: 700 }}>
+                Escaneados: {outlookStatus.stats?.scanned || 0} · Académicos: {outlookStatus.stats?.savedToInbox || 0} · Auto-PDF: {outlookStatus.stats?.autoLoadedPdf || 0} · Omitidos: {outlookStatus.stats?.skippedNonAcademic || 0}
               </span>
             </div>
 
@@ -1028,7 +1139,7 @@ export default function HistoriasAcademicasCorreo() {
                 onChange={e => setLiveTypeInput(e.target.value)}
                 style={{ flex: 1, padding: '7px 10px', borderRadius: 6, border: '1px solid #475569', background: '#1e293b', color: '#fff', fontSize: 12 }}
               />
-              <button type="submit" style={{ padding: '7px 14px', borderRadius: 6, border: 'none', background: '#39a900', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}>
+              <button type="submit" style={{ padding: '7px 14px', borderRadius: 6, border: 'none', background: '#003893', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}>
                 Enviar
               </button>
             </form>
@@ -1046,17 +1157,17 @@ export default function HistoriasAcademicasCorreo() {
           PESTAÑA 4: ASIGNACIÓN A USUARIOS DE COORDINACIONES (MENÚ + FICHAS)
          ═══════════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'coordinaciones' && isAdmin && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.15fr', gap: 18 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.15fr)', gap: 18 }}>
           {/* Izquierda: Usuarios de Coordinaciones y Permiso de Menú */}
           <div style={{ background: '#fff', borderRadius: 12, padding: 18, boxShadow: '0 2px 12px rgba(0,0,0,0.05)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <h3 style={{ margin: 0, color: '#00324d', fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Users size={19} color="#39a900" />
+              <h3 style={{ margin: 0, color: '#0C2146', fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Users size={19} color="#003893" />
                 Usuarios de Coordinaciones (Acceso al Menú)
               </h3>
               <button
                 onClick={handleEnableAllFormacion}
-                style={{ padding: '6px 12px', borderRadius: 7, border: 'none', background: '#00324d', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}
+                style={{ padding: '6px 12px', borderRadius: 7, border: 'none', background: '#0C2146', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}
               >
                 ✅ Habilitar a Todas las Coordinaciones
               </button>
@@ -1078,7 +1189,7 @@ export default function HistoriasAcademicasCorreo() {
                       onClick={() => setSelectedCoordUserId(String(u.id))}
                       style={{
                         borderTop: '1px solid #e2e8f0',
-                        background: String(selectedCoordUserId) === String(u.id) ? '#f0fdf4' : '#fff',
+                        background: String(selectedCoordUserId) === String(u.id) ? '#F0F5FF' : '#fff',
                         cursor: 'pointer'
                       }}
                     >
@@ -1089,7 +1200,7 @@ export default function HistoriasAcademicasCorreo() {
                       <td style={{ padding: '8px 10px', fontSize: 11, color: '#334155' }}>
                         {u.subsection_code || '9224'} {u.subsection_name ? `· ${u.subsection_name.slice(0, 28)}...` : ''}
                       </td>
-                      <td style={{ padding: '8px 10px', textAlign: 'center', fontWeight: 800, color: '#00324d' }}>
+                      <td style={{ padding: '8px 10px', textAlign: 'center', fontWeight: 800, color: '#0C2146' }}>
                         {u.assigned_historias_count || 0}
                       </td>
                       <td style={{ padding: '8px 10px', textAlign: 'center' }} onClick={e => e.stopPropagation()}>
@@ -1102,8 +1213,8 @@ export default function HistoriasAcademicasCorreo() {
                             fontWeight: 800,
                             fontSize: 11,
                             cursor: 'pointer',
-                            background: u.root_admin || u.role === 'admin' || u.has_menu_access === 1 ? '#dcfce7' : '#e2e8f0',
-                            color: u.role === 'admin' || u.has_menu_access === 1 ? '#166534' : '#475569'
+                            background: u.root_admin || u.role === 'admin' || u.has_menu_access === 1 ? '#DBEAFE' : '#e2e8f0',
+                            color: u.role === 'admin' || u.has_menu_access === 1 ? '#0C2146' : '#475569'
                           }}
                         >
                           {u.role === 'admin' ? 'Admin' : (u.has_menu_access === 1 ? 'Activo ✓' : 'Inactivo')}
@@ -1118,15 +1229,15 @@ export default function HistoriasAcademicasCorreo() {
 
           {/* Derecha: Asignación de Fichas de Historias Académicas al Usuario Seleccionado */}
           <div style={{ background: '#fff', borderRadius: 12, padding: 18, boxShadow: '0 2px 12px rgba(0,0,0,0.05)' }}>
-            <h3 style={{ margin: '0 0 10px', color: '#00324d', fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <ShieldCheck size={19} color="#39a900" />
+            <h3 style={{ margin: '0 0 10px', color: '#0C2146', fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ShieldCheck size={19} color="#003893" />
               Asignar Fichas de Historias Académicas a Usuario de Coordinación
             </h3>
             <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
               <select
                 value={selectedCoordUserId}
                 onChange={e => setSelectedCoordUserId(e.target.value)}
-                style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1.5px solid #00324d', fontWeight: 700, fontSize: 12.5 }}
+                style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1.5px solid #0C2146', fontWeight: 700, fontSize: 12.5 }}
               >
                 <option value="">-- Seleccione Usuario de Coordinación Destino --</option>
                 {coordUsers.map(u => (
@@ -1138,7 +1249,7 @@ export default function HistoriasAcademicasCorreo() {
               <button
                 onClick={handleAssignFichasToCoordinator}
                 disabled={assigningCoord || !selectedCoordUserId || selectedFichasSet.size === 0}
-                style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#39a900', color: '#fff', fontWeight: 800, fontSize: 12.5, cursor: 'pointer' }}
+                style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#003893', color: '#fff', fontWeight: 800, fontSize: 12.5, cursor: 'pointer' }}
               >
                 {assigningCoord ? 'Asignando...' : `Asignar Fichas (${selectedFichasSet.size})`}
               </button>
@@ -1170,7 +1281,7 @@ export default function HistoriasAcademicasCorreo() {
                     .map(f => {
                       const isChecked = selectedFichasSet.has(f.ficha);
                       return (
-                        <tr key={f.ficha} style={{ borderTop: '1px solid #e2e8f0', background: isChecked ? '#f0fdf4' : '#fff' }}>
+                        <tr key={f.ficha} style={{ borderTop: '1px solid #e2e8f0', background: isChecked ? '#F0F5FF' : '#fff' }}>
                           <td style={{ padding: '7px 10px' }}>
                             <input
                               type="checkbox"
@@ -1185,10 +1296,10 @@ export default function HistoriasAcademicasCorreo() {
                               }}
                             />
                           </td>
-                          <td style={{ padding: '7px 10px', fontWeight: 800, color: '#00324d' }}>{f.ficha}</td>
+                          <td style={{ padding: '7px 10px', fontWeight: 800, color: '#0C2146' }}>{f.ficha}</td>
                           <td style={{ padding: '7px 10px', fontSize: 11.5, color: '#334155' }}>{f.programa}</td>
                           <td style={{ padding: '7px 10px', textAlign: 'center', fontWeight: 700 }}>
-                            <span style={{ color: '#15803d' }}>{f.con_docs}</span> / <span style={{ color: f.sin_docs > 0 ? '#dc2626' : '#64748b' }}>{f.sin_docs}</span>
+                            <span style={{ color: '#003893' }}>{f.con_docs}</span> / <span style={{ color: f.sin_docs > 0 ? '#dc2626' : '#64748b' }}>{f.sin_docs}</span>
                           </td>
                           <td style={{ padding: '7px 10px', fontSize: 11, color: '#475569' }}>{f.responsables || 'Sin asignar'}</td>
                         </tr>
@@ -1207,7 +1318,7 @@ export default function HistoriasAcademicasCorreo() {
       {(detailModal || loadingDetail) && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2500, padding: 16 }}>
           <div style={{ background: '#fff', borderRadius: 14, width: '100%', maxWidth: 1120, maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 14px 40px rgba(0,0,0,0.3)' }}>
-            <div style={{ background: '#00324d', color: '#fff', padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ background: '#0C2146', color: '#fff', padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: 17 }}>
                   {loadingDetail
@@ -1229,10 +1340,10 @@ export default function HistoriasAcademicasCorreo() {
             </div>
 
             {!loadingDetail && detailModal && (
-              <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 18 }}>
+              <div style={{ padding: 18, overflowY: 'auto', display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(0, 1fr)', gap: 18 }}>
                 {/* Izquierda: Checklist de las 36 Tipologías Oficiales */}
                 <div>
-                  <h4 style={{ margin: '0 0 10px', color: '#00324d' }}>
+                  <h4 style={{ margin: '0 0 10px', color: '#0C2146' }}>
                     Matriz de Verificación de las 36 Tipologías Documentales (68.9224.4-37)
                   </h4>
                   <div style={{ maxHeight: 520, overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 10 }}>
@@ -1240,7 +1351,7 @@ export default function HistoriasAcademicasCorreo() {
                       const items = (detailModal.typology_matrix || []).filter(t => (t.stage || '').includes(stageName.slice(3, 9)));
                       return (
                         <div key={stageName}>
-                          <div style={{ background: '#f1f5f9', padding: '7px 12px', fontWeight: 800, fontSize: 12, color: '#00324d', borderBottom: '1px solid #cbd5e1' }}>
+                          <div style={{ background: '#f1f5f9', padding: '7px 12px', fontWeight: 800, fontSize: 12, color: '#0C2146', borderBottom: '1px solid #cbd5e1' }}>
                             Etapa {stageName} ({items.filter(x => x.has_documents).length}/{items.length} con soporte)
                           </div>
                           {items.map(t => (
@@ -1250,13 +1361,13 @@ export default function HistoriasAcademicasCorreo() {
                               style={{
                                 padding: '8px 12px',
                                 borderBottom: '1px solid #f1f5f9',
-                                background: uploadTypTarget === t.typology_name ? '#eff6ff' : (t.has_documents ? '#f0fdf4' : '#fff'),
+                                background: uploadTypTarget === t.typology_name ? '#eff6ff' : (t.has_documents ? '#F0F5FF' : '#fff'),
                                 cursor: 'pointer',
                                 fontSize: 11.5
                               }}
                             >
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                                <span style={{ fontWeight: t.has_documents ? 800 : 600, color: t.has_documents ? '#14532d' : '#334155' }}>
+                                <span style={{ fontWeight: t.has_documents ? 800 : 600, color: t.has_documents ? '#0C2146' : '#334155' }}>
                                   {t.has_documents ? '✅ ' : '⚪ '} {t.typology_name}
                                 </span>
                                 <span style={{ fontSize: 10.5, color: '#2563eb', fontWeight: 700, whiteSpace: 'nowrap' }}>
@@ -1264,18 +1375,98 @@ export default function HistoriasAcademicasCorreo() {
                                 </span>
                               </div>
                               {t.documents && t.documents.length > 0 && (
-                                <div style={{ marginTop: 5, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                                  {t.documents.map(doc => (
-                                    <div key={doc.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#fff', padding: '4px 8px', borderRadius: 6, border: '1px solid #bbf7d0' }}>
-                                      <span>
-                                        <FileText size={11} style={{ display: 'inline', marginRight: 4, color: '#15803d' }} />
-                                        <strong>{doc.filename}</strong> ({doc.status} {doc.page_count ? `· ${doc.page_count} folios` : ''} · {doc.disk_ok ? 'Disco OK' : '⚠️ Ruta'})
-                                      </span>
-                                      <a href={`/api/ades/view/${doc.id}`} target="_blank" rel="noreferrer" style={{ color: '#1d4ed8', fontWeight: 800, textDecoration: 'none' }}>
-                                        Ver PDF
-                                      </a>
-                                    </div>
-                                  ))}
+                                <div style={{ marginTop: 5, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 5 }} onClick={e => e.stopPropagation()}>
+                                  {t.documents.map(doc => {
+                                    const isPendingReview = doc.review_status === 'PENDIENTE_REVISION_USUARIO';
+                                    return (
+                                      <div
+                                        key={doc.id}
+                                        style={{
+                                          background: isPendingReview ? '#fffbeb' : '#fff',
+                                          padding: '6px 9px',
+                                          borderRadius: 7,
+                                          border: isPendingReview ? '1.5px solid #f59e0b' : '1px solid #93C5FD'
+                                        }}
+                                      >
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                          <span>
+                                            <FileText size={11} style={{ display: 'inline', marginRight: 4, color: isPendingReview ? '#d97706' : '#003893' }} />
+                                            <strong>{doc.filename}</strong> ({doc.page_count ? `${doc.page_count} folios · ` : ''}{doc.disk_ok ? 'Disco OK' : '⚠️ Ruta'})
+                                            {isPendingReview && (
+                                              <span style={{ marginLeft: 6, background: '#fef3c7', color: '#92400e', padding: '1px 6px', borderRadius: 99, fontSize: 10, fontWeight: 800 }}>
+                                                📩 Extraído de Correo · Pendiente Revisar
+                                              </span>
+                                            )}
+                                            {doc.review_status === 'VALIDADO_USUARIO' && doc.source === 'SINCRONIZACION_CORREO_HISTORIAS' && (
+                                              <span style={{ marginLeft: 6, background: '#DBEAFE', color: '#0C2146', padding: '1px 6px', borderRadius: 99, fontSize: 10, fontWeight: 800 }}>
+                                                ✅ Correo Confirmado
+                                              </span>
+                                            )}
+                                          </span>
+
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                            <a href={`/api/ades/view/${doc.id}`} target="_blank" rel="noreferrer" style={{ color: '#1d4ed8', fontWeight: 800, textDecoration: 'none' }}>
+                                              👁️ Ver PDF
+                                            </a>
+                                            {isPendingReview && (
+                                              <>
+                                                <button
+                                                  type="button"
+                                                  disabled={reviewingDocId === doc.id}
+                                                  onClick={() => handleReviewExtractedDoc(doc.id, 'confirmar')}
+                                                  style={{ background: '#1D4ED8', color: '#fff', border: 'none', borderRadius: 5, padding: '3px 8px', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}
+                                                >
+                                                  ✅ Confirmar
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setReclassifyDocId(reclassifyDocId === doc.id ? null : doc.id);
+                                                    setReclassifyTypName(doc.typology_name);
+                                                  }}
+                                                  style={{ background: '#e0f2fe', color: '#0369a1', border: '1px solid #7dd3fc', borderRadius: 5, padding: '3px 8px', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}
+                                                >
+                                                  ✏️ Tipología
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  disabled={reviewingDocId === doc.id}
+                                                  onClick={() => handleReviewExtractedDoc(doc.id, 'descartar')}
+                                                  style={{ background: '#fee2e2', color: '#991b1b', border: 'none', borderRadius: 5, padding: '3px 7px', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}
+                                                  title="Retirar este documento de la Historia Académica"
+                                                >
+                                                  🗑️
+                                                </button>
+                                              </>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        {reclassifyDocId === doc.id && (
+                                          <div style={{ marginTop: 6, display: 'flex', gap: 6 }}>
+                                            <select
+                                              value={reclassifyTypName}
+                                              onChange={e => setReclassifyTypName(e.target.value)}
+                                              style={{ flex: 1, padding: '4px 6px', borderRadius: 5, border: '1px solid #cbd5e1', fontSize: 11 }}
+                                            >
+                                              {(detailModal.typology_matrix || []).map(tm => (
+                                                <option key={tm.id} value={tm.typology_name}>
+                                                  [{tm.stage}] {tm.typology_name}
+                                                </option>
+                                              ))}
+                                            </select>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleReviewExtractedDoc(doc.id, 'reclasificar', reclassifyTypName)}
+                                              style={{ background: '#0C2146', color: '#fff', border: 'none', borderRadius: 5, padding: '4px 10px', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}
+                                            >
+                                              Guardar y Confirmar
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
                                 </div>
                               )}
                             </div>
@@ -1288,8 +1479,8 @@ export default function HistoriasAcademicasCorreo() {
 
                 {/* Derecha: Guardar / Convertir Nuevo PDF en la Tipología Seleccionada */}
                 <div style={{ background: '#f8fafc', borderRadius: 12, padding: 16, border: '1px solid #cbd5e1', alignSelf: 'start' }}>
-                  <h4 style={{ margin: '0 0 10px', color: '#00324d', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <PlusCircle size={18} color="#39a900" />
+                  <h4 style={{ margin: '0 0 10px', color: '#0C2146', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <PlusCircle size={18} color="#003893" />
                     Guardar PDF y Asignar a Tipología del Aprendiz
                   </h4>
                   <form onSubmit={handleDirectUploadToTypology} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1298,7 +1489,7 @@ export default function HistoriasAcademicasCorreo() {
                       <select
                         value={uploadTypTarget}
                         onChange={e => setUploadTypTarget(e.target.value)}
-                        style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1.5px solid #39a900', fontSize: 11.5, fontWeight: 700 }}
+                        style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1.5px solid #003893', fontSize: 11.5, fontWeight: 700 }}
                       >
                         {(detailModal.typology_matrix || []).map(t => (
                           <option key={t.id} value={t.typology_name}>
@@ -1340,7 +1531,7 @@ export default function HistoriasAcademicasCorreo() {
                     <button
                       type="submit"
                       disabled={uploadingDirectPdf}
-                      style={{ padding: '11px 16px', borderRadius: 9, border: 'none', background: '#39a900', color: '#fff', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}
+                      style={{ padding: '11px 16px', borderRadius: 9, border: 'none', background: '#003893', color: '#fff', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}
                     >
                       {uploadingDirectPdf ? 'Convirtiendo y Guardando en Disco...' : '💾 Guardar en PDF y Asignar al Expediente'}
                     </button>

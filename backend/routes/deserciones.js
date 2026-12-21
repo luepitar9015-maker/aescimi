@@ -49,31 +49,148 @@ function resolveDesercionesUploadDir() {
             if (fs.existsSync('/mnt/almacen')) {
                 const dir = '/mnt/almacen/deserciones_uploads';
                 if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+                const resDir = path.join(dir, 'resoluciones');
+                if (!fs.existsSync(resDir)) fs.mkdirSync(resDir, { recursive: true });
+                const oficiosDir = path.join(dir, 'oficios_pdf');
+                if (!fs.existsSync(oficiosDir)) fs.mkdirSync(oficiosDir, { recursive: true });
                 return dir;
             }
         } catch (_) {}
     }
     const localDir = path.join(__dirname, '..', 'uploads', 'deserciones');
     if (!fs.existsSync(localDir)) fs.mkdirSync(localDir, { recursive: true });
+    const resDir = path.join(localDir, 'resoluciones');
+    if (!fs.existsSync(resDir)) fs.mkdirSync(resDir, { recursive: true });
     return localDir;
 }
 
+function resolveDesercionesResolucionesDir() {
+    const base = resolveDesercionesUploadDir();
+    const resDir = path.join(base, 'resoluciones');
+    try {
+        if (!fs.existsSync(resDir)) fs.mkdirSync(resDir, { recursive: true });
+    } catch (_) {}
+    return resDir;
+}
+
+function resolveDesercionesOficiosPdfDir() {
+    const base = resolveDesercionesUploadDir();
+    const oficiosDir = path.join(base, 'oficios_pdf');
+    try {
+        if (!fs.existsSync(oficiosDir)) fs.mkdirSync(oficiosDir, { recursive: true });
+    } catch (_) {}
+    return oficiosDir;
+}
+
 function listCandidateDesercionesDirs() {
-    const dirs = [resolveDesercionesUploadDir(), path.join(__dirname, '..', 'uploads', 'deserciones')];
+    const base = resolveDesercionesUploadDir();
+    const dirs = [
+        base,
+        path.join(base, 'resoluciones'),
+        path.join(base, 'oficios_pdf'),
+        path.join(__dirname, '..', 'uploads', 'deserciones'),
+        path.join(__dirname, '..', 'uploads', 'deserciones_pdf')
+    ];
     return [...new Set(dirs)].filter(d => {
         try { return fs.existsSync(d); } catch { return false; }
     });
 }
 
-// Configuración de almacenamiento para multer (Excel y Anexos PDF/Docs)
+// Extractor automático de Número de Resolución, Fecha de Resolución y Documento del Aprendiz desde el PDF o Nombre del Archivo
+async function extractResolutionMetadataFromPdf(filePath, originalName = '') {
+    const meta = {
+        resolucion: '',
+        fecha_resolucion: '',
+        documento_detectado: '',
+        sizeBytes: 0,
+        verifiedOnDisk: false
+    };
+
+    try {
+        if (filePath && fs.existsSync(filePath)) {
+            const st = fs.statSync(filePath);
+            meta.sizeBytes = st.size || 0;
+            meta.verifiedOnDisk = st.isFile() && st.size > 0;
+        }
+    } catch (_) {}
+
+    const baseName = String(originalName || (filePath ? path.basename(filePath) : '')).replace(/\.[^.]+$/, '');
+
+    // 1. Intentar leer texto interno del PDF con pdf-parse (si está disponible)
+    let pdfText = '';
+    if (meta.verifiedOnDisk && /\.pdf$/i.test(originalName || filePath)) {
+        try {
+            const pdfParse = require('pdf-parse');
+            const buf = fs.readFileSync(filePath);
+            const parsed = await pdfParse(buf);
+            pdfText = String(parsed?.text || '').replace(/\s+/g, ' ');
+        } catch (_) {}
+    }
+
+    const combinedSource = `${pdfText}\n${baseName}`;
+
+    // 2. Extraer Número de Resolución (ej. "Resolución No. 68-03875", "RESOLUCIÓN No. 03875", "Res 01234")
+    const resPatterns = [
+        /resoluci[oó]n\s*(?:no\.?|n[°ºo]\.?|n[uú]mero|#)?\s*(?:68\s*[-–]\s*)?0*(\d{3,6})\b/i,
+        /\b68\s*[-–]\s*(\d{3,6})\b/,
+        /(?:^|[\s_-])(?:res|resol|resolucion|resolución)[\s_.-]*(?:no\.?|n[°º]?)?[\s_.-]*(?:68[-_\s]*)?(\d{3,6})(?:\D|$)/i
+    ];
+    for (const rx of resPatterns) {
+        const m = combinedSource.match(rx);
+        if (m && m[1] && !/^202[0-9]$/.test(m[1])) {
+            // Conservar ceros a la izquierda si venían en el match original del número
+            const rawNumMatch = m[0].match(/0*\d{3,6}\b/);
+            meta.resolucion = rawNumMatch ? rawNumMatch[0] : m[1];
+            break;
+        }
+    }
+
+    // 3. Extraer Fecha de la Resolución (ej. "del 20 de noviembre de 2026", "07 SEP 2026", "20/11/2026", "20-11-2026")
+    const datePatterns = [
+        /resoluci[oó]n[^.\n]{0,45}?\bdel?\s+(\d{1,2}\s+de\s+[a-záéíóú]+\s+(?:de\s+|del\s+)?20\d{2})/i,
+        /resoluci[oó]n[^.\n]{0,45}?\bdel?\s+(\d{1,2}\s+[a-záéíóú]{3,10}\.?\s+20\d{2})/i,
+        /resoluci[oó]n[^.\n]{0,45}?\bdel?\s+(\d{1,2}[\/\-]\d{1,2}[\/\-]20\d{2})/i,
+        /\b(\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\s+(?:de\s+|del\s+)?20\d{2})\b/i,
+        /\b(\d{1,2}\s+(?:ene|feb|mar|abr|may|jun|jul|ago|sep|sept|oct|nov|dic)[a-z]*\.?\s+20\d{2})\b/i,
+        /\b(\d{1,2}[\/\-]\d{1,2}[\/\-]20\d{2})\b/,
+        /\b(20\d{2}[\/\-]\d{1,2}[\/\-]\d{1,2})\b/
+    ];
+    for (const rx of datePatterns) {
+        const m = combinedSource.match(rx);
+        if (m && m[1]) {
+            meta.fecha_resolucion = m[1].trim();
+            break;
+        }
+    }
+
+    // 4. Detectar posible número de documento de identidad (7 a 11 dígitos) en el nombre del archivo o PDF
+    const docInName = baseName.match(/(?:^|\D)(\d{7,11})(?:\D|$)/);
+    if (docInName && docInName[1]) {
+        meta.documento_detectado = docInName[1];
+    } else if (pdfText) {
+        const docInPdf = pdfText.match(/(?:CC|T\.?I\.?|C[ée]dula|Tarjeta de Identidad|identificado\(a\)[^0-9]{0,25}No\.?)\s*[:.]?\s*(\d{7,11})\b/i);
+        if (docInPdf && docInPdf[1]) {
+            meta.documento_detectado = docInPdf[1];
+        }
+    }
+
+    return meta;
+}
+
+// Configuración de almacenamiento para multer (Excel en raíz de deserciones_uploads, Anexos/Resoluciones en subcarpeta persistente resoluciones/)
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        cb(null, resolveDesercionesUploadDir());
+        if (file.fieldname === 'anexo' || file.fieldname === 'anexos') {
+            cb(null, resolveDesercionesResolucionesDir());
+        } else {
+            cb(null, resolveDesercionesUploadDir());
+        }
     },
     filename: (req, file, cb) => {
         const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
         const ext = path.extname(file.originalname);
-        cb(null, `${file.fieldname}-${uniqueSuffix}${ext}`);
+        const safeBase = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 60);
+        cb(null, `${file.fieldname}-${safeBase}-${uniqueSuffix}${ext}`);
     }
 });
 
@@ -83,6 +200,7 @@ const upload = multer({
 });
 
 // Helper: asegurar que la tabla deserciones_casos exista
+let temporalRepairPromise = null;
 const ensureDesercionesTable = async () => {
     try {
         await pool.query(`
@@ -117,6 +235,7 @@ const ensureDesercionesTable = async () => {
         await pool.query(`ALTER TABLE deserciones_casos ADD COLUMN IF NOT EXISTS asunto TEXT;`);
         await pool.query(`ALTER TABLE deserciones_casos ADD COLUMN IF NOT EXISTS descripcion_asunto TEXT;`);
         await pool.query(`ALTER TABLE deserciones_casos ADD COLUMN IF NOT EXISTS resolucion VARCHAR(100);`);
+        await pool.query(`ALTER TABLE deserciones_casos ADD COLUMN IF NOT EXISTS fecha_resolucion VARCHAR(100);`);
         await pool.query(`ALTER TABLE deserciones_casos ADD COLUMN IF NOT EXISTS error_message TEXT;`);
         await pool.query(`ALTER TABLE deserciones_casos ADD COLUMN IF NOT EXISTS error_screenshot TEXT;`);
         await pool.query(`ALTER TABLE deserciones_casos ADD COLUMN IF NOT EXISTS enviado_at TIMESTAMP;`);
@@ -257,6 +376,14 @@ const ensureDesercionesTable = async () => {
         } catch (backfillErr) {
             console.warn('[DESERCIONES] Advertencia en retro-vinculación de lotes Excel:', backfillErr.message);
         }
+
+        // Reparación retroactiva única de fechas seriales (ej. 45570, 46174) y horas decimales (ej. 0.368125) en lotes históricos
+        if (!temporalRepairPromise) {
+            temporalRepairPromise = repairHistoricalDesercionesTemporalData().catch(repErr => {
+                console.warn('[DESERCIONES] Advertencia reparando formatos de fecha/hora históricos:', repErr.message);
+            });
+        }
+        await temporalRepairPromise;
     } catch (e) {
         console.error('[DESERCIONES] Error asegurando tabla deserciones_casos:', e.message);
     }
@@ -553,27 +680,57 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`,
     }
 };
 
-// 0. Gestor de Correos en Copia (CC) Configurados Persistentes en Base de Datos
+// 0. Gestor de Correos en Copia (CC) Configurados y Directorio de Contactos Guardados Persistentes en Base de Datos
 router.get('/cc-emails', requireAuth, async (req, res) => {
     try {
-        const result = await pool.query("SELECT value FROM system_settings WHERE key = 'sena_deserciones_cc_emails'");
-        if (result.rows && result.rows.length > 0 && result.rows[0].value) {
+        const [activeRes, dirRes] = await Promise.all([
+            pool.query("SELECT value FROM system_settings WHERE key = 'sena_deserciones_cc_emails'"),
+            pool.query("SELECT value FROM system_settings WHERE key = 'sena_deserciones_cc_directory'")
+        ]);
+
+        let activeEmails = null;
+        if (activeRes.rows && activeRes.rows.length > 0 && activeRes.rows[0].value) {
             try {
-                const emails = JSON.parse(result.rows[0].value);
-                if (Array.isArray(emails) && emails.length > 0) {
-                    return res.json({ cc_emails: emails });
-                }
+                const parsed = JSON.parse(activeRes.rows[0].value);
+                if (Array.isArray(parsed)) activeEmails = parsed;
             } catch (pErr) {
                 console.warn('[DESERCIONES] Error parseando JSON de cc_emails:', pErr);
             }
         }
-        // Si estaba vacío en BD, inicializar con los correos oficiales de Deserciones CIMI
-        await pool.query(`
-            INSERT INTO system_settings (key, value)
-            VALUES ('sena_deserciones_cc_emails', $1)
-            ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = CURRENT_TIMESTAMP
-        `, [JSON.stringify(DEFAULT_CIMI_CC_EMAILS)]).catch(() => {});
-        res.json({ cc_emails: DEFAULT_CIMI_CC_EMAILS });
+        if (!activeEmails) {
+            activeEmails = DEFAULT_CIMI_CC_EMAILS;
+            await pool.query(`
+                INSERT INTO system_settings (key, value)
+                VALUES ('sena_deserciones_cc_emails', $1)
+                ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = CURRENT_TIMESTAMP
+            `, [JSON.stringify(DEFAULT_CIMI_CC_EMAILS)]).catch(() => {});
+        }
+
+        let directoryEmails = [];
+        if (dirRes.rows && dirRes.rows.length > 0 && dirRes.rows[0].value) {
+            try {
+                const parsedDir = JSON.parse(dirRes.rows[0].value);
+                if (Array.isArray(parsedDir)) directoryEmails = parsedDir;
+            } catch (_) {}
+        }
+
+        // Asegurar que todos los correos activos y oficiales estén también almacenados en el directorio guardado
+        const mergedDirectory = [...DEFAULT_CIMI_CC_EMAILS];
+        for (const item of [...directoryEmails, ...activeEmails]) {
+            if (!item || !item.email || !String(item.email).includes('@')) continue;
+            const emLow = String(item.email).trim().toLowerCase();
+            if (!mergedDirectory.some(d => String(d.email).trim().toLowerCase() === emLow)) {
+                mergedDirectory.push({
+                    name: String(item.name || emLow.split('@')[0]).trim(),
+                    email: emLow
+                });
+            }
+        }
+
+        res.json({
+            cc_emails: activeEmails,
+            saved_directory: mergedDirectory
+        });
     } catch (err) {
         console.error('[DESERCIONES] Error obteniendo correos CC:', err);
         res.status(500).json({ error: 'Error al consultar correos CC.' });
@@ -650,7 +807,7 @@ router.post('/templates', requireAuth, async (req, res) => {
 });
 
 router.post('/cc-emails', requireAuth, async (req, res) => {
-    const { cc_emails } = req.body;
+    const { cc_emails, saved_directory, apply_to_pending = false } = req.body;
     if (!Array.isArray(cc_emails)) {
         return res.status(400).json({ error: 'El formato de correos CC debe ser una lista.' });
     }
@@ -662,31 +819,546 @@ router.post('/cc-emails', requireAuth, async (req, res) => {
             ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = CURRENT_TIMESTAMP
         `, [valueStr]);
 
-        res.json({ message: 'Correos en Copia (CC) guardados y almacenados exitosamente en el sistema.', cc_emails });
+        // Actualizar también el directorio permanente de correos almacenados
+        let currentDir = [];
+        try {
+            const dirRes = await pool.query("SELECT value FROM system_settings WHERE key = 'sena_deserciones_cc_directory'");
+            if (dirRes.rows?.[0]?.value) {
+                const parsed = JSON.parse(dirRes.rows[0].value);
+                if (Array.isArray(parsed)) currentDir = parsed;
+            }
+        } catch (_) {}
+
+        const baseDir = Array.isArray(saved_directory) ? saved_directory : currentDir;
+        const mergedDirectory = [...DEFAULT_CIMI_CC_EMAILS];
+        for (const item of [...baseDir, ...cc_emails]) {
+            if (!item || !item.email || !String(item.email).includes('@')) continue;
+            const emLow = String(item.email).trim().toLowerCase();
+            if (!mergedDirectory.some(d => String(d.email).trim().toLowerCase() === emLow)) {
+                mergedDirectory.push({
+                    name: String(item.name || emLow.split('@')[0]).trim(),
+                    email: emLow
+                });
+            }
+        }
+
+        await pool.query(`
+            INSERT INTO system_settings (key, value)
+            VALUES ('sena_deserciones_cc_directory', $1)
+            ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = CURRENT_TIMESTAMP
+        `, [JSON.stringify(mergedDirectory)]);
+
+        // Si apply_to_pending es true (o siempre para mantener sincronizados los casos Pendientes), actualizar los casos Pendientes conservando el acudiente individual de cada aprendiz
+        let updatedPendingCount = 0;
+        if (apply_to_pending) {
+            const pendRes = await pool.query("SELECT id, copy_emails, acudiente_nombre, acudiente_correo, aprendiz_nombre FROM deserciones_casos WHERE status = 'Pendiente'");
+            for (const c of (pendRes.rows || [])) {
+                const cleanInstitutional = cc_emails.filter(item => item && item.email && !item.is_acudiente);
+                const nextCaseCc = [...cleanInstitutional];
+                const acCorreo = String(c.acudiente_correo || '').trim();
+                const acNombre = String(c.acudiente_nombre || '').trim() || `Acudiente de ${c.aprendiz_nombre || 'Aprendiz'}`;
+                if (acCorreo && acCorreo.includes('@')) {
+                    const parts = acCorreo.split(/[;,]+/).map(s => s.trim()).filter(s => s.includes('@'));
+                    for (let i = parts.length - 1; i >= 0; i--) {
+                        const em = parts[i];
+                        if (!nextCaseCc.some(x => String(x.email || '').toLowerCase() === em.toLowerCase())) {
+                            nextCaseCc.unshift({ name: acNombre, email: em, is_acudiente: true });
+                        }
+                    }
+                }
+                await pool.query('UPDATE deserciones_casos SET copy_emails = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1', [c.id, JSON.stringify(nextCaseCc)]);
+                updatedPendingCount++;
+            }
+        }
+
+        res.json({
+            message: apply_to_pending
+                ? `✅ Correos en Copia (CC) guardados en el sistema y aplicados a ${updatedPendingCount} notificación(es) pendiente(s).`
+                : '✅ Correos en Copia (CC) guardados y almacenados exitosamente en el sistema.',
+            cc_emails,
+            saved_directory: mergedDirectory,
+            updated_pending: updatedPendingCount
+        });
     } catch (err) {
         console.error('[DESERCIONES] Error guardando correos CC:', err);
         res.status(500).json({ error: 'Error al almacenar correos CC.' });
     }
 });
 
-// Helper: convertir números seriales de fecha de Excel (ej. 46301 -> 06/10/2026)
-function formatExcelSerialDate(colKey, rawVal) {
-    if (rawVal === undefined || rawVal === null || rawVal === '') return '';
-    const strVal = String(rawVal).trim();
-    const keyLow = String(colKey || '').toLowerCase();
-    const isDateCol = keyLow.includes('fecha') || keyLow.includes('date') || keyLow.includes('reporte') || keyLow.includes('comite') || keyLow.includes('comité');
-    if (isDateCol && /^\d{5}(?:\.\d+)?$/.test(strVal)) {
-        const serial = Math.floor(Number(strVal));
-        if (serial >= 35000 && serial <= 65000) {
-            const utcMs = Math.round((serial - 25569) * 86400 * 1000);
-            const dt = new Date(utcMs);
-            const dd = String(dt.getUTCDate()).padStart(2, '0');
-            const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-            const yyyy = dt.getUTCFullYear();
-            return `${dd}/${mm}/${yyyy}`;
+// ─────────────────────────────────────────────────────────────────
+// HELPERS UNIVERSALES DE FECHAS, HORAS E IDENTIFICADORES DE EXCEL
+// ─────────────────────────────────────────────────────────────────
+function normTemporalHeader(colKey) {
+    return String(colKey || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[._\-\/]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+}
+
+function isTimeColumnHeader(colKey) {
+    const nk = normTemporalHeader(colKey);
+    if (!nk) return false;
+    return /\b(hora|horas|horario|time)\b/.test(nk);
+}
+
+function isDateColumnHeader(colKey) {
+    const nk = normTemporalHeader(colKey);
+    if (!nk || isTimeColumnHeader(colKey)) return false;
+    return /\b(fecha|fechas|date|desde|hasta|inicio|fin|reporte|comite|citacion|notificacion|vencimiento|apertura|cierre|expedicion|nacimiento|corte|periodo)\b/.test(nk);
+}
+
+function isProtectedIdentifierCol(colKey) {
+    const nk = normTemporalHeader(colKey);
+    if (!nk) return false;
+    // Si explícitamente dice fecha u hora (ej. FECHA RESOLUCION, FECHA RADICADO, HORA INICIO), NO es identificador numérico sino temporal
+    if (/\b(fecha|fechas|date|hora|horas|horario|time)\b/.test(nk)) return false;
+    if (/^(no|n°|nº|nro|num|item|id|id caso|edad)$/.test(nk)) return true;
+    return /\b(documento|identificacion|cedula|nip|ficha|resolucion|radicado|nis|n i s|telefono|celular|correo|email|comunicacion inicial)\b/.test(nk);
+}
+
+function excelSerialToParts(numVal) {
+    const num = Number(numVal);
+    if (!Number.isFinite(num) || num < 0) return null;
+    let days = Math.floor(num + 1e-9);
+    const frac = Math.max(0, num - days);
+    let totalSecs = Math.round(frac * 86400);
+    if (totalSecs >= 86400) {
+        days += 1;
+        totalSecs = 0;
+    }
+
+    let dateStr = '';
+    if (days >= 1 && days <= 80000) {
+        const utcMs = Math.round((days - 25569) * 86400 * 1000);
+        const dt = new Date(utcMs);
+        const dd = String(dt.getUTCDate()).padStart(2, '0');
+        const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+        const yyyy = dt.getUTCFullYear();
+        dateStr = `${dd}/${mm}/${yyyy}`;
+    }
+
+    const hh24 = Math.floor(totalSecs / 3600) % 24;
+    const mi = Math.floor((totalSecs % 3600) / 60);
+    const ss = totalSecs % 60;
+    const ampm = hh24 >= 12 ? 'PM' : 'AM';
+    const hh12 = hh24 % 12 === 0 ? 12 : hh24 % 12;
+    const mmPad = String(mi).padStart(2, '0');
+    const ssPad = String(ss).padStart(2, '0');
+
+    return {
+        days,
+        totalSecs,
+        hasTime: totalSecs > 0,
+        hasSeconds: ss > 0,
+        dateStr,
+        time12: ss > 0 ? `${hh12}:${mmPad}:${ssPad} ${ampm}` : `${hh12}:${mmPad} ${ampm}`,
+        time12Sec: `${hh12}:${mmPad}:${ssPad} ${ampm}`
+    };
+}
+
+function formatExcelTemporalValue(colKey, rawVal, cellObj = null) {
+    if (rawVal === undefined || rawVal === null || rawVal === '') {
+        if (cellObj && cellObj.w !== undefined && cellObj.w !== null && String(cellObj.w).trim() !== '') {
+            rawVal = cellObj.v !== undefined ? cellObj.v : cellObj.w;
+        } else {
+            return '';
         }
     }
+
+    // 1. Columnas protegidas (DOCUMENTO, FICHA, RESOLUCION, RADICADO, NIS, No.): preservar texto y ceros a la izquierda (ej. 04992)
+    if (isProtectedIdentifierCol(colKey)) {
+        if (cellObj && typeof cellObj.w === 'string' && cellObj.w.trim() !== '') {
+            const wTrim = cellObj.w.trim();
+            if (/^0\d+$/.test(wTrim) || cellObj.t === 's') {
+                return wTrim;
+            }
+        }
+        return String(rawVal).trim();
+    }
+
+    // 2. Si viene directamente de una celda de Excel (cellObj disponible con formato z / texto w)
+    if (cellObj) {
+        if (cellObj.t === 'd' && cellObj.v instanceof Date && !isNaN(cellObj.v.getTime())) {
+            const dd = String(cellObj.v.getUTCDate()).padStart(2, '0');
+            const mm = String(cellObj.v.getUTCMonth() + 1).padStart(2, '0');
+            const yyyy = cellObj.v.getUTCFullYear();
+            const secs = cellObj.v.getUTCHours() * 3600 + cellObj.v.getUTCMinutes() * 60 + cellObj.v.getUTCSeconds();
+            if (isTimeColumnHeader(colKey) || (yyyy <= 1900 && secs > 0)) {
+                const hh24 = cellObj.v.getUTCHours();
+                const ampm = hh24 >= 12 ? 'PM' : 'AM';
+                const hh12 = hh24 % 12 === 0 ? 12 : hh24 % 12;
+                const mi = String(cellObj.v.getUTCMinutes()).padStart(2, '0');
+                const ss = cellObj.v.getUTCSeconds();
+                return ss > 0 ? `${hh12}:${mi}:${String(ss).padStart(2, '0')} ${ampm}` : `${hh12}:${mi} ${ampm}`;
+            }
+            if (secs > 0) {
+                const hh24 = cellObj.v.getUTCHours();
+                const ampm = hh24 >= 12 ? 'PM' : 'AM';
+                const hh12 = hh24 % 12 === 0 ? 12 : hh24 % 12;
+                const mi = String(cellObj.v.getUTCMinutes()).padStart(2, '0');
+                const ss = cellObj.v.getUTCSeconds();
+                const tPart = ss > 0 ? `${hh12}:${mi}:${String(ss).padStart(2, '0')} ${ampm}` : `${hh12}:${mi} ${ampm}`;
+                return `${dd}/${mm}/${yyyy} ${tPart}`;
+            }
+            return `${dd}/${mm}/${yyyy}`;
+        }
+
+        if (typeof cellObj.v === 'number' && Number.isFinite(cellObj.v)) {
+            const fmtZ = String(cellObj.z || '').trim();
+            const cleanFmt = fmtZ.replace(/\[[^\]]*\]/g, '').replace(/"[^"]*"/g, '');
+            let isExcelDateFmt = false;
+            if (fmtZ && fmtZ !== 'General' && fmtZ !== '@') {
+                try {
+                    isExcelDateFmt = Boolean(xlsx.SSF && xlsx.SSF.is_date && xlsx.SSF.is_date(fmtZ));
+                } catch (_) {}
+                if (!isExcelDateFmt && (/[dmy]/i.test(cleanFmt) || /[hs]/i.test(cleanFmt)) && !/[#0.,%$]/.test(cleanFmt.replace(/[dmyhsap:\s\/\-]/gi, ''))) {
+                    isExcelDateFmt = true;
+                }
+            }
+
+            const hasDateTokens = /[dy]/i.test(cleanFmt);
+            const hasTimeTokens = /[hs]/i.test(cleanFmt);
+            const parts = excelSerialToParts(cellObj.v);
+
+            if (parts) {
+                // Caso A: Celda con formato de Hora en Excel (o columna de Hora con fracción 0 <= v < 1)
+                if ((isExcelDateFmt && hasTimeTokens && !hasDateTokens) || (cellObj.v >= 0 && cellObj.v < 1 && (isExcelDateFmt || isTimeColumnHeader(colKey)))) {
+                    if (typeof cellObj.w === 'string' && cellObj.w.includes(':')) {
+                        return cellObj.w.trim();
+                    }
+                    return /s/i.test(cleanFmt) ? parts.time12Sec : parts.time12;
+                }
+
+                // Caso B: Celda con formato de Fecha+Hora o Fecha en Excel
+                if (isExcelDateFmt && parts.days >= 20000 && parts.days <= 75000) {
+                    if (isTimeColumnHeader(colKey)) {
+                        return parts.time12;
+                    }
+                    if (hasTimeTokens || parts.hasTime) {
+                        return `${parts.dateStr} ${parts.time12}`;
+                    }
+                    return parts.dateStr;
+                }
+            }
+        }
+    }
+
+    // 3. Fallback por nombre de columna y patrón numérico/texto (cubre formato 'General' y raw_row históricos en BD)
+    const strVal = String(rawVal).trim();
+    if (!strVal) return '';
+
+    const timeCol = isTimeColumnHeader(colKey);
+    const dateCol = isDateColumnHeader(colKey);
+
+    // Fracción decimal de hora (ej. "0.3612268518518518" -> "8:40:10 AM", "0.368125" -> "8:50:06 AM", "0.5" -> "12:00 PM")
+    if (timeCol && /^(?:0?\.\d+|0|1(?:\.0+)?)$/.test(strVal)) {
+        const num = Number(strVal);
+        if (num >= 0 && num < 1) {
+            const parts = excelSerialToParts(num);
+            if (parts) return parts.time12;
+        }
+    }
+
+    // Serial completo con hora en columna de hora (ej. "46233.36122685" -> "8:40:10 AM")
+    if (timeCol && /^\d{5}\.\d+$/.test(strVal)) {
+        const num = Number(strVal);
+        if (num >= 25000 && num <= 75000) {
+            const parts = excelSerialToParts(num);
+            if (parts) return parts.time12;
+        }
+    }
+
+    // Serial de fecha Excel de 5 dígitos (ej. "45570" -> "05/10/2024", "46174" -> "01/06/2026")
+    if (dateCol && /^\d{5}(?:\.\d+)?$/.test(strVal)) {
+        const num = Number(strVal);
+        if (num >= 25000 && num <= 75000) {
+            const parts = excelSerialToParts(num);
+            if (parts) {
+                return parts.hasTime ? `${parts.dateStr} ${parts.time12}` : parts.dateStr;
+            }
+        }
+    }
+
+    // Normalizar fechas ISO yyyy-mm-dd en columnas de fecha a dd/mm/yyyy
+    if (dateCol) {
+        const isoMatch = strVal.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+        if (isoMatch) {
+            const [, yyyy, mm, dd, hh, mi, ss] = isoMatch;
+            if (hh !== undefined && mi !== undefined && (Number(hh) > 0 || Number(mi) > 0 || Number(ss || 0) > 0)) {
+                const hh24 = Number(hh);
+                const ampm = hh24 >= 12 ? 'PM' : 'AM';
+                const hh12 = hh24 % 12 === 0 ? 12 : hh24 % 12;
+                const secNum = Number(ss || 0);
+                const tPart = secNum > 0 ? `${hh12}:${mi}:${String(secNum).padStart(2, '0')} ${ampm}` : `${hh12}:${mi} ${ampm}`;
+                return `${dd}/${mm}/${yyyy} ${tPart}`;
+            }
+            return `${dd}/${mm}/${yyyy}`;
+        }
+
+        // Normalizar fechas en formato US inequívoco MM/DD/YYYY [hh:mm:ss AM/PM] emitidas por OnBase/Outlook (ej. "11/25/2026 12:47:18 PM" -> "25/11/2026 12:47:18 PM")
+        const usSlashMatch = strVal.match(/^(\d{1,2})\/(\d{1,2})\/(19\d{2}|20\d{2})(?:[,\s]+(.+))?$/);
+        if (usSlashMatch) {
+            const p1 = Number(usSlashMatch[1]);
+            const p2 = Number(usSlashMatch[2]);
+            const yyyy = usSlashMatch[3];
+            const restTime = usSlashMatch[4] ? usSlashMatch[4].trim() : '';
+            if (p1 >= 1 && p1 <= 12 && p2 > 12 && p2 <= 31) {
+                const dd = String(p2).padStart(2, '0');
+                const mm = String(p1).padStart(2, '0');
+                return restTime ? `${dd}/${mm}/${yyyy} ${restTime}` : `${dd}/${mm}/${yyyy}`;
+            }
+        }
+    }
+
     return strVal;
+}
+
+// Alias compatible con todo el módulo
+function formatExcelSerialDate(colKey, rawVal, cellObj = null) {
+    return formatExcelTemporalValue(colKey, rawVal, cellObj);
+}
+
+// Convertir cadenas legibles de fecha/hora a celdas nativas de Excel con formato numérico real (z: 'dd/mm/yyyy', 'h:mm:ss AM/PM')
+function parseStringToExcelTemporalCell(colKey, rawVal) {
+    if (rawVal === undefined || rawVal === null) return null;
+    const str = String(rawVal).trim();
+    if (!str) return null;
+    if (isProtectedIdentifierCol(colKey)) return null;
+
+    // 1. Fecha exacta dd/mm/yyyy (o mm/dd/yyyy inequívoco si d2 > 12)
+    const dMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(19\d{2}|20\d{2})$/);
+    if (dMatch) {
+        let dd = Number(dMatch[1]);
+        let mm = Number(dMatch[2]);
+        const yyyy = Number(dMatch[3]);
+        if (dd >= 1 && dd <= 12 && mm > 12 && mm <= 31) {
+            const tmp = dd; dd = mm; mm = tmp;
+        }
+        if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            const utcMs = Date.UTC(yyyy, mm - 1, dd);
+            const dtCheck = new Date(utcMs);
+            if (dtCheck.getUTCFullYear() === yyyy && dtCheck.getUTCMonth() === mm - 1 && dtCheck.getUTCDate() === dd) {
+                const serial = Math.round(utcMs / 86400000) + 25569;
+                return { t: 'n', v: serial, z: 'dd/mm/yyyy' };
+            }
+        }
+    }
+
+    // 2. Fecha + Hora (ej. "03/12/2026 8:40:10 AM", "11/25/2026 12:47:18 PM" o "3/12/2026, 12:30:15 p. m.")
+    const dtMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(19\d{2}|20\d{2})[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(a\.?\s*m\.?|p\.?\s*m\.?|AM|PM)?$/i);
+    if (dtMatch) {
+        let dd = Number(dtMatch[1]);
+        let mm = Number(dtMatch[2]);
+        if (dd >= 1 && dd <= 12 && mm > 12 && mm <= 31) {
+            const tmp = dd; dd = mm; mm = tmp;
+        }
+        const yyyy = Number(dtMatch[3]);
+        let hh = Number(dtMatch[4]);
+        const mi = Number(dtMatch[5]);
+        const ss = dtMatch[6] !== undefined ? Number(dtMatch[6]) : 0;
+        const mer = dtMatch[7] ? dtMatch[7].replace(/[\s.]/g, '').toUpperCase() : '';
+        if (mer === 'PM' && hh < 12) hh += 12;
+        if (mer === 'AM' && hh === 12) hh = 0;
+        if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && hh >= 0 && hh < 24 && mi >= 0 && mi < 60 && ss >= 0 && ss < 60) {
+            const utcMs = Date.UTC(yyyy, mm - 1, dd);
+            const serial = (utcMs / 86400000) + 25569 + ((hh * 3600 + mi * 60 + ss) / 86400);
+            return {
+                t: 'n',
+                v: serial,
+                z: dtMatch[6] !== undefined ? 'dd/mm/yyyy h:mm:ss AM/PM' : 'dd/mm/yyyy h:mm AM/PM'
+            };
+        }
+    }
+
+    // 3. Hora (ej. "8:40:10 AM", "8:50 AM", "14:30", "2:15 p. m.")
+    const tMatch = str.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(a\.?\s*m\.?|p\.?\s*m\.?|AM|PM)?$/i);
+    if (tMatch) {
+        let hh = Number(tMatch[1]);
+        const mi = Number(tMatch[2]);
+        const ss = tMatch[3] !== undefined ? Number(tMatch[3]) : 0;
+        const mer = tMatch[4] ? tMatch[4].replace(/[\s.]/g, '').toUpperCase() : '';
+        if (mer === 'PM' && hh < 12) hh += 12;
+        if (mer === 'AM' && hh === 12) hh = 0;
+        if (hh >= 0 && hh < 24 && mi >= 0 && mi < 60 && ss >= 0 && ss < 60) {
+            const frac = (hh * 3600 + mi * 60 + ss) / 86400;
+            const hasSec = tMatch[3] !== undefined && ss > 0;
+            return {
+                t: 'n',
+                v: frac,
+                z: (tMatch[3] !== undefined || hasSec) ? 'h:mm:ss AM/PM' : 'h:mm AM/PM'
+            };
+        }
+    }
+
+    return null;
+}
+
+// Aplicar tipos y máscaras numéricas reales de Excel (Fechas, Horas, Identificadores con ceros a la izquierda y ancho de columnas)
+function applyExcelTypedFormatsToWorksheet(ws, columns) {
+    if (!ws || !ws['!ref']) return ws;
+    const range = xlsx.utils.decode_range(ws['!ref']);
+    const headerNames = Array.isArray(columns) && columns.length > 0 ? [...columns] : [];
+    if (headerNames.length === 0) {
+        for (let c = range.s.c; c <= range.e.c; c++) {
+            const hCell = ws[xlsx.utils.encode_cell({ r: range.s.r, c })];
+            headerNames[c - range.s.c] = hCell ? String(hCell.v ?? '').trim() : '';
+        }
+    }
+
+    const colMaxLen = headerNames.map(h => Math.max(String(h || '').length, 10));
+
+    for (let r = range.s.r + 1; r <= range.e.r; r++) {
+        for (let c = range.s.c; c <= range.e.c; c++) {
+            const colIdx = c - range.s.c;
+            const colName = headerNames[colIdx] || '';
+            const addr = xlsx.utils.encode_cell({ r, c });
+            const cell = ws[addr];
+            if (!cell || cell.v === undefined || cell.v === null || cell.v === '') continue;
+
+            const nk = normTemporalHeader(colName);
+            const isRowCounter = /^(no|n°|nº|nro|item|id|id caso)$/.test(nk);
+
+            if (isProtectedIdentifierCol(colName) && !isRowCounter) {
+                const strV = String(cell.v).trim();
+                ws[addr] = { t: 's', v: strV, z: '@' };
+                if (strV.length > colMaxLen[colIdx]) colMaxLen[colIdx] = strV.length;
+                continue;
+            }
+
+            // Primero normalizar por si hubiera llegado un serial o decimal crudo
+            const normalizedDisplay = formatExcelTemporalValue(colName, cell.v, cell);
+            const typedCell = parseStringToExcelTemporalCell(colName, normalizedDisplay);
+            if (typedCell) {
+                ws[addr] = typedCell;
+                const dispLen = Math.max(normalizedDisplay.length, 14);
+                if (dispLen > colMaxLen[colIdx]) colMaxLen[colIdx] = dispLen;
+            } else {
+                if (normalizedDisplay !== String(cell.v)) {
+                    ws[addr] = { t: 's', v: normalizedDisplay };
+                }
+                const sLen = String(ws[addr].v ?? '').length;
+                if (sLen > colMaxLen[colIdx]) colMaxLen[colIdx] = sLen;
+            }
+        }
+    }
+
+    ws['!cols'] = headerNames.map((col, idx) => {
+        const minW = (isDateColumnHeader(col) || isTimeColumnHeader(col)) ? 16 : 12;
+        return { wch: Math.min(Math.max((colMaxLen[idx] || 12) + 3, minW), 52) };
+    });
+
+    return ws;
+}
+
+// Reparar en PostgreSQL todos los lotes previos donde raw_row o campos de fecha/hora quedaron con seriales (45570) o decimales (0.368125)
+async function repairHistoricalDesercionesTemporalData() {
+    const allRes = await pool.query(`
+        SELECT id, aprendiz_doc_numero, ficha, excel_row_index, archivo_excel, archivo_excel_path,
+               raw_row, fecha_comite, hora_comite, fecha_resolucion, fecha_radicado
+        FROM deserciones_casos
+        WHERE raw_row IS NOT NULL
+        ORDER BY id ASC
+    `);
+    if (!allRes.rows || allRes.rows.length === 0) return;
+
+    // Cachear parseo de archivos Excel físicos existentes para restaurar precisión exacta celda por celda
+    const parsedByPath = new Map();
+    for (const row of allRes.rows) {
+        const p = row.archivo_excel_path;
+        if (p && !parsedByPath.has(p)) {
+            try {
+                if (fs.existsSync(p)) {
+                    parsedByPath.set(p, parseExcelWorkbookToRows(p, row.archivo_excel || path.basename(p)));
+                } else {
+                    parsedByPath.set(p, null);
+                }
+            } catch (_) {
+                parsedByPath.set(p, null);
+            }
+        }
+    }
+
+    let repairedCount = 0;
+    for (const c of allRes.rows) {
+        const origRaw = (typeof c.raw_row === 'string' ? JSON.parse(c.raw_row) : c.raw_row) || {};
+        const nextRaw = { ...origRaw };
+        let changed = false;
+
+        // Si existe el Excel físico original en disco, sincronizar valores formateados exactos desde sus celdas originales
+        const parsedExcel = c.archivo_excel_path ? parsedByPath.get(c.archivo_excel_path) : null;
+        if (parsedExcel && Array.isArray(parsedExcel.rows)) {
+            const docC = String(c.aprendiz_doc_numero || origRaw['DOCUMENTO'] || origRaw['NIP'] || '').trim();
+            const fichaC = String(c.ficha || origRaw['FICHA'] || '').trim();
+            const matchedEx =
+                (c.excel_row_index ? parsedExcel.rows[Number(c.excel_row_index) - 1] : null) ||
+                parsedExcel.rows.find(r => String(r.aprendiz_doc_numero || '').trim() === docC && String(r.ficha || '').trim() === fichaC) ||
+                parsedExcel.rows.find(r => String(r.aprendiz_doc_numero || '').trim() === docC);
+
+            if (matchedEx && matchedEx.raw_row) {
+                const matchedDoc = String(matchedEx.aprendiz_doc_numero || matchedEx.raw_row['DOCUMENTO'] || matchedEx.raw_row['NIP'] || '').trim();
+                if (!docC || !matchedDoc || docC === matchedDoc) {
+                    for (const [k, v] of Object.entries(matchedEx.raw_row)) {
+                        // Respetar resoluciones/acudientes diligenciados manualmente si el Excel original los tenía vacíos
+                        if ((v === '' || v === null || v === undefined) && nextRaw[k]) continue;
+                        if (nextRaw[k] !== v) {
+                            nextRaw[k] = v;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pasar todas las llaves de raw_row por el formateador temporal universal
+        for (const k of Object.keys(nextRaw)) {
+            const cleanV = formatExcelTemporalValue(k, nextRaw[k]);
+            if (cleanV !== nextRaw[k]) {
+                nextRaw[k] = cleanV;
+                changed = true;
+            }
+        }
+
+        const nextFechaComite = c.fecha_comite ? formatExcelTemporalValue('fecha_comite', c.fecha_comite) : c.fecha_comite;
+        const nextHoraComite = c.hora_comite ? formatExcelTemporalValue('hora_comite', c.hora_comite) : c.hora_comite;
+        const nextFechaRes = c.fecha_resolucion ? formatExcelTemporalValue('fecha_resolucion', c.fecha_resolucion) : c.fecha_resolucion;
+        const nextFechaRad = c.fecha_radicado ? formatExcelTemporalValue('fecha_radicado', c.fecha_radicado) : c.fecha_radicado;
+
+        if (
+            nextFechaComite !== c.fecha_comite ||
+            nextHoraComite !== c.hora_comite ||
+            nextFechaRes !== c.fecha_resolucion ||
+            nextFechaRad !== c.fecha_radicado
+        ) {
+            changed = true;
+        }
+
+        if (changed) {
+            await pool.query(`
+                UPDATE deserciones_casos
+                SET raw_row = $2::jsonb,
+                    fecha_comite = $3,
+                    hora_comite = $4,
+                    fecha_resolucion = $5,
+                    fecha_radicado = $6
+                WHERE id = $1
+            `, [
+                c.id,
+                JSON.stringify(nextRaw),
+                nextFechaComite,
+                nextHoraComite,
+                nextFechaRes,
+                nextFechaRad
+            ]);
+            repairedCount++;
+        }
+    }
+
+    if (repairedCount > 0) {
+        console.log(`[DESERCIONES] Reparados formatos de fecha y hora en ${repairedCount} registro(s) históricos.`);
+    }
 }
 
 function buildDesercionesProcessedPayload(rawData, filenameLabel, filePath = '') {
@@ -705,18 +1377,21 @@ function buildDesercionesProcessedPayload(rawData, filenameLabel, filePath = '')
         });
 
         const getVal = (possibleKeys, excludeTerms = []) => {
+            const normHeader = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
             const isExcluded = (rk) => {
-                const low = rk.toLowerCase().trim();
-                return excludeTerms.some(ex => low.includes(ex.toLowerCase()));
+                const low = normHeader(rk);
+                return excludeTerms.some(ex => low.includes(normHeader(ex)));
             };
             for (const k of possibleKeys) {
-                const exactKey = Object.keys(row).find(rk => !isExcluded(rk) && rk.toLowerCase().trim() === k.toLowerCase().trim());
+                const nk = normHeader(k);
+                const exactKey = Object.keys(row).find(rk => !isExcluded(rk) && normHeader(rk) === nk);
                 if (exactKey && row[exactKey] !== undefined && row[exactKey] !== null && String(row[exactKey]).trim() !== '') {
                     return String(row[exactKey]).trim();
                 }
             }
             for (const k of possibleKeys) {
-                const partialKey = Object.keys(row).find(rk => !isExcluded(rk) && rk.toLowerCase().includes(k.toLowerCase()));
+                const nk = normHeader(k);
+                const partialKey = Object.keys(row).find(rk => !isExcluded(rk) && normHeader(rk).includes(nk));
                 if (partialKey && row[partialKey] !== undefined && row[partialKey] !== null && String(row[partialKey]).trim() !== '') {
                     return String(row[partialKey]).trim();
                 }
@@ -740,8 +1415,8 @@ function buildDesercionesProcessedPayload(rawData, filenameLabel, filePath = '')
         }
 
         const tipoDoc = (getVal(['tipo', 'tipo_doc', 'tipo_documento', 'td', 'tipo_id', 'tipo_doc_aprendiz'], excludeAcudiente) || 'CC').toUpperCase();
-        const numDoc = getVal(['documento', 'num_documento', 'identificacion', 'cedula', 'numero_documento', 'no_documento', 'nip', 'num_id', 'numero_id', 'id_aprendiz', 'doc'], excludeAcudiente);
-        const correoSofia = getVal(['correo registrado en sofía', 'correo registrado en sofia', 'correo_sofia', 'correo_electronico', 'correo electrónico', 'correo', 'email', 'correo_aprendiz', 'mail', 'correo_notificacion'], excludeAcudiente);
+        const numDoc = getVal(['documento', 'numero', 'número', 'num_documento', 'identificacion', 'cedula', 'numero_documento', 'no_documento', 'nip', 'num_id', 'numero_id', 'id_aprendiz', 'doc'], ['ficha', 'resolucion', 'radicado', ...excludeAcudiente]);
+        const correoSofia = getVal(['correo registrado en sofía', 'correo registrado en sofia', 'correo_sofia', 'correo_electronico', 'correo electrónico', 'correo', 'email', 'correo_aprendiz', 'mail'], ['notificacion', ...excludeAcudiente]) || getVal(['correo_notificacion', 'correo de notificacion']);
         const acudienteNombre = getVal([
             'nombre acudiente', 'nombre_acudiente', 'acudiente_nombre', 'nombre del acudiente',
             'representante legal', 'representante_legal', 'nombre representante', 'padre o acudiente', 'acudiente'
@@ -749,7 +1424,7 @@ function buildDesercionesProcessedPayload(rawData, filenameLabel, filePath = '')
         const acudienteCorreo = getVal([
             'correo acudiente', 'correo_acudiente', 'acudiente_correo', 'correo del acudiente',
             'email acudiente', 'email_acudiente', 'correo electronico acudiente', 'correo electrónico acudiente',
-            'correo representante', 'email representante', 'correo padre', 'correo madre', 'correo_notificacion'
+            'correo representante', 'email representante', 'correo padre', 'correo madre'
         ]);
         const inasistenciaDesde = getVal(['inasistencia desde', 'inasistencia_desde', 'fechas_inasistencia']);
         const inasistenciaHasta = getVal(['hasta', 'inasistencia_hasta']);
@@ -757,11 +1432,21 @@ function buildDesercionesProcessedPayload(rawData, filenameLabel, filePath = '')
             ? `${inasistenciaDesde} — ${inasistenciaHasta}`
             : (inasistenciaDesde || inasistenciaHasta || 'Según reporte adjunto del instructor');
 
+        const resolucionVal = getVal([
+            'resolucion', 'resolución', 'num_resolucion', 'numero_resolucion', 'no_resolucion',
+            'no. resolucion', 'no._resolucion', 'n° resolucion', 'nro resolucion', 'acto_administrativo', 'acto administrativo'
+        ], ['fecha']);
+
+        const fechaResolucionVal = getVal([
+            'fecha resolucion', 'fecha resolución', 'fecha_resolucion', 'fecha_resolución',
+            'fecha de resolucion', 'fecha de resolución', 'fecha acto administrativo', 'fecha_acto'
+        ]);
+
         return {
             id_temp: `row-${index + 1}`,
             ficha: getVal(['ficha', 'num_ficha', 'numero_ficha', 'codigo_ficha']),
             nivel: getVal(['nivel', 'nivel_formacion']),
-            programa: getVal(['programa', 'programa_formacion', 'nombre_programa']),
+            programa: getVal(['programa', 'programa de formacion', 'programa_formacion', 'nombre_programa']),
             tipo_formacion: getVal(['tipo formacion', 'tipo_formacion', 'modalidad']),
             aprendiz_nombres: nombres,
             aprendiz_apellidos: apellidos,
@@ -778,10 +1463,11 @@ function buildDesercionesProcessedPayload(rawData, filenameLabel, filePath = '')
             hasta: inasistenciaHasta,
             fechas_inasistencia: fechasInasistencia,
             causal_desercion: getVal(['causal', 'causal_desercion', 'motivo', 'razon_desercion']) || 'POR INASISTENCIAS',
-            fecha_comite: getVal(['fecha_comite', 'fecha_citacion']),
-            hora_comite: getVal(['hora_comite', 'hora', 'hora_citacion']),
+            fecha_comite: getVal(['fecha_comite', 'fecha comite', 'fecha_citacion', 'fecha citacion', 'fecha inicio', 'fecha_inicio']),
+            hora_comite: getVal(['hora_comite', 'hora comite', 'hora_citacion', 'hora citacion', 'hora inicio', 'hora_inicio', 'hora', 'horario']),
             lugar_comite: getVal(['lugar_comite', 'lugar', 'enlace', 'ubicacion']),
-            resolucion: getVal(['resolucion', 'resolución', 'num_resolucion', 'numero_resolucion', 'no_resolucion', 'no._resolucion', 'acto_administrativo', 'comunicacion']),
+            resolucion: resolucionVal,
+            fecha_resolucion: fechaResolucionVal,
             es_menor_ti: tipoDoc === 'TI',
             raw_row: row
         };
@@ -803,10 +1489,53 @@ function buildDesercionesProcessedPayload(rawData, filenameLabel, filePath = '')
 }
 
 function parseExcelWorkbookToRows(filePath, filenameLabel) {
-    const workbook = xlsx.readFile(filePath);
+    const workbook = xlsx.readFile(filePath, { cellNF: true, cellDates: false });
     const sheetName = workbook.SheetNames[0];
     const sheet = workbook.Sheets[sheetName];
-    const rawData = xlsx.utils.sheet_to_json(sheet, { defval: '' });
+    if (!sheet || !sheet['!ref']) {
+        return buildDesercionesProcessedPayload([], filenameLabel, filePath);
+    }
+
+    const range = xlsx.utils.decode_range(sheet['!ref']);
+    const headerRowIdx = range.s.r;
+    const headersByCol = [];
+    const seenHeaderCounts = new Map();
+
+    for (let c = range.s.c; c <= range.e.c; c++) {
+        const hCell = sheet[xlsx.utils.encode_cell({ r: headerRowIdx, c })];
+        let hText = hCell ? String(hCell.w ?? hCell.v ?? '').trim() : '';
+        if (!hText || /^__EMPTY/i.test(hText)) {
+            headersByCol.push({ col: c, name: null });
+            continue;
+        }
+        const prevCount = seenHeaderCounts.get(hText) || 0;
+        seenHeaderCounts.set(hText, prevCount + 1);
+        if (prevCount > 0) {
+            hText = `${hText}_${prevCount}`;
+        }
+        headersByCol.push({ col: c, name: hText });
+    }
+
+    const rawData = [];
+    for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
+        const rowObj = {};
+        let hasAnyValue = false;
+        for (const hInfo of headersByCol) {
+            if (!hInfo.name) continue;
+            const cell = sheet[xlsx.utils.encode_cell({ r, c: hInfo.col })];
+            if (!cell || (cell.v === undefined && cell.w === undefined)) {
+                rowObj[hInfo.name] = '';
+                continue;
+            }
+            const formattedVal = formatExcelTemporalValue(hInfo.name, cell.v, cell);
+            rowObj[hInfo.name] = formattedVal;
+            if (formattedVal !== '') hasAnyValue = true;
+        }
+        if (hasAnyValue) {
+            rawData.push(rowObj);
+        }
+    }
+
     return buildDesercionesProcessedPayload(rawData, filenameLabel, filePath);
 }
 
@@ -903,17 +1632,23 @@ router.get('/latest-excel', requireAuth, async (req, res) => {
     }
 });
 
-// 2. Subida de Anexo Explícito (PDF/Doc) para citación a comité o resolución
-router.post('/upload-anexo', requireAuth, upload.single('anexo'), (req, res) => {
+// 2. Subida de Anexo Explícito (PDF/Doc) para citación a comité o resolución (con extracción automática de No. Resolución y Fecha y validación de almacenaje en /mnt/almacen/deserciones_uploads/resoluciones)
+router.post('/upload-anexo', requireAuth, upload.single('anexo'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No se adjuntó ningún archivo de anexo.' });
         }
+        const extracted = await extractResolutionMetadataFromPdf(req.file.path, req.file.originalname);
         res.json({
-            message: 'Anexo subido correctamente',
+            message: 'Anexo de Resolución subido, almacenado y validado en servidor para OnBase.',
             originalName: req.file.originalname,
             path: req.file.path,
-            filename: req.file.filename
+            filename: req.file.filename,
+            sizeBytes: extracted.sizeBytes,
+            verifiedOnDisk: extracted.verifiedOnDisk,
+            resolucion: extracted.resolucion,
+            fecha_resolucion: extracted.fecha_resolucion,
+            documento_detectado: extracted.documento_detectado
         });
     } catch (err) {
         console.error('[DESERCIONES] Error subiendo anexo:', err);
@@ -921,20 +1656,30 @@ router.post('/upload-anexo', requireAuth, upload.single('anexo'), (req, res) => 
     }
 });
 
-// 2.1 Carga masiva de paquete de anexos (PDFs/Documentos en lote)
-router.post('/upload-masivo-anexos', requireAuth, upload.array('anexos', 200), (req, res) => {
+// 2.1 Carga masiva de paquete de anexos (PDFs/Documentos en lote) con extracción automática de Resolución, Fecha y Documento desde el PDF
+router.post('/upload-masivo-anexos', requireAuth, upload.array('anexos', 200), async (req, res) => {
     try {
         if (!req.files || req.files.length === 0) {
             return res.status(400).json({ error: 'No se adjuntó ningún paquete de anexos.' });
         }
-        const uploadedFiles = req.files.map(f => ({
-            originalName: f.originalname,
-            path: f.path,
-            filename: f.filename
-        }));
+        const uploadedFiles = [];
+        for (const f of req.files) {
+            const extracted = await extractResolutionMetadataFromPdf(f.path, f.originalname);
+            uploadedFiles.push({
+                originalName: f.originalname,
+                path: f.path,
+                filename: f.filename,
+                sizeBytes: extracted.sizeBytes,
+                verifiedOnDisk: extracted.verifiedOnDisk,
+                resolucion: extracted.resolucion,
+                fecha_resolucion: extracted.fecha_resolucion,
+                documento_detectado: extracted.documento_detectado
+            });
+        }
 
+        const verifiedCount = uploadedFiles.filter(f => f.verifiedOnDisk).length;
         res.json({
-            message: `Se subieron ${uploadedFiles.length} archivos de anexos en paquete exitosamente.`,
+            message: `Se subieron y validaron en disco ${verifiedCount} de ${uploadedFiles.length} archivos de Resolución exitosamente.`,
             files: uploadedFiles
         });
     } catch (err) {
@@ -952,38 +1697,73 @@ const mergeText = (template, row, comiteDefaults = null) => {
         ...(comiteDefaults || {})
     };
 
-    const rawInasDesde = row.inasistencia_desde || row.raw_row?.['INASISTENCIA DESDE'] || '';
-    const rawInasHasta = row.hasta || row.raw_row?.['HASTA'] || '';
-    const fechasInasistencia = row.fechas_inasistencia || (
-        rawInasDesde && rawInasHasta
-            ? `${rawInasDesde} — ${rawInasHasta}`
-            : (rawInasDesde || rawInasHasta || 'Según reporte adjunto del instructor')
-    );
+    const rawInasDesde = formatExcelTemporalValue('INASISTENCIA DESDE', row.inasistencia_desde || row.raw_row?.['INASISTENCIA DESDE'] || '');
+    const rawInasHasta = formatExcelTemporalValue('HASTA', row.hasta || row.raw_row?.['HASTA'] || '');
+    const fechasInasistencia = row.fechas_inasistencia
+        ? formatExcelTemporalValue('FECHAS INASISTENCIA', row.fechas_inasistencia)
+        : (
+            rawInasDesde && rawInasHasta
+                ? `${rawInasDesde} — ${rawInasHasta}`
+                : (rawInasDesde || rawInasHasta || 'Según reporte adjunto del instructor')
+        );
 
     const rawFechaReporte = formatExcelSerialDate(
         'FECHA REPORTE',
         row.fecha_reporte || row.raw_row?.['FECHA REPORTE'] || row.raw_row?.['FECHA_REPORTE'] || ''
     );
 
+    const resVal = String(
+        row.resolucion ||
+        row.raw_row?.['RESOLUCION'] ||
+        row.raw_row?.['RESOLUCIÓN'] ||
+        row.raw_row?.['NO. RESOLUCION'] ||
+        row.raw_row?.['NO. RESOLUCIÓN'] ||
+        row.raw_row?.['NUMERO RESOLUCION'] ||
+        row.raw_row?.['NÚMERO RESOLUCIÓN'] ||
+        row.raw_row?.['NUM_RESOLUCION'] ||
+        defComite.resolucion ||
+        ''
+    ).trim();
+
+    const fechaResVal = String(
+        formatExcelSerialDate(
+            'FECHA RESOLUCION',
+            row.fecha_resolucion ||
+            row.raw_row?.['FECHA RESOLUCIÓN'] ||
+            row.raw_row?.['FECHA RESOLUCION'] ||
+            row.raw_row?.['FECHA_RESOLUCION'] ||
+            row.raw_row?.['FECHA_RESOLUCIÓN'] ||
+            row.raw_row?.['FECHA DE RESOLUCION'] ||
+            row.raw_row?.['FECHA DE RESOLUCIÓN'] ||
+            defComite.fecha_resolucion ||
+            ''
+        )
+    ).trim();
+
     const replacements = {
-        'nombre': row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || row.aprendiz_nombre || '',
-        'nombres': row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || row.aprendiz_nombre || '',
-        'apellidos': row.aprendiz_apellidos || row.raw_row?.['APELLIDOS'] || '',
+        'nombre': row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || row.raw_row?.['Nombre'] || row.aprendiz_nombre || '',
+        'nombres': row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || row.raw_row?.['Nombres'] || row.aprendiz_nombre || '',
+        'apellidos': row.aprendiz_apellidos || row.raw_row?.['APELLIDOS'] || row.raw_row?.['Apellido'] || row.raw_row?.['Apellidos'] || '',
+        'apellido': row.aprendiz_apellidos || row.raw_row?.['APELLIDOS'] || row.raw_row?.['Apellido'] || row.raw_row?.['Apellidos'] || '',
         'aprendiz_nombre': row.aprendiz_nombre || [row.aprendiz_nombres, row.aprendiz_apellidos].filter(Boolean).join(' ') || '',
         'aprendiz_nombres': row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || '',
         'aprendiz_apellidos': row.aprendiz_apellidos || row.raw_row?.['APELLIDOS'] || '',
-        'tipo': row.aprendiz_doc_tipo || row.raw_row?.['TIPO'] || 'CC',
+        'tipo': row.aprendiz_doc_tipo || row.raw_row?.['TIPO'] || row.raw_row?.['Tipo'] || 'CC',
         'aprendiz_doc_tipo': row.aprendiz_doc_tipo || row.raw_row?.['TIPO'] || 'CC',
-        'documento': row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || '',
+        'documento': row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || row.raw_row?.['Número'] || row.raw_row?.['Numero'] || '',
+        'numero': row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || row.raw_row?.['Número'] || row.raw_row?.['Numero'] || '',
+        'número': row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || row.raw_row?.['Número'] || row.raw_row?.['Numero'] || '',
         'aprendiz_doc_numero': row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || '',
-        'ficha': row.ficha || row.raw_row?.['FICHA'] || '',
+        'ficha': row.ficha || row.raw_row?.['FICHA'] || row.raw_row?.['Ficha'] || row.raw_row?.['Ficha '] || '',
         'nivel': row.nivel || row.raw_row?.['NIVEL'] || 'FORMACIÓN TITULADA',
-        'programa': row.programa || row.raw_row?.['PROGRAMA'] || '',
+        'programa': row.programa || row.raw_row?.['PROGRAMA'] || row.raw_row?.['Programa de Formación'] || row.raw_row?.['Programa de Formacion '] || '',
+        'programa de formacion': row.programa || row.raw_row?.['PROGRAMA'] || row.raw_row?.['Programa de Formación'] || row.raw_row?.['Programa de Formacion '] || '',
+        'programa de formación': row.programa || row.raw_row?.['PROGRAMA'] || row.raw_row?.['Programa de Formación'] || row.raw_row?.['Programa de Formacion '] || '',
         'tipo formacion': row.tipo_formacion || row.raw_row?.['TIPO FORMACION'] || 'PRESENCIAL',
         'tipo_formacion': row.tipo_formacion || row.raw_row?.['TIPO FORMACION'] || 'PRESENCIAL',
-        'correo': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || '',
-        'correo registrado en sofía': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || '',
-        'correo registrado en sofia': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || '',
+        'correo': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || row.raw_row?.['Correo'] || row.raw_row?.['Correo '] || '',
+        'correo registrado en sofía': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || row.raw_row?.['Correo'] || row.raw_row?.['Correo '] || '',
+        'correo registrado en sofia': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || row.raw_row?.['Correo'] || row.raw_row?.['Correo '] || '',
         'aprendiz_correo': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || '',
         'instructor': row.instructor || row.raw_row?.['INSTRUCTOR'] || 'Instructor de la Ficha',
         'fecha reporte': rawFechaReporte || new Date().toLocaleDateString('es-CO'),
@@ -996,10 +1776,10 @@ const mergeText = (template, row, comiteDefaults = null) => {
         'fechas inasistencia': fechasInasistencia,
         'causal_desercion': row.causal_desercion || defComite.causal_desercion || 'POR INASISTENCIAS',
         'causal': row.causal_desercion || defComite.causal_desercion || 'POR INASISTENCIAS',
-        'fecha_comite': formatExcelSerialDate('fecha_comite', row.fecha_comite) || defComite.fecha_comite,
-        'fecha comite': formatExcelSerialDate('fecha_comite', row.fecha_comite) || defComite.fecha_comite,
-        'hora_comite': row.hora_comite || defComite.hora_comite,
-        'hora comite': row.hora_comite || defComite.hora_comite,
+        'fecha_comite': formatExcelTemporalValue('fecha_comite', row.fecha_comite) || defComite.fecha_comite,
+        'fecha comite': formatExcelTemporalValue('fecha_comite', row.fecha_comite) || defComite.fecha_comite,
+        'hora_comite': formatExcelTemporalValue('hora_comite', row.hora_comite || row.raw_row?.['HORA INICIO'] || row.raw_row?.['HORA COMITE'] || row.raw_row?.['HORA'] || '') || defComite.hora_comite,
+        'hora comite': formatExcelTemporalValue('hora_comite', row.hora_comite || row.raw_row?.['HORA INICIO'] || row.raw_row?.['HORA COMITE'] || row.raw_row?.['HORA'] || '') || defComite.hora_comite,
         'lugar_comite': row.lugar_comite || defComite.lugar_comite,
         'lugar comite': row.lugar_comite || defComite.lugar_comite,
         'acudiente': row.acudiente_nombre || row.raw_row?.['NOMBRE ACUDIENTE'] || row.raw_row?.['ACUDIENTE'] || 'Representante Legal / Padre de Familia o Acudiente',
@@ -1010,8 +1790,20 @@ const mergeText = (template, row, comiteDefaults = null) => {
         'correo acudiente': row.acudiente_correo || row.raw_row?.['CORREO ACUDIENTE'] || row.raw_row?.['EMAIL ACUDIENTE'] || '',
         'acudiente_correo': row.acudiente_correo || row.raw_row?.['CORREO ACUDIENTE'] || row.raw_row?.['EMAIL ACUDIENTE'] || '',
         'email_acudiente': row.acudiente_correo || row.raw_row?.['CORREO ACUDIENTE'] || row.raw_row?.['EMAIL ACUDIENTE'] || '',
-        'resolucion': row.resolucion || row.raw_row?.['RESOLUCION'] || row.raw_row?.['RESOLUCIÓN'] || '',
-        'resolución': row.resolucion || row.raw_row?.['RESOLUCION'] || row.raw_row?.['RESOLUCIÓN'] || '',
+        'resolucion': resVal,
+        'resolución': resVal,
+        'no. resolucion': resVal,
+        'no. resolución': resVal,
+        'no resolucion': resVal,
+        'numero resolucion': resVal,
+        'número resolución': resVal,
+        'num_resolucion': resVal,
+        'fecha resolucion': fechaResVal,
+        'fecha resolución': fechaResVal,
+        'fecha_resolucion': fechaResVal,
+        'fecha_resolución': fechaResVal,
+        'fecha de resolucion': fechaResVal,
+        'fecha de resolución': fechaResVal,
         'fecha_actual': new Date().toLocaleDateString('es-CO', { year: 'numeric', month: 'long', day: 'numeric' }),
         'fecha actual': new Date().toLocaleDateString('es-CO', { year: 'numeric', month: 'long', day: 'numeric' })
     };
@@ -1019,10 +1811,13 @@ const mergeText = (template, row, comiteDefaults = null) => {
     const normKey = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
     const normalizedMap = {};
 
-    // Reemplazo dinámico de variables predefinidas en múltiples sintaxis
+    // Reemplazo dinámico de variables predefinidas en múltiples sintaxis (solo reemplaza si hay valor o si el token no es RESOLUCION/FECHA RESOLUCION vacío para que la vista previa indique claramente si falta diligenciar)
     Object.keys(replacements).forEach(key => {
         const val = replacements[key] !== undefined && replacements[key] !== null ? String(replacements[key]) : '';
-        normalizedMap[normKey(key)] = val;
+        const nk = normKey(key);
+        if (val !== '' || !Object.prototype.hasOwnProperty.call(normalizedMap, nk)) {
+            normalizedMap[nk] = val;
+        }
         const escKey = key.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
         const patterns = [
             new RegExp(`\\{\\{\\s*${escKey}\\s*\\}\\}`, 'gi'),
@@ -1038,7 +1833,10 @@ const mergeText = (template, row, comiteDefaults = null) => {
         Object.keys(row.raw_row).forEach(colKey => {
             const rawVal = row.raw_row[colKey] !== undefined && row.raw_row[colKey] !== null ? row.raw_row[colKey] : '';
             const val = formatExcelSerialDate(colKey, rawVal);
-            normalizedMap[normKey(colKey)] = val;
+            const nk = normKey(colKey);
+            if (val !== '' || !Object.prototype.hasOwnProperty.call(normalizedMap, nk)) {
+                normalizedMap[nk] = val;
+            }
             const escCol = colKey.trim().replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
             const patterns = [
                 new RegExp(`\\{\\{\\s*${escCol}\\s*\\}\\}`, 'gi'),
@@ -1147,7 +1945,7 @@ router.post('/guardar-casos', requireAuth, async (req, res) => {
             : (casos[0]?.raw_row ? Object.keys(casos[0].raw_row).filter(k => !/^__EMPTY/i.test(k)) : []);
         // REGLA OFICIAL SENA: Citación a Comité y Notificación Aprendiz van directo en el cuerpo de OnBase (sin anexo PDF obligatorio); Notificación de Resolución sí lleva PDF
         const allowPdfForEtapa = Boolean(generate_pdf) && etapa !== 'CITACION_COMITE' && etapa !== 'NOTIFICACION_APRENDIZ';
-        const outputDir = path.join(__dirname, '..', 'uploads', 'deserciones_pdf');
+        const outputDir = resolveDesercionesOficiosPdfDir();
         if (allowPdfForEtapa && !fs.existsSync(outputDir)) {
             fs.mkdirSync(outputDir, { recursive: true });
         }
@@ -1177,6 +1975,42 @@ router.post('/guardar-casos', requireAuth, async (req, res) => {
             const descForItem = (isMenorTi && auto_ti_template && descripcion_asunto_ti) ? descripcion_asunto_ti : (descripcion_asunto || 'Notificación');
             if (isMenorTi && auto_ti_template && texto_inicial_ti) countMenorTi++;
             else countMayor++;
+
+            const resolucionItem = String(
+                item.resolucion ||
+                item.raw_row?.['RESOLUCION'] ||
+                item.raw_row?.['RESOLUCIÓN'] ||
+                item.raw_row?.['NO. RESOLUCION'] ||
+                item.raw_row?.['NUMERO RESOLUCION'] ||
+                comite_defaults?.resolucion ||
+                ''
+            ).trim();
+            const fechaResolucionItem = String(
+                item.fecha_resolucion ||
+                item.raw_row?.['FECHA RESOLUCIÓN'] ||
+                item.raw_row?.['FECHA RESOLUCION'] ||
+                item.raw_row?.['FECHA_RESOLUCION'] ||
+                item.raw_row?.['FECHA DE RESOLUCION'] ||
+                item.raw_row?.['FECHA DE RESOLUCIÓN'] ||
+                comite_defaults?.fecha_resolucion ||
+                ''
+            ).trim();
+
+            if (resolucionItem) {
+                item.resolucion = resolucionItem;
+            }
+            if (fechaResolucionItem) {
+                item.fecha_resolucion = fechaResolucionItem;
+            }
+
+            // Validar y resolver ruta real en disco del anexo PDF de resolución (para garantizar envío por OnBase)
+            let validatedAnexoPath = String(item.anexo_path || '').trim();
+            if (validatedAnexoPath && desercionesBotController.resolverRutaLocalPDF) {
+                const resolvedDisk = desercionesBotController.resolverRutaLocalPDF(validatedAnexoPath);
+                if (resolvedDisk) {
+                    validatedAnexoPath = resolvedDisk;
+                }
+            }
 
             const textoCombinado = mergeText(tplForItem, item, comite_defaults);
             let pdfPath = '';
@@ -1292,6 +2126,14 @@ router.post('/guardar-casos', requireAuth, async (req, res) => {
             };
             if (acudienteNombreItem) rawRowObj['NOMBRE ACUDIENTE'] = acudienteNombreItem;
             if (acudienteCorreoItem) rawRowObj['CORREO ACUDIENTE'] = acudienteCorreoItem;
+            if (resolucionItem) rawRowObj['RESOLUCION'] = resolucionItem;
+            if (fechaResolucionItem) {
+                rawRowObj['FECHA RESOLUCIÓN'] = formatExcelTemporalValue('FECHA RESOLUCIÓN', fechaResolucionItem);
+                rawRowObj['FECHA RESOLUCION'] = formatExcelTemporalValue('FECHA RESOLUCION', fechaResolucionItem);
+            }
+            Object.keys(rawRowObj).forEach(rk => {
+                rawRowObj[rk] = formatExcelTemporalValue(rk, rawRowObj[rk]);
+            });
             const rowOrderIdx = Number(rawRowObj['No.']) || (idx + 1);
 
             let queryRes;
@@ -1322,6 +2164,8 @@ router.post('/guardar-casos', requireAuth, async (req, res) => {
                         excel_row_index = $23,
                         acudiente_nombre = $24,
                         acudiente_correo = $25,
+                        resolucion = COALESCE(NULLIF($26, ''), resolucion),
+                        fecha_resolucion = COALESCE(NULLIF($27, ''), fecha_resolucion),
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = $1
                     RETURNING *
@@ -1340,7 +2184,7 @@ router.post('/guardar-casos', requireAuth, async (req, res) => {
                     mergeText(asunto || 'NOVEDADES DE ALUMNOS', item, comite_defaults),
                     mergeText(descForItem, item, comite_defaults),
                     pdfPath,
-                    item.anexo_path || '',
+                    validatedAnexoPath,
                     onbase_target_user || '',
                     caseCopyEmailsStr,
                     effectiveLoteId,
@@ -1350,7 +2194,9 @@ router.post('/guardar-casos', requireAuth, async (req, res) => {
                     JSON.stringify(effectiveExcelCols),
                     rowOrderIdx,
                     acudienteNombreItem,
-                    acudienteCorreoItem
+                    acudienteCorreoItem,
+                    resolucionItem,
+                    fechaResolucionItem
                 ]);
             } else {
                 queryRes = await pool.query(`
@@ -1360,8 +2206,8 @@ router.post('/guardar-casos', requireAuth, async (req, res) => {
                         texto_inicial, texto_combinado, asunto, descripcion_asunto, comunicacion_pdf_path, anexo_path,
                         onbase_target_user, copy_emails, status,
                         lote_id, archivo_excel, archivo_excel_path, raw_row, excel_columns, excel_row_index,
-                        acudiente_nombre, acudiente_correo
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'Pendiente', $20, $21, $22, $23::jsonb, $24::jsonb, $25, $26, $27)
+                        acudiente_nombre, acudiente_correo, resolucion, fecha_resolucion
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'Pendiente', $20, $21, $22, $23::jsonb, $24::jsonb, $25, $26, $27, $28, $29)
                     RETURNING *
                 `, [
                     etapa,
@@ -1380,7 +2226,7 @@ router.post('/guardar-casos', requireAuth, async (req, res) => {
                     mergeText(asunto || 'NOVEDADES DE ALUMNOS', item, comite_defaults),
                     mergeText(descForItem, item, comite_defaults),
                     pdfPath,
-                    item.anexo_path || '',
+                    validatedAnexoPath,
                     onbase_target_user || '',
                     caseCopyEmailsStr,
                     effectiveLoteId,
@@ -1390,16 +2236,18 @@ router.post('/guardar-casos', requireAuth, async (req, res) => {
                     JSON.stringify(effectiveExcelCols),
                     rowOrderIdx,
                     acudienteNombreItem,
-                    acudienteCorreoItem
+                    acudienteCorreoItem,
+                    resolucionItem,
+                    fechaResolucionItem
                 ]);
             }
 
             if (queryRes.rows && queryRes.rows[0]) {
                 const savedRow = queryRes.rows[0];
-                if (item.resolucion) {
-                    await pool.query('UPDATE deserciones_casos SET resolucion = $2 WHERE id = $1', [savedRow.id, String(item.resolucion).trim()]).catch(() => {});
-                    savedRow.resolucion = String(item.resolucion).trim();
-                }
+                const resolvedDiskCheck = savedRow.anexo_path && desercionesBotController.resolverRutaLocalPDF
+                    ? desercionesBotController.resolverRutaLocalPDF(savedRow.anexo_path)
+                    : null;
+                savedRow.anexo_verified = Boolean(resolvedDiskCheck);
                 createdRecords.push(savedRow);
             }
         }
@@ -1456,7 +2304,26 @@ router.get('/casos', requireAuth, async (req, res) => {
         query += ' ORDER BY id DESC LIMIT 2000';
 
         const result = await pool.query(query, params);
-        res.json({ data: result.rows });
+        const rowsWithVerification = (result.rows || []).map(r => {
+            let anexoVerified = false;
+            let anexoSizeBytes = 0;
+            if (r.anexo_path && desercionesBotController.resolverRutaLocalPDF) {
+                const diskPath = desercionesBotController.resolverRutaLocalPDF(r.anexo_path);
+                if (diskPath) {
+                    try {
+                        const st = fs.statSync(diskPath);
+                        anexoVerified = st.isFile() && st.size > 0;
+                        anexoSizeBytes = st.size || 0;
+                    } catch (_) {}
+                }
+            }
+            return {
+                ...r,
+                anexo_verified: anexoVerified,
+                anexo_size_bytes: anexoSizeBytes
+            };
+        });
+        res.json({ data: rowsWithVerification });
     } catch (err) {
         console.error('[DESERCIONES] Error consultando casos:', err);
         res.status(500).json({ error: 'Error consultando casos de deserción.' });
@@ -1465,6 +2332,7 @@ router.get('/casos', requireAuth, async (req, res) => {
 
 // 5.1 Cuentas oficiales de OnBase desde organization_structure
 router.get('/onbase-accounts', requireAuth, desercionesBotController.getOnBaseAccounts);
+router.post('/onbase-account', requireAuth, desercionesBotController.saveDefaultOnBaseAccount);
 
 // 5.2 Listar lotes de carga masiva de Excel registrados en el sistema
 router.get('/lotes', requireAuth, async (req, res) => {
@@ -1582,31 +2450,177 @@ router.get('/exportar-excel-lote', requireAuth, async (req, res) => {
         let baseRows = [];
         let baseColumns = [];
 
-        // Si existe el archivo Excel físico original en el servidor y el modo es original_completo, reconstruir exactamente las filas de ese Excel
-        if (modo !== 'solo_bd' && originalFilePath && fs.existsSync(originalFilePath)) {
+        // Si existe el archivo Excel físico original en el servidor y el modo es original_completo (para un lote específico):
+        // Clonar directamente la hoja original de Excel conservando al 100% sus tipos numéricos de Fecha y Hora, formatos nativos y ceros a la izquierda, agregando RADICADO, N.I.S. y FECHA RADICADO
+        if (modo !== 'solo_bd' && lote_id !== 'Todos' && originalFilePath && fs.existsSync(originalFilePath)) {
             try {
-                const parsedOrig = parseExcelWorkbookToRows(originalFilePath, originalFileName);
-                baseColumns = parsedOrig.columns || [];
-                baseRows = (parsedOrig.rows || []).map((r, idx) => {
-                    const docKey = String(r.aprendiz_doc_numero || r.raw_row?.NIP || r.raw_row?.DOCUMENTO || '').trim();
-                    const fichaKey = String(r.ficha || '').trim();
-                    const nameKey = normMatchKey(r.aprendiz_nombre);
-                    const emailKey = String(r.aprendiz_correo || '').trim().toLowerCase();
+                const origWb = xlsx.readFile(originalFilePath, { cellNF: true, cellDates: false });
+                const origSheetName = origWb.SheetNames[0];
+                const origWs = origWb.Sheets[origSheetName];
+                if (origWs && origWs['!ref']) {
+                    const parsedOrig = parseExcelWorkbookToRows(originalFilePath, originalFileName);
+                    const range = xlsx.utils.decode_range(origWs['!ref']);
+                    const headerRowIdx = range.s.r;
 
-                    const matchedDb =
-                        (docKey ? caseByDocFicha.get(`${docKey}__${fichaKey}`) : null) ||
-                        (docKey ? caseByDoc.get(docKey) : null) ||
-                        (nameKey ? caseByNameFicha.get(`${nameKey}__${fichaKey}`) : null) ||
-                        (emailKey ? caseByEmailFicha.get(`${emailKey}__${fichaKey}`) : null) ||
-                        (parsedOrig.rows.length === casosLote.length ? caseByRowIndex.get(idx + 1) : null);
+                    // Mapear columnas existentes del archivo original (ignorando columnas vacías __EMPTY al final)
+                    const colMapByHeader = new Map();
+                    let lastUsedCol = range.s.c - 1;
+                    const headerNamesByCol = new Map();
+                    for (let c = range.s.c; c <= range.e.c; c++) {
+                        const hCell = origWs[xlsx.utils.encode_cell({ r: headerRowIdx, c })];
+                        const hText = hCell ? String(hCell.w ?? hCell.v ?? '').trim() : '';
+                        if (!hText || /^__EMPTY/i.test(hText)) continue;
+                        colMapByHeader.set(hText.toLowerCase(), { col: c, name: hText });
+                        headerNamesByCol.set(c, hText);
+                        if (c > lastUsedCol) lastUsedCol = c;
+                    }
 
-                    return {
-                        rawObj: { ...(r.raw_row || {}) },
-                        radicado: matchedDb?.radicado || '',
-                        nis: matchedDb?.nis || '',
-                        fecha_radicado: matchedDb?.fecha_radicado || ''
+                    const findExistingCol = (candidates) => {
+                        for (const cand of candidates) {
+                            const found = colMapByHeader.get(cand.toLowerCase());
+                            if (found) return found;
+                        }
+                        return null;
                     };
-                });
+
+                    const ensureAppendedCol = (candidates, defaultLabel) => {
+                        const existing = findExistingCol(candidates);
+                        if (existing) return existing.col;
+                        lastUsedCol += 1;
+                        origWs[xlsx.utils.encode_cell({ r: headerRowIdx, c: lastUsedCol })] = { t: 's', v: defaultLabel };
+                        headerNamesByCol.set(lastUsedCol, defaultLabel);
+                        return lastUsedCol;
+                    };
+
+                    const existingResolCol = findExistingCol(['resolucion', 'resolución', 'no. resolucion', 'no. resolución', 'numero resolucion', 'num_resolucion']);
+                    const existingFechaResolCol = findExistingCol(['fecha resolucion', 'fecha resolución', 'fecha_resolucion', 'fecha_resolución', 'fecha de resolucion', 'fecha de resolución']);
+                    const cRadicado = ensureAppendedCol(['radicado', 'no. radicado', 'numero radicado', 'radicado onbase'], 'RADICADO');
+                    const cNis = ensureAppendedCol(['n.i.s.', 'nis', 'nis onbase'], 'N.I.S.');
+                    const cFechaRad = ensureAppendedCol(['fecha radicado', 'fecha notificacion', 'fecha notificación', 'fecha_radicado'], 'FECHA RADICADO');
+
+                    // Normalizar máscaras de fechas (evitar US m/d/yy ambiguo -> dd/mm/yyyy) y horas (h:mm:ss AM/PM) en las celdas originales
+                    let dataRowCounter = 0;
+                    for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
+                        let rowHasData = false;
+                        for (let c = range.s.c; c <= lastUsedCol; c++) {
+                            const colName = headerNamesByCol.get(c) || '';
+                            if (!colName) continue;
+                            const addr = xlsx.utils.encode_cell({ r, c });
+                            const cell = origWs[addr];
+                            if (!cell || (cell.v === undefined && cell.w === undefined)) continue;
+                            if (String(cell.v ?? cell.w ?? '').trim() !== '') rowHasData = true;
+
+                            if (isProtectedIdentifierCol(colName)) {
+                                if (typeof cell.w === 'string' && /^0\d+$/.test(cell.w.trim())) {
+                                    origWs[addr] = { t: 's', v: cell.w.trim(), z: '@' };
+                                }
+                                continue;
+                            }
+
+                            if (cell.t === 'n' && Number.isFinite(cell.v)) {
+                                const fmtZ = String(cell.z || '').trim();
+                                const cleanFmt = fmtZ.replace(/\[[^\]]*\]/g, '').replace(/"[^"]*"/g, '');
+                                let isExcelDateFmt = false;
+                                if (fmtZ && fmtZ !== 'General' && fmtZ !== '@') {
+                                    try { isExcelDateFmt = Boolean(xlsx.SSF && xlsx.SSF.is_date && xlsx.SSF.is_date(fmtZ)); } catch (_) {}
+                                }
+                                const hasDateTokens = /[dy]/i.test(cleanFmt);
+                                const hasTimeTokens = /[hs]/i.test(cleanFmt);
+
+                                if ((isExcelDateFmt && hasTimeTokens && !hasDateTokens) || (cell.v >= 0 && cell.v < 1 && (isExcelDateFmt || isTimeColumnHeader(colName)))) {
+                                    cell.z = (fmtZ && fmtZ !== 'General' && /[hs]/i.test(cleanFmt)) ? fmtZ : 'h:mm:ss AM/PM';
+                                    delete cell.w;
+                                } else if ((isExcelDateFmt || isDateColumnHeader(colName)) && cell.v >= 20000 && cell.v <= 75000) {
+                                    const hasTimeFraction = (cell.v % 1) > 0.00001;
+                                    if (hasTimeFraction || hasTimeTokens) {
+                                        cell.z = 'dd/mm/yyyy h:mm:ss AM/PM';
+                                    } else if (!fmtZ || fmtZ === 'General' || /^m\/d\/y+/i.test(cleanFmt)) {
+                                        cell.z = 'dd/mm/yyyy';
+                                    }
+                                    delete cell.w;
+                                }
+                            } else if (cell.t === 's') {
+                                const fixedStr = formatExcelTemporalValue(colName, cell.v, cell);
+                                const typed = parseStringToExcelTemporalCell(colName, fixedStr);
+                                if (typed) {
+                                    origWs[addr] = typed;
+                                }
+                            }
+                        }
+
+                        if (!rowHasData) continue;
+
+                        const parsedRow = parsedOrig.rows[dataRowCounter] || {};
+                        const docKey = String(parsedRow.aprendiz_doc_numero || parsedRow.raw_row?.NIP || parsedRow.raw_row?.DOCUMENTO || '').trim();
+                        const fichaKey = String(parsedRow.ficha || '').trim();
+                        const nameKey = normMatchKey(parsedRow.aprendiz_nombre);
+                        const emailKey = String(parsedRow.aprendiz_correo || '').trim().toLowerCase();
+
+                        const matchedDb =
+                            (docKey ? caseByDocFicha.get(`${docKey}__${fichaKey}`) : null) ||
+                            (docKey ? caseByDoc.get(docKey) : null) ||
+                            (nameKey ? caseByNameFicha.get(`${nameKey}__${fichaKey}`) : null) ||
+                            (emailKey ? caseByEmailFicha.get(`${emailKey}__${fichaKey}`) : null) ||
+                            (parsedOrig.rows.length === casosLote.length ? caseByRowIndex.get(dataRowCounter + 1) : null);
+
+                        if (matchedDb) {
+                            if (existingResolCol && matchedDb.resolucion) {
+                                const resAddr = xlsx.utils.encode_cell({ r, c: existingResolCol.col });
+                                if (!origWs[resAddr] || String(origWs[resAddr].v ?? '').trim() === '') {
+                                    origWs[resAddr] = { t: 's', v: String(matchedDb.resolucion).trim(), z: '@' };
+                                }
+                            }
+                            if (existingFechaResolCol && matchedDb.fecha_resolucion) {
+                                const fResAddr = xlsx.utils.encode_cell({ r, c: existingFechaResolCol.col });
+                                if (!origWs[fResAddr] || String(origWs[fResAddr].v ?? '').trim() === '') {
+                                    const cleanFRes = formatExcelTemporalValue('FECHA RESOLUCION', matchedDb.fecha_resolucion);
+                                    origWs[fResAddr] = parseStringToExcelTemporalCell('FECHA RESOLUCION', cleanFRes) || { t: 's', v: cleanFRes };
+                                }
+                            }
+                            if (matchedDb.radicado) {
+                                origWs[xlsx.utils.encode_cell({ r, c: cRadicado })] = { t: 's', v: String(matchedDb.radicado).trim(), z: '@' };
+                            }
+                            if (matchedDb.nis) {
+                                origWs[xlsx.utils.encode_cell({ r, c: cNis })] = { t: 's', v: String(matchedDb.nis).trim(), z: '@' };
+                            }
+                            if (matchedDb.fecha_radicado) {
+                                const cleanRadDate = formatExcelTemporalValue('FECHA RADICADO', matchedDb.fecha_radicado);
+                                const typedRadDate = parseStringToExcelTemporalCell('FECHA RADICADO', cleanRadDate);
+                                origWs[xlsx.utils.encode_cell({ r, c: cFechaRad })] = typedRadDate || { t: 's', v: cleanRadDate };
+                            }
+                        }
+                        dataRowCounter++;
+                    }
+
+                    // Actualizar rango total e imponer anchos legibles (mínimo 16 en fechas/horas para que Excel nunca muestre #######)
+                    origWs['!ref'] = xlsx.utils.encode_range({
+                        s: { r: range.s.r, c: range.s.c },
+                        e: { r: range.e.r, c: Math.max(range.e.c, lastUsedCol) }
+                    });
+
+                    const existingColsMeta = Array.isArray(origWs['!cols']) ? origWs['!cols'] : [];
+                    const nextColsMeta = [];
+                    for (let c = range.s.c; c <= Math.max(range.e.c, lastUsedCol); c++) {
+                        const colName = headerNamesByCol.get(c) || '';
+                        const prevW = existingColsMeta[c]?.wch || 0;
+                        let maxLen = Math.max(String(colName).length, prevW, 12);
+                        for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
+                            const cell = origWs[xlsx.utils.encode_cell({ r, c })];
+                            if (!cell) continue;
+                            const disp = formatExcelTemporalValue(colName, cell.v, cell);
+                            if (disp.length + 3 > maxLen) maxLen = disp.length + 3;
+                        }
+                        const minW = (isDateColumnHeader(colName) || isTimeColumnHeader(colName)) ? 16 : 12;
+                        nextColsMeta[c] = { ...(existingColsMeta[c] || {}), wch: Math.min(Math.max(maxLen, minW), 52) };
+                    }
+                    origWs['!cols'] = nextColsMeta;
+
+                    const bufOrig = xlsx.write(origWb, { type: 'buffer', bookType: 'xlsx' });
+                    const cleanDownloadName = `RADICADOS_${originalFileName.replace(/[^a-zA-Z0-9._\-\s]/g, '')}`.replace(/\s+/g, '_');
+                    res.setHeader('Content-Disposition', `attachment; filename="${cleanDownloadName}"`);
+                    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+                    return res.send(bufOrig);
+                }
             } catch (exErr) {
                 console.warn('[DESERCIONES] Usando raw_row de BD para exportar lote:', exErr.message);
             }
@@ -1679,15 +2693,7 @@ router.get('/exportar-excel-lote', requireAuth, async (req, res) => {
 
         const wb = xlsx.utils.book_new();
         const ws = xlsx.utils.json_to_sheet(sheetRows, { header: finalColumns });
-
-        // Ajustar ancho automático de columnas para fácil lectura
-        ws['!cols'] = finalColumns.map(col => {
-            const maxCellLen = sheetRows.reduce((max, r) => {
-                const len = String(r[col] ?? '').length;
-                return len > max ? len : max;
-            }, String(col).length);
-            return { wch: Math.min(Math.max(maxCellLen + 3, 12), 48) };
-        });
+        applyExcelTypedFormatsToWorksheet(ws, finalColumns);
 
         xlsx.utils.book_append_sheet(wb, ws, 'Sheet1');
         const buf = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
@@ -1780,7 +2786,11 @@ router.get('/exportar-reporte', requireAuth, async (req, res) => {
         }));
 
         const wb = xlsx.utils.book_new();
+        const reportHeaders = rows.length > 0 ? Object.keys(rows[0]) : ['Mensaje'];
         const ws = xlsx.utils.json_to_sheet(rows.length > 0 ? rows : [{ 'Mensaje': 'Sin registros para el filtro seleccionado' }]);
+        if (rows.length > 0) {
+            applyExcelTypedFormatsToWorksheet(ws, reportHeaders);
+        }
         xlsx.utils.book_append_sheet(wb, ws, 'Evidencia_Deserciones');
 
         const buf = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
@@ -2110,6 +3120,116 @@ router.put('/casos/:id/acudiente', requireAuth, async (req, res) => {
         console.error('[DESERCIONES] Error actualizando acudiente:', err);
         return res.status(500).json({ error: `Error al actualizar datos del acudiente: ${err.message}` });
     }
+});
+
+// 11. Actualizar Resolución, Fecha de Resolución y/o Anexo PDF en un caso individual y recombinar Descripción del Asunto y Carta
+router.put('/casos/:id/resolucion', requireAuth, async (req, res) => {
+    const casoId = parseInt(req.params.id, 10);
+    if (!casoId || isNaN(casoId)) {
+        return res.status(400).json({ error: 'ID de caso inválido.' });
+    }
+    const { resolucion = '', fecha_resolucion = '', anexo_path } = req.body || {};
+    try {
+        await ensureDesercionesTable();
+        const existingRes = await pool.query('SELECT * FROM deserciones_casos WHERE id = $1 LIMIT 1', [casoId]);
+        if (!existingRes.rows || existingRes.rows.length === 0) {
+            return res.status(404).json({ error: 'Caso no encontrado.' });
+        }
+        const caso = existingRes.rows[0];
+        const cleanRes = String(resolucion || '').trim();
+        const cleanFechaRes = String(fecha_resolucion || '').trim();
+        let nextAnexoPath = anexo_path !== undefined ? String(anexo_path || '').trim() : (caso.anexo_path || '');
+        if (nextAnexoPath && desercionesBotController.resolverRutaLocalPDF) {
+            const diskResolved = desercionesBotController.resolverRutaLocalPDF(nextAnexoPath);
+            if (diskResolved) nextAnexoPath = diskResolved;
+        }
+
+        const rawRow = (caso.raw_row && typeof caso.raw_row === 'object') ? { ...caso.raw_row } : {};
+        if (cleanRes) rawRow['RESOLUCION'] = cleanRes;
+        if (cleanFechaRes) {
+            rawRow['FECHA RESOLUCIÓN'] = cleanFechaRes;
+            rawRow['FECHA RESOLUCION'] = cleanFechaRes;
+        }
+
+        let savedTpls = DEFAULT_DESERCIONES_TEMPLATES;
+        try {
+            const tplDbRes = await pool.query("SELECT value FROM system_settings WHERE key = 'sena_deserciones_templates_v2'");
+            if (tplDbRes.rows?.[0]?.value) {
+                savedTpls = { ...DEFAULT_DESERCIONES_TEMPLATES, ...JSON.parse(tplDbRes.rows[0].value) };
+            }
+        } catch (_) {}
+
+        const isTi = String(caso.aprendiz_doc_tipo || 'CC').trim().toUpperCase() === 'TI';
+        const descTemplate = caso.etapa === 'NOTIFICACION_RESOLUCION'
+            ? (isTi ? savedTpls.descripcion_asunto_resolucion_ti : savedTpls.descripcion_asunto_resolucion_mayor)
+            : (caso.descripcion_asunto || '');
+        const bodyTemplate = caso.texto_inicial || (
+            caso.etapa === 'NOTIFICACION_RESOLUCION'
+                ? (isTi ? savedTpls.resolucion_menor_ti : savedTpls.resolucion_mayor)
+                : (caso.texto_combinado || '')
+        );
+
+        const rowForMerge = {
+            ...caso,
+            resolucion: cleanRes,
+            fecha_resolucion: cleanFechaRes,
+            raw_row: rawRow
+        };
+
+        const mergedDesc = descTemplate ? mergeText(descTemplate, rowForMerge) : caso.descripcion_asunto;
+        const mergedBody = bodyTemplate ? mergeText(bodyTemplate, rowForMerge) : caso.texto_combinado;
+
+        const updRes = await pool.query(`
+            UPDATE deserciones_casos
+            SET resolucion = $2,
+                fecha_resolucion = $3,
+                anexo_path = $4,
+                raw_row = $5::jsonb,
+                descripcion_asunto = $6,
+                texto_combinado = $7,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = $1
+            RETURNING *
+        `, [
+            casoId,
+            cleanRes,
+            cleanFechaRes,
+            nextAnexoPath,
+            JSON.stringify(rawRow),
+            mergedDesc,
+            mergedBody
+        ]);
+
+        const updatedCaso = updRes.rows[0];
+        const diskPath = updatedCaso.anexo_path && desercionesBotController.resolverRutaLocalPDF
+            ? desercionesBotController.resolverRutaLocalPDF(updatedCaso.anexo_path)
+            : null;
+        updatedCaso.anexo_verified = Boolean(diskPath && fs.existsSync(diskPath));
+
+        return res.json({
+            success: true,
+            message: `✅ Resolución No. 68-${cleanRes || 'S/N'} del ${cleanFechaRes || 'S/F'} actualizada y combinada en Descripción del Asunto y Carta para ${caso.aprendiz_nombre}.`,
+            caso: updatedCaso
+        });
+    } catch (err) {
+        console.error('[DESERCIONES] Error actualizando resolución del caso:', err);
+        return res.status(500).json({ error: `Error actualizando resolución: ${err.message}` });
+    }
+});
+
+// 12. Descargar / Visualizar Anexo PDF de Resolución o Carta PDF directamente desde cualquier ruta del servidor (/mnt/almacen o /uploads)
+router.get('/anexo-file', (req, res) => {
+    const rawPath = String(req.query.path || '').trim();
+    if (!rawPath) {
+        return res.status(400).json({ error: 'Ruta de anexo requerida.' });
+    }
+    const resolved = desercionesBotController.resolverRutaLocalPDF
+        ? desercionesBotController.resolverRutaLocalPDF(rawPath)
+        : (fs.existsSync(rawPath) ? rawPath : null);
+    if (!resolved || !fs.existsSync(resolved)) {
+        return res.status(404).json({ error: 'El archivo PDF no se encuentra almacenado en el servidor.' });
+    }
+    return res.sendFile(path.resolve(resolved));
 });
 
 module.exports = router;

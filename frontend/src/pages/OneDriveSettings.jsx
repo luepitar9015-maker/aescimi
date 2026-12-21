@@ -230,8 +230,19 @@ function OneDriveSettings() {
 
             `}</style>
 
-            <h2>Configuración de OneDrive</h2>
-            <p className="text-muted" style={{ marginBottom: '20px' }}>Defina la ruta base y configure la estructura de carpetas para cada Serie o Subserie.</p>
+            <div className="module-hero">
+                <div className="module-hero-inner">
+                    <div style={{ minWidth: 0 }}>
+                        <h1 style={{ margin: 0, color: '#FFFFFF', fontSize: '22px', fontWeight: 800 }}>
+                            Configuración de OneDrive
+                        </h1>
+                        <p style={{ margin: '4px 0 0', color: 'rgba(226, 232, 240, 0.88)', fontSize: '12.5px' }}>
+                            Defina la ruta base y la estructura de carpetas para cada Serie o Subserie.
+                        </p>
+                    </div>
+                </div>
+                <div className="tricolor-bar" />
+            </div>
 
             <form onSubmit={handleSavePath}>
                 <div className="card" style={{ maxWidth: '600px', marginBottom: '30px' }}>
@@ -268,7 +279,7 @@ function OneDriveSettings() {
             {/* TRD Visualization & Config */}
             <div className="trd-visualization">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '15px' }}>
-                    <RefreshCw size={24} color="#4caf50" className={loadingTrd ? 'spin' : ''} />
+                    <RefreshCw size={24} color="#1D4ED8" className={loadingTrd ? 'spin' : ''} />
                     <h3 style={{ margin: 0 }}>Estructura TRD y Configuración de Carpetas</h3>
                 </div>
                 
@@ -313,7 +324,7 @@ function OneDriveSettings() {
                                                                             <Folder size={16} /> Configurar Niveles
                                                                         </button>
                                                                         {sub.folder_hierarchy ? (
-                                                                            <span style={{ fontSize: '11px', background: '#e8f5e9', color: '#2e7d32', padding: '2px 8px', borderRadius: '12px', border: '1px solid #2e7d32', fontWeight: 'bold' }}>
+                                                                            <span style={{ fontSize: '11px', background: '#EFF6FF', color: '#0C2146', padding: '2px 8px', borderRadius: '12px', border: '1px solid #0C2146', fontWeight: 'bold' }}>
                                                                                 Configurado
                                                                             </span>
                                                                         ) : (
@@ -345,7 +356,7 @@ function OneDriveSettings() {
                                                                         <Folder size={16} /> Configurar Niveles
                                                                     </button>
                                                                     {series.folder_hierarchy ? (
-                                                                        <span style={{ fontSize: '11px', background: '#e8f5e9', color: '#2e7d32', padding: '2px 8px', borderRadius: '12px', border: '1px solid #2e7d32', fontWeight: 'bold' }}>
+                                                                        <span style={{ fontSize: '11px', background: '#EFF6FF', color: '#0C2146', padding: '2px 8px', borderRadius: '12px', border: '1px solid #0C2146', fontWeight: 'bold' }}>
                                                                             Configurado
                                                                         </span>
                                                                     ) : (
@@ -387,7 +398,7 @@ function OneDriveSettings() {
                             Configure la estructura de carpetas para: 
                             <strong style={{ color: '#333', display: 'block', marginTop: '5px' }}>{editingItem.name}</strong>
                         </p>
-                        <p style={{ marginBottom: '15px', fontSize: '13px', background: '#e8f5e9', color: '#2e7d32', padding: '10px', borderRadius: '6px', border: '1px solid #a5d6a7' }}>
+                        <p style={{ marginBottom: '15px', fontSize: '13px', background: '#EFF6FF', color: '#0C2146', padding: '10px', borderRadius: '6px', border: '1px solid #93C5FD' }}>
                             ℹ️ Las etiquetas de metadatos se obtienen automáticamente de los encabezados del Excel cargado en el Módulo de Creación Masiva.
                         </p>
 

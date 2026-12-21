@@ -79,6 +79,12 @@ router.get('/expedientes', requireAuth, async (req, res) => {
             conds.push(`EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = e.id)`);
         } else if (docs_filter === 'sin_docs') {
             conds.push(`NOT EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = e.id)`);
+        } else if (docs_filter === 'por_revisar_correo') {
+            conds.push(`EXISTS (
+                SELECT 1 FROM documents d
+                WHERE d.expediente_id = e.id
+                  AND COALESCE(d.metadata_values, '') LIKE '%PENDIENTE_REVISION_USUARIO%'
+            )`);
         }
         if (only_mine === 'true' && req.user?.id) {
             params.push(Number(req.user.id));
@@ -114,12 +120,14 @@ router.get('/expedientes', requireAuth, async (req, res) => {
                    (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = e.id) AS docs_count,
                    (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = e.id AND d.status = 'Cargado') AS docs_cargado,
                    (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = e.id AND d.status = 'Pendiente') AS docs_pendiente,
+                   (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = e.id AND COALESCE(d.metadata_values, '') LIKE '%PENDIENTE_REVISION_USUARIO%') AS docs_por_revisar,
                    (SELECT string_agg(u.full_name, ', ')
                     FROM expediente_assignments ea JOIN users u ON u.id = ea.user_id
                     WHERE ea.expediente_id = e.id) AS assigned_names
             FROM expedientes e
             ${whereSql}
             ORDER BY
+                CASE WHEN EXISTS (SELECT 1 FROM documents d2 WHERE d2.expediente_id = e.id AND COALESCE(d2.metadata_values, '') LIKE '%PENDIENTE_REVISION_USUARIO%') THEN 0 ELSE 1 END,
                 CASE WHEN e.expediente_code IS NOT NULL AND TRIM(e.expediente_code) != '' THEN 0 ELSE 1 END,
                 e.id DESC
             LIMIT $${listParams.length - 1} OFFSET $${listParams.length}
@@ -130,6 +138,7 @@ router.get('/expedientes', requireAuth, async (req, res) => {
             opening_date: r.opening_date ? String(r.opening_date).slice(0, 10) : '',
             docs_cargado: r.docs_cargado || 0,
             docs_pendiente: r.docs_pendiente || 0,
+            docs_por_revisar: r.docs_por_revisar || 0,
             assigned_names: r.assigned_names || ''
         }));
 
@@ -140,7 +149,8 @@ router.get('/expedientes', requireAuth, async (req, res) => {
                 COUNT(*) FILTER (WHERE expediente_code IS NOT NULL AND TRIM(expediente_code) != '')::int AS con_codigo_aes,
                 COUNT(*) FILTER (WHERE expediente_code IS NULL OR TRIM(expediente_code) = '')::int AS sin_codigo_aes,
                 COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = e.id))::int AS con_documentos,
-                COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = e.id))::int AS sin_documentos
+                COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = e.id))::int AS sin_documentos,
+                COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = e.id AND COALESCE(d.metadata_values, '') LIKE '%PENDIENTE_REVISION_USUARIO%'))::int AS con_pendientes_revision
             FROM expedientes e
             WHERE e.subserie = '68.9224.4-37' OR e.subserie LIKE '%9224.4-37%'
         `);
@@ -173,17 +183,28 @@ router.get('/expedientes/:id/detalle', requireAuth, async (req, res) => {
         }
 
         const expInfo = ctrl.parseExp37Meta(expRes.rows[0]);
-        const docs = (docsRes.rows || []).map(d => ({
-            id: d.id,
-            filename: d.filename,
-            typology_name: d.typology_name,
-            status: d.status,
-            document_date: d.document_date ? String(d.document_date).slice(0, 10) : '',
-            load_date: d.load_date,
-            page_count: d.page_count || null,
-            disk_ok: checkDiskFileExists(d.path, d.filename),
-            path: d.path
-        }));
+        const docs = (docsRes.rows || []).map(d => {
+            let meta = {};
+            try {
+                meta = typeof d.metadata_values === 'string' ? JSON.parse(d.metadata_values || '{}') : (d.metadata_values || {});
+            } catch (_) { meta = {}; }
+            return {
+                id: d.id,
+                filename: d.filename,
+                typology_name: d.typology_name,
+                status: d.status,
+                document_date: d.document_date ? String(d.document_date).slice(0, 10) : '',
+                load_date: d.load_date,
+                page_count: d.page_count || null,
+                disk_ok: checkDiskFileExists(d.path, d.filename),
+                path: d.path,
+                source: meta.source || '',
+                review_status: meta.review_status || '',
+                folder_origin: meta.folder_origin || '',
+                email_subject: meta.subject || '',
+                converted_attachments: Array.isArray(meta.converted_attachments) ? meta.converted_attachments : []
+            };
+        });
 
         const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
         const typologyMatrix = typologies.map(t => {
@@ -207,6 +228,109 @@ router.get('/expedientes/:id/detalle', requireAuth, async (req, res) => {
             typology_matrix: typologyMatrix
         });
     } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 3B. Revisión posterior del usuario sobre documentos extraídos de correo en la Historia Académica
+// action: 'confirmar' | 'reclasificar' | 'descartar'
+router.post('/documentos/:docId/revisar', requireAuth, async (req, res) => {
+    try {
+        const docId = parseInt(req.params.docId, 10);
+        const { action = 'confirmar', typology_name = '', target_expediente_id = null } = req.body || {};
+
+        const docRes = await pool.query('SELECT * FROM documents WHERE id = $1 LIMIT 1', [docId]);
+        if (!docRes.rows || docRes.rows.length === 0) {
+            return res.status(404).json({ error: 'Documento no encontrado.' });
+        }
+        const doc = docRes.rows[0];
+        let meta = {};
+        try {
+            meta = typeof doc.metadata_values === 'string' ? JSON.parse(doc.metadata_values || '{}') : (doc.metadata_values || {});
+        } catch (_) { meta = {}; }
+
+        if (action === 'descartar') {
+            if (doc.path && fs.existsSync(doc.path)) {
+                try { fs.unlinkSync(doc.path); } catch (_) {}
+            }
+            await pool.query('DELETE FROM documents WHERE id = $1', [docId]);
+            await pool.query(
+                `UPDATE historias_correo_bandeja
+                 SET verification_status = 'Pendiente', generated_document_id = NULL, generated_pdf_path = NULL
+                 WHERE generated_document_id = $1`,
+                [docId]
+            );
+            return res.json({ success: true, message: 'Documento retirado de la Historia Académica y devuelto a la bandeja de correo.' });
+        }
+
+        let finalTypology = doc.typology_name;
+        let finalFilename = doc.filename;
+        let finalPath = doc.path;
+        const finalExpId = target_expediente_id ? parseInt(target_expediente_id, 10) : doc.expediente_id;
+
+        if (action === 'reclasificar' && typology_name && String(typology_name).trim()) {
+            const officialTyps = await ctrl.getOfficial37Typologies();
+            const foundTyp = officialTyps.find(t => t.typology_name === typology_name)
+                || officialTyps.find(t => t.typology_name.toUpperCase() === String(typology_name).trim().toUpperCase());
+            finalTypology = foundTyp ? foundTyp.typology_name : String(typology_name).trim();
+            const trdOrder = foundTyp?.trd_order || 99;
+            const padded = String(trdOrder).padStart(2, '0');
+            const safeBase = finalTypology.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').trim().slice(0, 72);
+
+            const cntRes = await pool.query(
+                'SELECT COUNT(*)::int AS c FROM documents WHERE expediente_id = $1 AND id != $2 AND UPPER(TRIM(typology_name)) = UPPER(TRIM($3))',
+                [finalExpId, docId, finalTypology]
+            );
+            const idxNum = (cntRes.rows?.[0]?.c || 0) + 1;
+            const candidateName = idxNum > 1 ? `${padded}_${safeBase}_${idxNum}.pdf` : `${padded}_${safeBase}.pdf`;
+
+            if (doc.path && fs.existsSync(doc.path)) {
+                const newPath = path.join(path.dirname(doc.path), candidateName);
+                try {
+                    if (newPath !== doc.path) {
+                        fs.renameSync(doc.path, newPath);
+                        finalPath = newPath;
+                        finalFilename = candidateName;
+                    }
+                } catch (_) {}
+            }
+        }
+
+        meta.review_status = 'VALIDADO_USUARIO';
+        meta.reviewed_by_user_id = req.user?.id || null;
+        meta.reviewed_by_name = req.user?.name || req.user?.username || '';
+        meta.reviewed_at = new Date().toISOString();
+
+        await pool.query(`
+            UPDATE documents
+            SET expediente_id = $2,
+                typology_name = $3,
+                filename = $4,
+                path = $5,
+                storage_path = $5,
+                metadata_values = $6
+            WHERE id = $1
+        `, [docId, finalExpId, finalTypology, finalFilename, finalPath, JSON.stringify(meta)]);
+
+        await pool.query(`
+            UPDATE historias_correo_bandeja
+            SET verification_status = 'Verificado_Asignado',
+                matched_expediente_id = $2,
+                suggested_typology_name = $3,
+                generated_pdf_path = $4,
+                verified_by_user_id = $5,
+                verified_at = CURRENT_TIMESTAMP
+            WHERE generated_document_id = $1
+        `, [docId, finalExpId, finalTypology, finalPath, req.user?.id || null]);
+
+        res.json({
+            success: true,
+            message: action === 'reclasificar'
+                ? `Tipología actualizada a "${finalTypology}" y documento confirmado como correcto.`
+                : 'Documento revisado y confirmado como correcto en la Historia Académica.'
+        });
+    } catch (err) {
+        console.error('[HISTORIAS-ACADEMICAS] revisar doc error:', err);
         res.status(500).json({ error: err.message });
     }
 });
@@ -305,15 +429,21 @@ router.get('/bandeja', requireAuth, async (req, res) => {
     }
 });
 
-// Importar correos (.eml / .pdf / .docx / imágenes) o texto pegado de correo a la bandeja de verificación
+// Importar correos (.eml / .pdf / .docx / .xlsx / .pptx / .zip / imágenes) o texto pegado de correo a la bandeja (y auto-cargar en Historia si coincide)
 router.post('/bandeja/importar', requireAuth, upload.array('files', 30), async (req, res) => {
     try {
         await ctrl.ensureHistoriasCorreoSchema();
-        const { raw_email_text = '', mailbox_email = 'leparadam@sena.edu.co' } = req.body || {};
+        const {
+            raw_email_text = '',
+            mailbox_email = 'leparadam@sena.edu.co',
+            folder_origin = 'PQRS RESPONDIDAS',
+            auto_load_matched = 'true'
+        } = req.body || {};
+        const shouldAutoLoad = String(auto_load_matched) !== 'false';
         const files = Array.isArray(req.files) ? req.files : [];
 
         if (files.length === 0 && !String(raw_email_text || '').trim()) {
-            return res.status(400).json({ error: 'Suba uno o varios archivos (.eml, .pdf, .docx, imagen) o pegue el contenido del correo.' });
+            return res.status(400).json({ error: 'Suba uno o varios archivos (.eml, .pdf, .docx, .xlsx, .pptx, .zip, imagen) o pegue el contenido del correo.' });
         }
 
         const [typologies, historiasIdx] = await Promise.all([
@@ -322,10 +452,50 @@ router.post('/bandeja/importar', requireAuth, upload.array('files', 30), async (
         ]);
 
         const createdIds = [];
+        let autoLoadedCount = 0;
 
-        // Caso A: archivos .eml individuales vs soportes PDF/DOCX/Imagen
-        const emlFiles = files.filter(f => f.originalname.toLowerCase().endsWith('.eml'));
-        const supportFiles = files.filter(f => !f.originalname.toLowerCase().endsWith('.eml'));
+        // Si subieron algún .zip entre los soportes, desempaquetarlo también
+        const expandedSupportFiles = [];
+        const emlFiles = [];
+        for (const f of files) {
+            if (f.originalname.toLowerCase().endsWith('.eml')) {
+                emlFiles.push(f);
+            } else if (f.originalname.toLowerCase().endsWith('.zip')) {
+                const tmpRawDir = path.join(uploadDir, `zip_in_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+                const tmpOutDir = path.join(uploadDir, `zip_out_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+                fs.mkdirSync(tmpRawDir, { recursive: true });
+                fs.copyFileSync(f.path, path.join(tmpRawDir, f.originalname));
+                const unpacked = await ctrl.normalizeAndUnpackDownloadedAttachments(tmpRawDir, tmpOutDir);
+                unpacked.forEach(u => expandedSupportFiles.push({ originalname: u.filename, path: u.path, snippet: u.textSnippet }));
+                try { fs.rmSync(tmpRawDir, { recursive: true, force: true }); } catch (_) {}
+            } else {
+                const snippet = await ctrl.extractSnippetFromAttachment(f.path);
+                expandedSupportFiles.push({ originalname: f.originalname, path: f.path, snippet });
+            }
+        }
+
+        const tryAutoLoadItem = async (insertedRow, matchInfo, typName, mode) => {
+            if (!shouldAutoLoad || !insertedRow || !matchInfo?.matchedExp) return;
+            if (!['EXACTO_FICHA_DOC', 'DOC_UNICO', 'POR_NOMBRE_Y_FICHA'].includes(matchInfo.confidence)) return;
+            try {
+                const autoSaved = await ctrl.buildAndAssignHistoriaPdf({
+                    bandejaItem: insertedRow,
+                    expedienteId: matchInfo.matchedExp.id,
+                    typologyName: typName,
+                    pdfMode: mode,
+                    userId: null,
+                    reviewStatus: 'PENDIENTE_REVISION_USUARIO'
+                });
+                await pool.query(`
+                    UPDATE historias_correo_bandeja
+                    SET verification_status = 'Cargado_Por_Revisar',
+                        generated_document_id = $2,
+                        generated_pdf_path = $3
+                    WHERE id = $1
+                `, [insertedRow.id, autoSaved.document_id, autoSaved.path]);
+                autoLoadedCount++;
+            } catch (_) {}
+        };
 
         for (const ef of emlFiles) {
             const content = fs.readFileSync(ef.path, 'utf8');
@@ -334,7 +504,7 @@ router.post('/bandeja/importar', requireAuth, upload.array('files', 30), async (
             const to = (content.match(/^To:\s*(.+)$/im)?.[1] || '').trim();
             const plainBody = content.replace(/<[^>]+>/g, ' ').slice(0, 18000);
             const matchInfo = ctrl.matchTextAgainstHistoriasIndex(`${subj}\n${plainBody}`, historiasIdx);
-            const typInfo = ctrl.classifyHistoriaTypology(`${subj}\n${plainBody.slice(0, 2500)}`, typologies);
+            const typInfo = ctrl.classifyHistoriaTypology(`${subj}\n${plainBody.slice(0, 2500)}`, typologies, folder_origin);
             const uid = `EML-${crypto.createHash('sha256').update(content).digest('hex').slice(0, 24)}`;
 
             const r = await pool.query(`
@@ -346,41 +516,34 @@ router.post('/bandeja/importar', requireAuth, upload.array('files', 30), async (
                     matched_expediente_id, candidate_expedientes_json, match_confidence,
                     suggested_stage, suggested_typology_id, suggested_typology_name, pdf_mode
                 ) VALUES (
-                    $1,$2,'Importación EML',$3,$4,$5,$6,CURRENT_TIMESTAMP,
+                    $1,$2,$20,$3,$4,$5,$6,CURRENT_TIMESTAMP,
                     $7,$8,$9,'[]'::jsonb,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'SOLO_CORREO'
                 )
                 ON CONFLICT (message_uid) DO NOTHING
-                RETURNING id
+                RETURNING *
             `, [
                 req.user?.id || null, mailbox_email, uid, subj, from, to,
                 matchInfo.radicado || null, matchInfo.nis || null, plainBody,
                 matchInfo.detected_doc_tipo, matchInfo.detected_doc_numero, matchInfo.detected_ficha, matchInfo.detected_aprendiz_nombre,
                 matchInfo.matchedExp?.id || null, JSON.stringify(matchInfo.candidates || []), matchInfo.confidence,
-                typInfo.stage, typInfo.typology_id, typInfo.typology_name
+                typInfo.stage, typInfo.typology_id, typInfo.typology_name, folder_origin || 'Importación EML'
             ]);
-            if (r.rows?.[0]) createdIds.push(r.rows[0].id);
+            if (r.rows?.[0]) {
+                createdIds.push(r.rows[0].id);
+                await tryAutoLoadItem(r.rows[0], matchInfo, typInfo.typology_name, 'SOLO_CORREO');
+            }
         }
 
-        // Caso B: texto pegado + adjuntos (o cada PDF individual si no hay texto)
+        // Caso B: texto pegado + anexos (convierte correo + todos los anexos en PDF y lo carga a la Historia Académica)
         if (String(raw_email_text || '').trim()) {
             const txt = String(raw_email_text).trim();
             const firstLine = txt.split(/\r?\n/).find(l => l.trim().length > 3) || 'Correo importado manualmente';
-            let attSnippets = '';
-            for (const sf of supportFiles) {
-                if (pdfParse && sf.originalname.toLowerCase().endsWith('.pdf')) {
-                    try {
-                        const pd = await pdfParse(fs.readFileSync(sf.path));
-                        attSnippets += `\n${sf.originalname} ${(pd?.text || '').slice(0, 1500)}`;
-                    } catch (_) {}
-                } else {
-                    attSnippets += `\n${sf.originalname}`;
-                }
-            }
+            const attSnippets = expandedSupportFiles.map(sf => `${sf.originalname} ${sf.snippet || ''}`).join('\n');
             const combined = `${txt}\n${attSnippets}`;
             const matchInfo = ctrl.matchTextAgainstHistoriasIndex(combined, historiasIdx);
-            const typInfo = ctrl.classifyHistoriaTypology(combined.slice(0, 3000), typologies);
+            const typInfo = ctrl.classifyHistoriaTypology(combined.slice(0, 3500), typologies, folder_origin);
             const uid = `TXT-${crypto.createHash('sha256').update(combined + Date.now()).digest('hex').slice(0, 24)}`;
-            const mode = supportFiles.length > 0 ? 'UNIFICADO' : 'SOLO_CORREO';
+            const mode = expandedSupportFiles.length > 0 ? 'UNIFICADO' : 'SOLO_CORREO';
 
             const r = await pool.query(`
                 INSERT INTO historias_correo_bandeja (
@@ -391,31 +554,26 @@ router.post('/bandeja/importar', requireAuth, upload.array('files', 30), async (
                     matched_expediente_id, candidate_expedientes_json, match_confidence,
                     suggested_stage, suggested_typology_id, suggested_typology_name, pdf_mode
                 ) VALUES (
-                    $1,$2,'Importación Manual',$3,$4,$5,'',CURRENT_TIMESTAMP,
+                    $1,$2,$21,$3,$4,$5,'',CURRENT_TIMESTAMP,
                     $6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20
-                ) RETURNING id
+                ) RETURNING *
             `, [
                 req.user?.id || null, mailbox_email, uid, firstLine.slice(0, 200), mailbox_email,
                 matchInfo.radicado || null, matchInfo.nis || null, txt,
-                JSON.stringify(supportFiles.map(f => ({ filename: f.originalname, path: f.path }))),
+                JSON.stringify(expandedSupportFiles.map(f => ({ filename: f.originalname, path: f.path }))),
                 matchInfo.detected_doc_tipo, matchInfo.detected_doc_numero, matchInfo.detected_ficha, matchInfo.detected_aprendiz_nombre,
                 matchInfo.matchedExp?.id || null, JSON.stringify(matchInfo.candidates || []), matchInfo.confidence,
-                typInfo.stage, typInfo.typology_id, typInfo.typology_name, mode
+                typInfo.stage, typInfo.typology_id, typInfo.typology_name, mode, folder_origin || 'Importación Manual'
             ]);
-            if (r.rows?.[0]) createdIds.push(r.rows[0].id);
+            if (r.rows?.[0]) {
+                createdIds.push(r.rows[0].id);
+                await tryAutoLoadItem(r.rows[0], matchInfo, typInfo.typology_name, mode);
+            }
         } else {
-            // Cada archivo PDF/DOCX/Imagen subido sin texto entra como un ítem independiente auto-clasificado
-            for (const sf of supportFiles) {
-                let extracted = '';
-                if (pdfParse && sf.originalname.toLowerCase().endsWith('.pdf')) {
-                    try {
-                        const pd = await pdfParse(fs.readFileSync(sf.path));
-                        extracted = pd?.text || '';
-                    } catch (_) {}
-                }
-                const combined = `${sf.originalname}\n${extracted}`;
+            for (const sf of expandedSupportFiles) {
+                const combined = `${sf.originalname}\n${sf.snippet || ''}`;
                 const matchInfo = ctrl.matchTextAgainstHistoriasIndex(combined, historiasIdx);
-                const typInfo = ctrl.classifyHistoriaTypology(`${sf.originalname}\n${extracted.slice(0, 2500)}`, typologies);
+                const typInfo = ctrl.classifyHistoriaTypology(`${sf.originalname}\n${(sf.snippet || '').slice(0, 2500)}`, typologies, folder_origin);
                 const uid = `FILE-${crypto.createHash('sha256').update(sf.path + Date.now()).digest('hex').slice(0, 24)}`;
 
                 const r = await pool.query(`
@@ -429,23 +587,29 @@ router.post('/bandeja/importar', requireAuth, upload.array('files', 30), async (
                     ) VALUES (
                         $1,$2,'Archivos Cargados',$3,$4,$5,'',CURRENT_TIMESTAMP,
                         $6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'SOLO_ADJUNTO'
-                    ) RETURNING id
+                    ) RETURNING *
                 `, [
                     req.user?.id || null, mailbox_email, uid, sf.originalname, req.user?.name || mailbox_email,
-                    matchInfo.radicado || null, matchInfo.nis || null, extracted.slice(0, 4000),
+                    matchInfo.radicado || null, matchInfo.nis || null, (sf.snippet || '').slice(0, 4000),
                     JSON.stringify([{ filename: sf.originalname, path: sf.path }]),
                     matchInfo.detected_doc_tipo, matchInfo.detected_doc_numero, matchInfo.detected_ficha, matchInfo.detected_aprendiz_nombre,
                     matchInfo.matchedExp?.id || null, JSON.stringify(matchInfo.candidates || []), matchInfo.confidence,
                     typInfo.stage, typInfo.typology_id, typInfo.typology_name
                 ]);
-                if (r.rows?.[0]) createdIds.push(r.rows[0].id);
+                if (r.rows?.[0]) {
+                    createdIds.push(r.rows[0].id);
+                    await tryAutoLoadItem(r.rows[0], matchInfo, typInfo.typology_name, 'SOLO_ADJUNTO');
+                }
             }
         }
 
         res.json({
             success: true,
             created_count: createdIds.length,
-            message: `Se procesaron y cruzaron ${createdIds.length} elemento(s) contra las Historias Académicas.`
+            auto_loaded_count: autoLoadedCount,
+            message: autoLoadedCount > 0
+                ? `Se procesaron ${createdIds.length} elemento(s) y ${autoLoadedCount} quedaron convertidos en PDF (con sus anexos) y cargados en su Historia Académica listos para revisión.`
+                : `Se procesaron y cruzaron ${createdIds.length} elemento(s) contra las Historias Académicas.`
         });
     } catch (err) {
         console.error('[HISTORIAS-ACADEMICAS] importar error:', err);
@@ -582,10 +746,11 @@ router.post('/outlook/start', requireAuth, async (req, res) => {
         const {
             mailbox_email = 'leparadam@sena.edu.co',
             password = '',
-            folder_name = 'Bandeja de entrada',
+            folder_name = 'PQRS RESPONDIDAS + PRODUCIDAS',
             search_query = '',
-            max_messages = 30,
-            force_restart = false
+            max_messages = 60,
+            force_restart = false,
+            auto_load_matched = true
         } = req.body || {};
         const out = await ctrl.startOutlookHistoriasSync({
             mailboxEmail: mailbox_email,
@@ -594,7 +759,8 @@ router.post('/outlook/start', requireAuth, async (req, res) => {
             searchQuery: search_query,
             maxMessages: max_messages,
             ownerUserId: req.user?.id || null,
-            forceRestart: Boolean(force_restart)
+            forceRestart: Boolean(force_restart),
+            autoLoadMatched: auto_load_matched !== false && auto_load_matched !== 'false'
         });
         res.json({ success: true, ...out });
     } catch (err) {

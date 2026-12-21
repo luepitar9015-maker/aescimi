@@ -114,24 +114,33 @@ async function loadOrganizationOnBaseAccounts() {
             username: getU(orgForm, 'EDHERNANDEZM'),
             depCode: '9224.4',
             depName: orgForm.subsection_name || 'Grupo de Formación Profesional Integral',
-            full_name: `${getU(orgForm, 'EDHERNANDEZM')} — Formación Profesional Integral (9224.4)`,
+            person_name: 'Elkin',
+            short_label: `Elkin (${getU(orgForm, 'EDHERNANDEZM')})`,
+            full_name: `${getU(orgForm, 'EDHERNANDEZM')} — Elkin · Formación Profesional Integral (9224.4)`,
+            is_primary: true,
             password: getP(orgForm, 'Sena2026**onbase')
-        },
-        {
-            id: getU(orgAdmin, 'luepitar'),
-            username: getU(orgAdmin, 'luepitar'),
-            depCode: '9224.2',
-            depName: orgAdmin.subsection_name || 'Grupo Administración Educativa',
-            full_name: `${getU(orgAdmin, 'luepitar')} — Administración Educativa (9224.2)`,
-            password: getP(orgAdmin, 'Automatizador2026*')
         },
         {
             id: getU(orgSub, 'TVILLAMIZARJ'),
             username: getU(orgSub, 'TVILLAMIZARJ'),
             depCode: '9224',
             depName: orgSub.section_name || 'Subdirección de Centro',
-            full_name: `${getU(orgSub, 'TVILLAMIZARJ')} — Subdirección de Centro (9224)`,
+            person_name: 'Tatiana',
+            short_label: `Tatiana (${getU(orgSub, 'TVILLAMIZARJ')})`,
+            full_name: `${getU(orgSub, 'TVILLAMIZARJ')} — Tatiana · Subdirección de Centro (9224)`,
+            is_primary: true,
             password: getP(orgSub, 'Sena2026**onbase')
+        },
+        {
+            id: getU(orgAdmin, 'luepitar'),
+            username: getU(orgAdmin, 'luepitar'),
+            depCode: '9224.2',
+            depName: orgAdmin.subsection_name || 'Grupo Administración Educativa',
+            person_name: 'Adm. Educativa',
+            short_label: `Adm. Educativa (${getU(orgAdmin, 'luepitar')})`,
+            full_name: `${getU(orgAdmin, 'luepitar')} — Administración Educativa (9224.2)`,
+            is_primary: false,
+            password: getP(orgAdmin, 'Automatizador2026*')
         }
     ];
 
@@ -143,11 +152,11 @@ async function resolveBotCredentials({ username, password, target_user, use_cust
     const rawTarget = String(username || target_user || 'EDHERNANDEZM').trim();
     const lower = rawTarget.toLowerCase();
 
-    // Mapear alias históricos (ej. JRROZO -> Subdirección TVILLAMIZARJ)
+    // Mapear alias históricos y nombres amigables (Elkin -> 9224.4 EDHERNANDEZM, Tatiana/JRROZO -> 9224 TVILLAMIZARJ)
     let matched = accounts.find(a => a.username.toLowerCase() === lower);
-    if (!matched && (lower === 'jrrozo' || lower.includes('subdireccion') || lower === '9224')) {
+    if (!matched && (lower === 'tatiana' || lower.includes('tatiana') || lower === 'jrrozo' || lower.includes('subdireccion') || lower === '9224')) {
         matched = accounts.find(a => a.depCode === '9224');
-    } else if (!matched && (lower.includes('formacion') || lower === '9224.4')) {
+    } else if (!matched && (lower === 'elkin' || lower.includes('elkin') || lower.includes('formacion') || lower === '9224.4')) {
         matched = accounts.find(a => a.depCode === '9224.4');
     } else if (!matched && (lower.includes('administracion') || lower === '9224.2')) {
         matched = accounts.find(a => a.depCode === '9224.2');
@@ -183,11 +192,45 @@ async function resolveBotCredentials({ username, password, target_user, use_cust
 exports.getOnBaseAccounts = async (req, res) => {
     try {
         const { accounts } = await loadOrganizationOnBaseAccounts();
+        let defaultAccount = accounts[0]?.username || 'EDHERNANDEZM';
+        try {
+            const defRes = await pool.query("SELECT value FROM system_settings WHERE key = 'sena_deserciones_default_onbase_user' LIMIT 1");
+            const savedVal = String(defRes.rows?.[0]?.value || '').trim();
+            if (savedVal) {
+                const resolved = await resolveBotCredentials({ username: savedVal });
+                if (resolved?.username) defaultAccount = resolved.username;
+            }
+        } catch (_) {}
+
         const safeAccounts = accounts.map(({ password, ...rest }) => ({
             ...rest,
             hasStoredPassword: Boolean(password)
         }));
-        return res.json({ success: true, accounts: safeAccounts });
+        return res.json({ success: true, default_account: defaultAccount, accounts: safeAccounts });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+};
+
+exports.saveDefaultOnBaseAccount = async (req, res) => {
+    try {
+        const rawUser = String(req.body?.username || req.body?.target_user || '').trim();
+        if (!rawUser) {
+            return res.status(400).json({ error: 'Debe indicar el usuario de OnBase a guardar.' });
+        }
+        const resolved = await resolveBotCredentials({ username: rawUser });
+        await pool.query(
+            `INSERT INTO system_settings (key, value)
+             VALUES ('sena_deserciones_default_onbase_user', $1)
+             ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = CURRENT_TIMESTAMP`,
+            [resolved.username]
+        );
+        return res.json({
+            success: true,
+            default_account: resolved.username,
+            depName: resolved.depName,
+            depCode: resolved.depCode
+        });
     } catch (err) {
         return res.status(500).json({ error: err.message });
     }
@@ -621,21 +664,31 @@ function resolverRutaLocalPDF(ruta) {
     if (!filename) return null;
 
     const candidates = [
+        path.join('/mnt/almacen/deserciones_uploads/resoluciones', filename),
+        path.join('/mnt/almacen/deserciones_uploads', filename),
+        path.join('/mnt/almacen/deserciones_uploads/oficios_pdf', filename),
+        path.join('/mnt/almacen', cleanRel),
         path.join(__dirname, '..', cleanRel),
+        path.join(__dirname, '..', 'uploads', 'deserciones', 'resoluciones', filename),
         path.join(__dirname, '..', 'uploads', 'deserciones', filename),
         path.join(__dirname, '..', 'uploads', 'deserciones_pdf', filename),
         path.join(__dirname, '..', 'uploads', filename),
         path.join(process.cwd(), cleanRel),
+        path.join(process.cwd(), 'uploads', 'deserciones', 'resoluciones', filename),
         path.join(process.cwd(), 'uploads', 'deserciones', filename),
         path.join(process.cwd(), 'uploads', 'deserciones_pdf', filename),
         path.join(process.cwd(), 'uploads', filename)
     ];
 
     for (const cand of candidates) {
-        if (fs.existsSync(cand)) return cand;
+        try {
+            if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return cand;
+        } catch (_) {}
     }
     return null;
 }
+
+exports.resolverRutaLocalPDF = resolverRutaLocalPDF;
 
 function findUnmergedTokens(str) {
     if (!str || typeof str !== 'string') return [];
@@ -1586,8 +1639,13 @@ exports.executeDesercionesBot = async (req, res) => {
             }
         }
 
-        // 3. Resolver credenciales oficiales desde organization_structure
-        const effectiveTargetUser = target_user || casosToLoad[0]?.onbase_target_user || 'EDHERNANDEZM';
+        // 3. Resolver credenciales oficiales desde organization_structure (priorizando selección explícita -> configuración global guardada -> caso)
+        let savedDefaultAccount = '';
+        try {
+            const defRes = await pool.query("SELECT value FROM system_settings WHERE key = 'sena_deserciones_default_onbase_user' LIMIT 1");
+            savedDefaultAccount = String(defRes.rows?.[0]?.value || '').trim();
+        } catch (_) {}
+        const effectiveTargetUser = target_user || username || savedDefaultAccount || casosToLoad[0]?.onbase_target_user || 'EDHERNANDEZM';
         const creds = await resolveBotCredentials({ username, password, target_user: effectiveTargetUser, use_custom_password });
         if (!creds.username || !creds.password) {
             return res.status(400).json({ error: 'No se encontraron credenciales válidas de OnBase para ejecutar el Robot de Deserciones.' });

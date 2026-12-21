@@ -1,107 +1,301 @@
-import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { Search, Eye, FileText, ChevronRight, Filter, Info, UserCheck, Folder, FileSpreadsheet, Pencil, Upload, Save, X, Share2, Plus, Check } from 'lucide-react';
+import {
+    Search,
+    Eye,
+    EyeOff,
+    FileText,
+    ChevronRight,
+    Folder,
+    FileSpreadsheet,
+    Pencil,
+    Upload,
+    Save,
+    X,
+    Share2,
+    Plus,
+    Check,
+    Download,
+    ExternalLink,
+    LayoutList,
+    FolderTree,
+    Clock,
+    Link2,
+    RefreshCw,
+    UserCheck,
+    Info
+} from 'lucide-react';
+import UniversalDocumentViewer from '../components/UniversalDocumentViewer';
+import { UNIVERSAL_FILE_ACCEPT, getFormatMeta, stripAnyExtension } from '../utils/fileFormatUtils';
+import './DocumentQuery.css';
+
+const RECENT_KEY = 'dq_recent_searches';
+
+const notify = (msg, type) => {
+    if (typeof window.showToast === 'function') {
+        window.showToast(msg, type);
+    } else if (typeof window.__nativeAlert === 'function') {
+        window.__nativeAlert(msg);
+    } else {
+        console.log(`[${type || 'info'}] ${msg}`);
+    }
+};
+
+function readRecentSearches() {
+    try {
+        const raw = localStorage.getItem(RECENT_KEY);
+        const parsed = JSON.parse(raw || '[]');
+        return Array.isArray(parsed) ? parsed.slice(0, 5) : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveRecentSearch(term) {
+    const clean = String(term || '').trim();
+    if (clean.length < 2) return readRecentSearches();
+    const prev = readRecentSearches().filter((x) => x.toLowerCase() !== clean.toLowerCase());
+    const next = [clean, ...prev].slice(0, 5);
+    try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {
+        /* ignore quota errors */
+    }
+    return next;
+}
 
 function DocumentQuery() {
     const navigate = useNavigate();
-    const [searchTerm, setSearchTerm] = useState('');
+    const [searchParams] = useSearchParams();
+
+    const initialTerm = searchParams.get('q') || searchParams.get('term') || '';
+    const [searchTerm, setSearchTerm] = useState(initialTerm);
+    const [docFilter, setDocFilter] = useState('todos'); // 'todos' | 'con_documentos' | 'sin_documentos'
+    const [assignedOnly, setAssignedOnly] = useState(false);
+    const [subserieFilter, setSubserieFilter] = useState('all');
+    const [recentSearches, setRecentSearches] = useState(() => readRecentSearches());
+
     const [searchResults, setSearchResults] = useState([]);
     const [loading, setLoading] = useState(false);
+
     const [selectedExpediente, setSelectedExpediente] = useState(null);
     const [expedienteDocs, setExpedienteDocs] = useState([]);
     const [loadingDocs, setLoadingDocs] = useState(false);
+    const [docSearch, setDocSearch] = useState('');
+    const [docViewMode, setDocViewMode] = useState('typology'); // 'typology' | 'compact'
+
+    // Vista previa INLINE justo debajo del documento clicado
+    const [inlinePreviewDocId, setInlinePreviewDocId] = useState(null);
+
+    // Modales institucionales (Editar / Compartir / Expedientes Relacionados)
     const [editingDoc, setEditingDoc] = useState(null);
     const [editTypologies, setEditTypologies] = useState([]);
     const [savingEdit, setSavingEdit] = useState(false);
+
     const [sharingDoc, setSharingDoc] = useState(null);
     const [shareSearchTerm, setShareSearchTerm] = useState('');
     const [shareSearchResults, setShareSearchResults] = useState([]);
     const [searchingShareExp, setSearchingShareExp] = useState(false);
     const [shareSelectedExps, setShareSelectedExps] = useState([]);
     const [shareLoading, setShareLoading] = useState(false);
+
     const [sharedInfoDoc, setSharedInfoDoc] = useState(null);
     const [sharedInfoList, setSharedInfoList] = useState([]);
     const [loadingSharedInfo, setLoadingSharedInfo] = useState(false);
+
     const debounceRef = useRef(null);
     const shareDebounceRef = useRef(null);
 
-    const currentUser = (() => { try { return JSON.parse(localStorage.getItem('user') || '{}'); } catch { return {}; } })();
-    const isAdmin = currentUser.role === 'admin' || currentUser.role === 'superadmin';
+    const runSearch = useCallback(async ({ termVal, filterVal, assignedVal, recordRecent = false } = {}) => {
+        const finalTerm = termVal !== undefined ? termVal : searchTerm;
+        const finalFilter = filterVal !== undefined ? filterVal : docFilter;
+        const finalAssigned = assignedVal !== undefined ? assignedVal : assignedOnly;
 
-    useEffect(() => {
-        if (!isAdmin) {
-            setLoading(true);
-            axios.get('/api/expedientes/search?term=')
-                .then(res => setSearchResults(res.data.data || []))
-                .catch(err => console.error('Error preloading expedientes:', err))
-                .finally(() => setLoading(false));
-        }
-    }, []);
-
-    const runSearch = async (termVal) => {
-        if (!termVal && isAdmin) return;
         setLoading(true);
         try {
-            const res = await axios.get(`/api/expedientes/search?term=${encodeURIComponent(termVal || '')}`);
-            setSearchResults(res.data.data || []);
-            setSelectedExpediente(null);
+            const params = new URLSearchParams();
+            params.set('term', finalTerm || '');
+            if (finalFilter && finalFilter !== 'todos') {
+                params.set('doc_filter', finalFilter);
+            }
+            if (finalAssigned) {
+                params.set('assigned_only', '1');
+            }
+            const res = await axios.get(`/api/expedientes/search?${params.toString()}`);
+            const list = res.data?.data || [];
+            setSearchResults(list);
+            setSubserieFilter('all');
+            if (recordRecent && String(finalTerm || '').trim().length >= 2) {
+                setRecentSearches(saveRecentSearch(finalTerm));
+            }
         } catch (err) {
             console.error('Error searching expedientes:', err);
+            notify('No se pudo realizar la consulta de expedientes.', 'error');
         } finally {
             setLoading(false);
         }
-    };
+    }, [searchTerm, docFilter, assignedOnly]);
 
-    const handleSearch = async (e) => {
+    // Precargar expedientes recientes al entrar (nunca inicia vacía)
+    useEffect(() => {
+        runSearch({
+            termVal: initialTerm,
+            filterVal: 'todos',
+            assignedVal: false,
+            recordRecent: Boolean(initialTerm)
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const handleSearchSubmit = async (e) => {
         if (e) e.preventDefault();
         if (debounceRef.current) clearTimeout(debounceRef.current);
-        if (!searchTerm && isAdmin) {
-            alert("Por favor ingrese un término de búsqueda (Cédula, Nombre, Ficha, ID o Código)");
-            return;
-        }
-        await runSearch(searchTerm);
+        setSelectedExpediente(null);
+        setExpedienteDocs([]);
+        setInlinePreviewDocId(null);
+        await runSearch({ termVal: searchTerm, recordRecent: true });
     };
 
     const handleInputChange = (val) => {
         setSearchTerm(val);
         if (debounceRef.current) clearTimeout(debounceRef.current);
         debounceRef.current = setTimeout(() => {
-            if (!isAdmin || val.trim().length >= 2) {
-                runSearch(val);
+            if (val.trim() === '' || val.trim().length >= 2) {
+                runSearch({ termVal: val, recordRecent: false });
             }
-        }, 350);
+        }, 380);
+    };
+
+    const handleApplyDocFilter = (nextFilter) => {
+        setDocFilter(nextFilter);
+        runSearch({ termVal: searchTerm, filterVal: nextFilter, assignedVal: assignedOnly });
+    };
+
+    const handleToggleAssigned = () => {
+        const next = !assignedOnly;
+        setAssignedOnly(next);
+        runSearch({ termVal: searchTerm, filterVal: docFilter, assignedVal: next });
+    };
+
+    const handleClearSearch = () => {
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        setSearchTerm('');
+        setDocFilter('todos');
+        setAssignedOnly(false);
+        setSubserieFilter('all');
+        setSelectedExpediente(null);
+        setExpedienteDocs([]);
+        setInlinePreviewDocId(null);
+        runSearch({ termVal: '', filterVal: 'todos', assignedVal: false });
+    };
+
+    const handleQuickRecent = (term) => {
+        setSearchTerm(term);
+        setSelectedExpediente(null);
+        setExpedienteDocs([]);
+        setInlinePreviewDocId(null);
+        runSearch({ termVal: term, recordRecent: true });
     };
 
     const fetchExpedienteDocuments = async (exp) => {
         setSelectedExpediente(exp);
+        setInlinePreviewDocId(null);
+        setDocSearch('');
         setLoadingDocs(true);
         try {
             const res = await axios.get(`/api/documents/expediente/${exp.id}`);
-            setExpedienteDocs(res.data.data || []);
+            setExpedienteDocs(res.data?.data || []);
         } catch (err) {
             console.error('Error fetching docs:', err);
+            notify('No se pudieron cargar los documentos de este expediente.', 'error');
         } finally {
             setLoadingDocs(false);
         }
     };
 
-    const handleOpenEdit = async (doc) => {
-        let currentDesc = '';
-        if (doc.metadata_values) {
-            try {
-                const meta = typeof doc.metadata_values === 'string' ? JSON.parse(doc.metadata_values) : doc.metadata_values;
-                currentDesc = meta.description || '';
-            } catch (_) {}
+    // Subseries disponibles en los resultados actuales
+    const availableSubseries = useMemo(() => {
+        const map = new Map();
+        searchResults.forEach((exp) => {
+            const code = String(exp.subserie || '').trim();
+            if (!code) return;
+            if (!map.has(code)) {
+                map.set(code, {
+                    code,
+                    name: exp.subseries_name || exp.series_name || '',
+                    count: 0
+                });
+            }
+            map.get(code).count += 1;
+        });
+        return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+    }, [searchResults]);
+
+    const visibleResults = useMemo(() => {
+        if (subserieFilter === 'all') return searchResults;
+        return searchResults.filter((exp) => String(exp.subserie || '').trim() === subserieFilter);
+    }, [searchResults, subserieFilter]);
+
+    const withDocsCount = useMemo(
+        () => visibleResults.filter((e) => Number(e.doc_count || 0) > 0).length,
+        [visibleResults]
+    );
+
+    // Filtrado interno de documentos del expediente abierto
+    const filteredExpDocs = useMemo(() => {
+        const q = docSearch.trim().toLowerCase();
+        if (!q) return expedienteDocs;
+        return expedienteDocs.filter((doc) => {
+            let desc = '';
+            if (doc.metadata_values) {
+                try {
+                    const meta = typeof doc.metadata_values === 'string' ? JSON.parse(doc.metadata_values) : doc.metadata_values;
+                    desc = meta?.description || '';
+                } catch {
+                    desc = '';
+                }
+            }
+            const hay = `${doc.filename || ''} ${doc.typology_name || ''} ${desc}`.toLowerCase();
+            return hay.includes(q);
+        });
+    }, [expedienteDocs, docSearch]);
+
+    const groupedDocs = useMemo(() => {
+        const groups = {};
+        filteredExpDocs.forEach((doc) => {
+            const type = doc.typology_name || 'Documento General';
+            if (!groups[type]) groups[type] = [];
+            groups[type].push(doc);
+        });
+        return Object.entries(groups);
+    }, [filteredExpDocs]);
+
+    // Alternar vista previa INLINE debajo del documento
+    const toggleInlinePreview = (doc) => {
+        setInlinePreviewDocId((prev) => (prev === doc.id ? null : doc.id));
+    };
+
+    const getDocDescription = (doc) => {
+        if (!doc.metadata_values) return '';
+        try {
+            const meta = typeof doc.metadata_values === 'string' ? JSON.parse(doc.metadata_values) : doc.metadata_values;
+            return meta?.description || '';
+        } catch {
+            return '';
         }
+    };
+
+    // --- Edición / Reemplazo ---
+    const handleOpenEdit = async (doc) => {
         setEditingDoc({
             ...doc,
-            newFilename: (doc.filename || '').replace(/\.pdf$/i, ''),
+            newFilename: stripAnyExtension(doc.filename || ''),
             customFilenameEdited: false,
             newTypology: doc.typology_name || '',
             newDate: doc.document_date ? doc.document_date.substring(0, 16) : new Date().toISOString().substring(0, 16),
             newOrigen: doc.origen || 'ELECTRONICO',
-            newDescription: currentDesc,
+            newDescription: getDocDescription(doc),
             replacementFile: null,
             syncShared: Number(doc.shared_count || 1) > 1
         });
@@ -111,14 +305,14 @@ function DocumentQuery() {
             let list = [];
             if (subCode) {
                 const r = await axios.get(`/api/trd/typologies-for-expediente?subserie=${encodeURIComponent(subCode)}`);
-                list = r.data.data || [];
+                list = r.data?.data || [];
             }
             if (list.length === 0) {
                 const rAll = await axios.get('/api/trd/all-typologies');
-                list = rAll.data.data || [];
+                list = rAll.data?.data || [];
             }
             setEditTypologies(list.map((t, idx) => ({ ...t, trd_order: t.trd_order || idx + 1 })));
-        } catch (_) {
+        } catch {
             setEditTypologies([]);
         }
     };
@@ -145,14 +339,15 @@ function DocumentQuery() {
             });
             setEditingDoc(null);
             if (selectedExpediente) await fetchExpedienteDocuments(selectedExpediente);
-            alert('Documento actualizado correctamente.');
+            notify('Documento actualizado correctamente.', 'success');
         } catch (err) {
-            alert('Error al actualizar documento: ' + (err.response?.data?.error || err.message));
+            notify('Error al actualizar documento: ' + (err.response?.data?.error || err.message), 'error');
         } finally {
             setSavingEdit(false);
         }
     };
 
+    // --- Compartir / Relacionar ---
     const openShareModal = (doc) => {
         setSharingDoc(doc);
         setShareSearchTerm('');
@@ -171,9 +366,12 @@ function DocumentQuery() {
             setSearchingShareExp(true);
             try {
                 const res = await axios.get(`/api/expedientes/search?term=${encodeURIComponent(term.trim())}`);
-                setShareSearchResults((res.data.data || []).slice(0, 60));
-            } catch (_) {}
-            finally { setSearchingShareExp(false); }
+                setShareSearchResults((res.data?.data || []).slice(0, 60));
+            } catch {
+                /* silent */
+            } finally {
+                setSearchingShareExp(false);
+            }
         }, 300);
     };
 
@@ -182,14 +380,14 @@ function DocumentQuery() {
         setShareLoading(true);
         try {
             const res = await axios.post(`/api/documents/${sharingDoc.id}/share`, {
-                expediente_ids: shareSelectedExps.map(e => e.id),
+                expediente_ids: shareSelectedExps.map((e) => e.id),
                 typology_name: sharingDoc.typology_name
             });
-            alert(`✅ Documento vinculado en ${res.data?.created_count || 0} expediente(s) adicional(es).`);
+            notify(`Documento vinculado en ${res.data?.created_count || 0} expediente(s) adicional(es).`, 'success');
             setSharingDoc(null);
             if (selectedExpediente) await fetchExpedienteDocuments(selectedExpediente);
         } catch (err) {
-            alert('Error al compartir documento: ' + (err.response?.data?.error || err.message));
+            notify('Error al compartir documento: ' + (err.response?.data?.error || err.message), 'error');
         } finally {
             setShareLoading(false);
         }
@@ -202,281 +400,505 @@ function DocumentQuery() {
         try {
             const res = await axios.get(`/api/documents/${doc.id}/shared-expedientes`);
             setSharedInfoList(res.data?.data || []);
-        } catch (_) {}
-        finally { setLoadingSharedInfo(false); }
+        } catch {
+            /* silent */
+        } finally {
+            setLoadingSharedInfo(false);
+        }
     };
 
-    // Usa la ruta con fallback automático (disco principal → backup local)
-    const handleView = (doc) => {
-        window.open(`/api/documents/file/${doc.id}`, '_blank');
-    };
+    // Render reutilizable de cada tarjeta de documento + VISTA PREVIA INLINE debajo
+    const renderDocCard = (doc, showTypologyTag = false) => {
+        const isOpen = inlinePreviewDocId === doc.id;
+        const meta = getFormatMeta(doc.filename);
+        const desc = getDocDescription(doc);
 
+        return (
+            <div key={doc.id} className={`dq-doc-card ${isOpen ? 'is-previewing' : ''}`}>
+                <div
+                    className="dq-doc-row"
+                    onClick={() => toggleInlinePreview(doc)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            toggleInlinePreview(doc);
+                        }
+                    }}
+                    title={isOpen ? 'Clic para ocultar vista previa' : 'Clic para ver el documento aquí abajo'}
+                >
+                    <div className="dq-doc-info">
+                        <span style={{ fontSize: 17, flexShrink: 0 }}>{meta.emoji}</span>
+                        <div style={{ minWidth: 0 }}>
+                            <p className="dq-doc-name">{doc.filename}</p>
+                            <div className="dq-doc-sub">
+                                <span
+                                    style={{
+                                        fontSize: 9.5,
+                                        fontWeight: 800,
+                                        padding: '1px 6px',
+                                        borderRadius: 5,
+                                        background: '#EFF6FF',
+                                        color: '#003893',
+                                        border: '1px solid #BFDBFE'
+                                    }}
+                                >
+                                    {meta.label}
+                                </span>
+                                {showTypologyTag && doc.typology_name && (
+                                    <span style={{ color: '#334155', fontWeight: 600 }}>
+                                        {doc.typology_name}
+                                    </span>
+                                )}
+                                {doc.document_date && (
+                                    <span>{new Date(doc.document_date).toLocaleDateString()}</span>
+                                )}
+                                {Number(doc.shared_count || 1) > 1 && (
+                                    <button
+                                        type="button"
+                                        className="dq-shared-pill"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            openSharedInfoModal(doc);
+                                        }}
+                                    >
+                                        <Link2 size={10} /> Relacionado en {doc.shared_count} exp.
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="dq-doc-actions" onClick={(e) => e.stopPropagation()}>
+                        <button
+                            type="button"
+                            className={`dq-btn-view ${isOpen ? 'is-open' : ''}`}
+                            onClick={() => toggleInlinePreview(doc)}
+                        >
+                            {isOpen ? <EyeOff size={13} /> : <Eye size={13} />}
+                            {isOpen ? 'Ocultar' : 'Visualizar'}
+                        </button>
+                        <a
+                            href={`/api/documents/file/${doc.id}?download=1`}
+                            download={doc.filename || true}
+                            className="dq-icon-btn"
+                            title="Descargar archivo original"
+                        >
+                            <Download size={14} />
+                        </a>
+                        <button
+                            type="button"
+                            className="dq-icon-btn"
+                            title="Editar datos o reemplazar archivo"
+                            onClick={() => handleOpenEdit(doc)}
+                        >
+                            <Pencil size={13} />
+                        </button>
+                        <button
+                            type="button"
+                            className="dq-icon-btn"
+                            title="Compartir / relacionar en otros expedientes"
+                            onClick={() => openShareModal(doc)}
+                        >
+                            <Share2 size={13} />
+                        </button>
+                    </div>
+                </div>
+
+                {desc && <p className="dq-doc-desc">{desc}</p>}
+
+                {/* Vista previa desplegada JUSTO DEBAJO del documento */}
+                {isOpen && (
+                    <div className="dq-inline-preview">
+                        <div className="dq-inline-preview-bar">
+                            <span className="dq-inline-preview-name" title={doc.filename}>
+                                {meta.emoji} {doc.filename}
+                            </span>
+                            <div className="dq-inline-preview-actions">
+                                <a
+                                    href={`/api/documents/file/${doc.id}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="dq-preview-action-btn"
+                                >
+                                    <ExternalLink size={12} /> Pestaña
+                                </a>
+                                <a
+                                    href={`/api/documents/file/${doc.id}?download=1`}
+                                    download={doc.filename || true}
+                                    className="dq-preview-action-btn"
+                                >
+                                    <Download size={12} /> Descargar
+                                </a>
+                                <button
+                                    type="button"
+                                    className="dq-preview-action-btn close"
+                                    onClick={() => setInlinePreviewDocId(null)}
+                                >
+                                    <X size={12} /> Cerrar
+                                </button>
+                            </div>
+                        </div>
+                        <UniversalDocumentViewer
+                            docId={doc.id}
+                            fileUrl={`/api/documents/file/${doc.id}`}
+                            fileName={doc.filename}
+                            height={560}
+                            showOcrTools={false}
+                        />
+                    </div>
+                )}
+            </div>
+        );
+    };
 
     return (
-        <div className="p-6 max-w-7xl mx-auto bg-gray-50 min-h-screen">
-            <header className="mb-8 flex justify-between items-center">
-                <div>
-                    <h1 className="text-3xl font-extrabold text-indigo-900 tracking-tight">Consulta de Documentos</h1>
-                    <p className="text-indigo-600 mt-1 flex items-center gap-2">
-                        <UserCheck size={16} /> Módulo para trámite de firmas y visualización de expedientes
-                    </p>
+        <div className="dq-root">
+            {/* ── HERO HEADER ─────────────────────────────────────────────── */}
+            <div className="module-hero" style={{ marginBottom: 0 }}>
+                <div className="module-hero-inner">
+                    <div style={{ minWidth: 0 }}>
+                        <h1 style={{ margin: 0, color: '#FFFFFF', fontSize: 22, fontWeight: 800, letterSpacing: '-0.01em' }}>
+                            Consulta de Documentos
+                        </h1>
+                        <p style={{ margin: '4px 0 0', color: 'rgba(226, 232, 240, 0.88)', fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <UserCheck size={14} style={{ color: '#93C5FD' }} />
+                            Búsqueda avanzada, visualización inmediata aquí mismo, edición y relación de expedientes.
+                        </p>
+                    </div>
+                    <div className="dq-hero-actions">
+                        <span className="dq-hero-pill">{visibleResults.length} Expedientes</span>
+                        <span className="dq-hero-pill">{withDocsCount} Con documentos</span>
+                        <a href="/formatos" className="dq-hero-cta">
+                            <FileSpreadsheet size={14} /> Hoja de Control
+                        </a>
+                    </div>
                 </div>
-            </header>
+                <div className="tricolor-bar" />
+            </div>
 
-            {/* Search Bar */}
-            <div className="bg-white p-6 rounded-2xl shadow-sm border border-indigo-100 mb-8 transition-all hover:shadow-md">
-                <form onSubmit={handleSearch} className="flex gap-4">
-                    <div className="relative flex-1">
-                        <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-indigo-400">
-                            <Search size={20} />
-                        </div>
-                        <input 
-                            type="text" 
-                            className="block w-full pl-12 pr-4 py-3 border border-indigo-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-gray-700 bg-indigo-50/10"
-                            placeholder="Buscar por Cédula/TI, Nombre del Aprendiz, Ficha, Código de Expediente o Título..."
+            {/* ── SEARCH & FILTER CARD ────────────────────────────────────── */}
+            <div className="dq-search-card">
+                <form onSubmit={handleSearchSubmit} className="dq-search-row1">
+                    <div className="dq-search-input-wrap">
+                        <Search size={18} className="dq-search-icon" />
+                        <input
+                            type="text"
+                            className="dq-search-input"
+                            placeholder="Buscar por Cédula/TI, Nombre, Ficha, Código de Expediente, Caja o Título..."
                             value={searchTerm}
                             onChange={(e) => handleInputChange(e.target.value)}
                         />
                     </div>
-                    <button 
-                        type="submit" 
-                        disabled={loading}
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-3 rounded-xl font-bold transition-all flex items-center gap-2 disabled:opacity-50 shadow-lg shadow-indigo-200 active:scale-95"
-                    >
-                        {loading ? 'Buscando...' : (
-                            <>
-                                <Search size={18} /> Buscar
-                            </>
-                        )}
+                    <button type="submit" disabled={loading} className="dq-btn-primary">
+                        {loading ? <RefreshCw size={15} className="spin" /> : <Search size={15} />}
+                        {loading ? 'Buscando...' : 'Buscar'}
                     </button>
-                    <button 
-                        type="button"
-                        onClick={() => { setSearchTerm(''); setSearchResults([]); setSelectedExpediente(null); }}
-                        className="text-indigo-600 hover:bg-indigo-50 px-6 py-3 rounded-xl font-semibold transition-colors border border-indigo-100"
-                    >
+                    <button type="button" onClick={handleClearSearch} className="dq-btn-secondary">
                         Limpiar
                     </button>
                 </form>
+
+                <div className="dq-search-row2">
+                    <div className="dq-filter-group">
+                        <button
+                            type="button"
+                            className={`dq-pill ${docFilter === 'todos' && !assignedOnly ? 'active' : ''}`}
+                            onClick={() => {
+                                setAssignedOnly(false);
+                                setDocFilter('todos');
+                                runSearch({ termVal: searchTerm, filterVal: 'todos', assignedVal: false });
+                            }}
+                        >
+                            Todos
+                        </button>
+                        <button
+                            type="button"
+                            className={`dq-pill ${docFilter === 'con_documentos' ? 'active' : ''}`}
+                            onClick={() => handleApplyDocFilter('con_documentos')}
+                        >
+                            Con documentos
+                        </button>
+                        <button
+                            type="button"
+                            className={`dq-pill ${docFilter === 'sin_documentos' ? 'active' : ''}`}
+                            onClick={() => handleApplyDocFilter('sin_documentos')}
+                        >
+                            Sin documentos
+                        </button>
+                        <button
+                            type="button"
+                            className={`dq-pill ${assignedOnly ? 'active' : ''}`}
+                            onClick={handleToggleAssigned}
+                        >
+                            Mis asignados
+                        </button>
+
+                        {availableSubseries.length > 0 && (
+                            <select
+                                className="dq-subserie-select"
+                                value={subserieFilter}
+                                onChange={(e) => setSubserieFilter(e.target.value)}
+                                aria-label="Filtrar resultados por subserie"
+                            >
+                                <option value="all">Subserie: Todas ({searchResults.length})</option>
+                                {availableSubseries.map((s) => (
+                                    <option key={s.code} value={s.code}>
+                                        {s.code}{s.name ? ` · ${s.name}` : ''} ({s.count})
+                                    </option>
+                                ))}
+                            </select>
+                        )}
+                    </div>
+
+                    {recentSearches.length > 0 && (
+                        <div className="dq-recents">
+                            <Clock size={12} />
+                            <span>Recientes:</span>
+                            {recentSearches.map((item) => (
+                                <button
+                                    key={item}
+                                    type="button"
+                                    className="dq-recent-chip"
+                                    onClick={() => handleQuickRecent(item)}
+                                    title={`Buscar "${item}"`}
+                                >
+                                    {item}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-                {/* Results Column */}
-                <div className="lg:col-span-5 space-y-4">
-                    <div className="flex items-center justify-between px-2 mb-2">
-                        <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-                            <Filter size={18} className="text-indigo-500" /> Resultados ({searchResults.length})
+            {/* ── MASTER-DETAIL WORKSPACE (40% / 60%) ─────────────────────── */}
+            <div className="dq-workspace">
+                {/* Columna Izquierda: Lista de Expedientes */}
+                <div className="dq-results-col">
+                    <div className="dq-results-header">
+                        <h2 className="dq-results-title">
+                            <Folder size={16} style={{ color: '#003893' }} />
+                            Resultados ({visibleResults.length})
                         </h2>
                     </div>
 
-                    {searchResults.length === 0 && !loading && (
-                        <div className="flex flex-col items-center justify-center p-12 bg-white rounded-2xl border-2 border-dashed border-gray-200 text-center">
-                            <div className="bg-gray-50 p-4 rounded-full mb-4">
-                                <Info size={32} className="text-gray-400" />
+                    {visibleResults.length === 0 && !loading ? (
+                        <div className="dq-empty">
+                            <div className="dq-empty-icon">
+                                <Info size={24} />
                             </div>
-                            <h3 className="text-lg font-semibold text-gray-500">Sin resultados</h3>
-                            <p className="text-gray-400 max-w-xs mt-2">Realice una búsqueda para ver los expedientes cargados en el sistema.</p>
-                            <p className="text-xs text-indigo-400 mt-2 max-w-xs">
-                                ⚠️ Si ya buscó y no aparecen resultados, es posible que no tenga series/subseries asignadas. Contacte al administrador.
+                            <strong style={{ fontSize: 14, color: '#0C2146' }}>Sin resultados</strong>
+                            <p style={{ margin: 0, fontSize: 12.5, maxWidth: 280 }}>
+                                No encontramos expedientes con los filtros actuales. Intente otro término o limpie la búsqueda.
                             </p>
                         </div>
+                    ) : (
+                        <div className="dq-results-list">
+                            {visibleResults.map((exp) => {
+                                const isActive = selectedExpediente?.id === exp.id;
+                                const hasCode = Boolean(exp.expediente_code && String(exp.expediente_code).trim());
+                                const docCount = Number(exp.doc_count || 0);
+                                return (
+                                    <div
+                                        key={exp.id}
+                                        className={`dq-exp-card ${isActive ? 'active' : ''}`}
+                                        onClick={() => fetchExpedienteDocuments(exp)}
+                                    >
+                                        <div className="dq-exp-top">
+                                            <div className="dq-exp-badges">
+                                                <span className={`dq-code-badge ${hasCode ? '' : 'missing'}`}>
+                                                    {hasCode ? exp.expediente_code : `Sin código · ID-${exp.id}`}
+                                                </span>
+                                                <span className={`dq-doc-count-pill ${docCount === 0 ? 'empty' : ''}`}>
+                                                    {docCount} {docCount === 1 ? 'doc' : 'docs'}
+                                                </span>
+                                            </div>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                                <button
+                                                    type="button"
+                                                    className="dq-manage-mini"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        navigate(`/documents?exp_id=${encodeURIComponent(exp.id)}`);
+                                                    }}
+                                                    title="Ir directo a Gestionar / Cargar documentos"
+                                                >
+                                                    <Upload size={11} /> Gestionar
+                                                </button>
+                                                <ChevronRight size={15} style={{ color: isActive ? '#003893' : '#94A3B8' }} />
+                                            </div>
+                                        </div>
+                                        <h3 className="dq-exp-title">
+                                            {exp.title || exp.subseries_name || exp.series_name || exp.subserie || `Expediente #${exp.id}`}
+                                        </h3>
+                                        <div className="dq-exp-meta">
+                                            <span>{exp.subserie || 'Sin subserie'}</span>
+                                            {exp.box_id && <span>· Caja {exp.box_id}</span>}
+                                            {exp.opening_date && (
+                                                <span>· {new Date(exp.opening_date).toLocaleDateString()}</span>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
                     )}
-
-                    <div className="space-y-3 overflow-y-auto max-h-[calc(100vh-350px)] pr-2 scrollbar-indigo">
-                        {searchResults.map(exp => (
-                            <div 
-                                key={exp.id}
-                                onClick={() => fetchExpedienteDocuments(exp)}
-                                className={`p-5 rounded-2xl border-2 cursor-pointer transition-all ${
-                                    selectedExpediente?.id === exp.id 
-                                        ? 'border-indigo-500 bg-indigo-50 shadow-md ring-4 ring-indigo-50' 
-                                        : 'border-white bg-white hover:border-indigo-200 hover:shadow-lg hover:translate-x-1'
-                                } shadow-sm`}
-                            >
-                                <div className="flex justify-between items-center mb-2 gap-2">
-                                    <span className="bg-indigo-600 text-white text-xs px-2.5 py-1 rounded-full font-bold">
-                                        {exp.expediente_code || `ID: ${exp.id}`}
-                                    </span>
-                                    <div className="flex items-center gap-1.5">
-                                        <button
-                                            type="button"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                navigate(`/documents?exp_id=${encodeURIComponent(exp.id)}`);
-                                            }}
-                                            className="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm transition-colors"
-                                            title="Ir directo a Gestionar / Cargar documentos de este expediente"
-                                        >
-                                            <Upload size={12} /> Gestionar
-                                        </button>
-                                        <ChevronRight size={18} className={selectedExpediente?.id === exp.id ? 'text-indigo-500' : 'text-gray-300'} />
-                                    </div>
-                                </div>
-                                <h3 className="font-bold text-gray-900 line-clamp-1">{exp.title || exp.subseries_name || exp.series_name || exp.subserie}</h3>
-                                <p className="text-sm text-indigo-500 font-medium mt-1">Ref: {exp.expediente_code || 'S/N'}</p>
-                                <div className="mt-3 grid grid-cols-2 gap-2">
-                                    <div className="text-[10px] text-gray-400 uppercase font-bold tracking-wider">Caja</div>
-                                    <div className="text-[10px] text-gray-400 uppercase font-bold tracking-wider">Apertura</div>
-                                    <div className="text-xs text-gray-700 font-semibold">{exp.box_id || '-'}</div>
-                                    <div className="text-xs text-gray-700 font-semibold">
-                                        {exp.opening_date ? new Date(exp.opening_date).toLocaleDateString() : '-'}
-                                    </div>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
                 </div>
 
-                {/* Details Column */}
-                <div className="lg:col-span-7">
+                {/* Columna Derecha: Detalle del Expediente y Documentos */}
+                <div style={{ minWidth: 0 }}>
                     {selectedExpediente ? (
-                        <div className="bg-white rounded-2xl shadow-xl border border-indigo-100 overflow-hidden sticky top-6">
-                            <div className="bg-gradient-to-r from-indigo-900 to-indigo-700 p-6 text-white flex flex-wrap justify-between items-center gap-3">
-                                <div>
-                                    <h2 className="text-xl font-bold flex items-center gap-2">
-                                        <FileText size={22} className="text-indigo-300" /> {selectedExpediente.title || selectedExpediente.subseries_name || selectedExpediente.series_name || selectedExpediente.subserie}
+                        <div className="dq-detail-card">
+                            <div className="dq-detail-header">
+                                <div style={{ minWidth: 0, flex: '1 1 260px' }}>
+                                    <h2 className="dq-detail-title">
+                                        {selectedExpediente.title || selectedExpediente.subseries_name || selectedExpediente.series_name || selectedExpediente.subserie}
                                     </h2>
-                                    <p className="text-indigo-200 text-sm mt-1">{selectedExpediente.subserie || 'Serie/Subserie no definida'} {selectedExpediente.expediente_code ? `· ${selectedExpediente.expediente_code}` : ''}</p>
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={() => navigate(`/documents?exp_id=${encodeURIComponent(selectedExpediente.id)}`)}
-                                    className="bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-md transition-all"
-                                >
-                                    <Upload size={15} /> Gestionar / Cargar Docs
-                                </button>
-                            </div>
-                            
-                            <div className="p-6">
-                                <div className="flex items-center justify-between mb-6">
-                                    <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-                                        Documentos Adjuntos
-                                        <span className="bg-indigo-100 text-indigo-700 text-xs px-2 py-0.5 rounded-full">
-                                            {expedienteDocs.length}
+                                    <div className="dq-detail-pills">
+                                        <span className="dq-detail-pill">
+                                            {selectedExpediente.expediente_code || `ID-${selectedExpediente.id}`}
                                         </span>
-                                    </h3>
-                                    <a 
-                                        href={`/formatos`}
-                                        className="flex items-center gap-2 text-sm bg-amber-100 text-amber-700 hover:bg-amber-600 hover:text-white px-4 py-2 rounded-lg font-bold transition-all shadow-sm"
+                                        <span className="dq-detail-pill">
+                                            {selectedExpediente.subserie || 'Sin subserie'}
+                                        </span>
+                                        {selectedExpediente.box_id && (
+                                            <span className="dq-detail-pill">Caja {selectedExpediente.box_id}</span>
+                                        )}
+                                        <span className="dq-detail-pill">
+                                            {expedienteDocs.length} {expedienteDocs.length === 1 ? 'documento' : 'documentos'}
+                                        </span>
+                                    </div>
+                                </div>
+                                <div className="dq-detail-header-actions">
+                                    <button
+                                        type="button"
+                                        className="dq-hero-cta"
+                                        onClick={() => navigate(`/documents?exp_id=${encodeURIComponent(selectedExpediente.id)}`)}
                                     >
-                                        <FileSpreadsheet size={16} /> Ver Hoja de Control
+                                        <Upload size={13} /> Gestionar / Cargar
+                                    </button>
+                                    <a href="/formatos" className="dq-preview-action-btn" style={{ padding: '7px 12px' }}>
+                                        <FileSpreadsheet size={13} /> Hoja de Control
                                     </a>
+                                </div>
+                            </div>
+
+                            <div className="dq-detail-body">
+                                <div className="dq-detail-toolbar">
+                                    <div className="dq-doc-filter-wrap">
+                                        <Search size={13} className="dq-doc-filter-icon" />
+                                        <input
+                                            type="text"
+                                            className="dq-doc-filter-input"
+                                            placeholder="Filtrar documentos o tipología..."
+                                            value={docSearch}
+                                            onChange={(e) => setDocSearch(e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="dq-segmented" role="group" aria-label="Vista de documentos">
+                                        <button
+                                            type="button"
+                                            className={`dq-segmented-btn ${docViewMode === 'typology' ? 'active' : ''}`}
+                                            onClick={() => setDocViewMode('typology')}
+                                        >
+                                            <FolderTree size={13} /> Por Tipología
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className={`dq-segmented-btn ${docViewMode === 'compact' ? 'active' : ''}`}
+                                            onClick={() => setDocViewMode('compact')}
+                                        >
+                                            <LayoutList size={13} /> Lista Compacta
+                                        </button>
+                                    </div>
                                 </div>
 
                                 {loadingDocs ? (
-                                    <div className="flex justify-center p-12">
-                                        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600"></div>
+                                    <div className="dq-empty" style={{ borderStyle: 'solid', borderColor: '#E2E8F0' }}>
+                                        <RefreshCw size={22} className="spin" style={{ color: '#003893' }} />
+                                        <span style={{ fontSize: 13 }}>Cargando documentos del expediente...</span>
                                     </div>
-                                ) : expedienteDocs.length > 0 ? (
-                                    <div className="space-y-6">
-                                        {Object.entries(expedienteDocs.reduce((acc, doc) => {
-                                            const type = doc.typology_name || 'Documento_General';
-                                            if (!acc[type]) acc[type] = [];
-                                            acc[type].push(doc);
-                                            return acc;
-                                        }, {})).map(([typology, docs]) => (
-                                            <div key={typology} className="bg-gray-50 p-4 rounded-xl border border-gray-200">
-                                                <h4 className="font-bold text-indigo-800 mb-3 flex items-center gap-2">
-                                                    <Folder size={18} /> {typology}
-                                                </h4>
-                                                <div className="space-y-2 pl-4 border-l-2 border-indigo-100">
-                                                    {docs.map(doc => (
-                                                        <div key={doc.id} className="flex flex-col p-3 bg-white rounded-lg border border-gray-100 hover:border-indigo-200 hover:shadow-sm transition-all group space-y-2">
-                                                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                                                                <div className="flex items-center gap-3 min-w-0">
-                                                                    <FileText size={18} className="text-gray-400 group-hover:text-indigo-500 transition-colors shrink-0" />
-                                                                    <div className="min-w-0">
-                                                                        <p className="font-semibold text-gray-700 text-sm truncate">{doc.filename}</p>
-                                                                        {Number(doc.shared_count || 1) > 1 && (
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => openSharedInfoModal(doc)}
-                                                                                className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-300 hover:bg-purple-200 transition-colors"
-                                                                            >
-                                                                                🔗 Relacionado en {doc.shared_count} expedientes
-                                                                            </button>
-                                                                        )}
-                                                                    </div>
-                                                                </div>
-                                                                <div className="flex items-center gap-1.5 shrink-0">
-                                                                    <button 
-                                                                        onClick={() => handleOpenEdit(doc)}
-                                                                        className="flex items-center gap-1 text-blue-600 bg-blue-50 hover:bg-blue-600 hover:text-white px-2.5 py-1.5 rounded-md text-xs font-bold transition-all"
-                                                                        title="Editar datos o reemplazar archivo"
-                                                                    >
-                                                                        <Pencil size={13} /> Editar
-                                                                    </button>
-                                                                    <button 
-                                                                        onClick={() => openShareModal(doc)}
-                                                                        className="flex items-center gap-1 text-purple-700 bg-purple-50 hover:bg-purple-600 hover:text-white px-2.5 py-1.5 rounded-md text-xs font-bold transition-all"
-                                                                        title="Compartir / relacionar en otros expedientes"
-                                                                    >
-                                                                        <Share2 size={13} /> Compartir
-                                                                    </button>
-                                                                    <button 
-                                                                        onClick={() => handleView(doc)}
-                                                                        className="flex items-center gap-1 text-indigo-600 bg-indigo-50 hover:bg-indigo-600 hover:text-white px-3 py-1.5 rounded-md text-xs font-bold transition-all"
-                                                                    >
-                                                                        <Eye size={14} /> Visualizar
-                                                                    </button>
-                                                                </div>
-                                                            </div>
-                                                            {doc.metadata_values && (() => {
-                                                                try {
-                                                                    const meta = typeof doc.metadata_values === 'string' ? JSON.parse(doc.metadata_values) : doc.metadata_values;
-                                                                    if (meta && meta.description) {
-                                                                        return (
-                                                                            <p className="text-xs text-gray-500 italic border-t border-gray-100 pt-2 pl-7">
-                                                                                📝 {meta.description}
-                                                                            </p>
-                                                                        );
-                                                                    }
-                                                                } catch(e) {}
-                                                                return null;
-                                                            })()}
-                                                        </div>
-                                                    ))}
+                                ) : filteredExpDocs.length === 0 ? (
+                                    <div className="dq-empty">
+                                        <FileText size={28} style={{ color: '#94A3B8' }} />
+                                        <p style={{ margin: 0, fontSize: 13 }}>
+                                            {docSearch.trim()
+                                                ? `No hay documentos que coincidan con "${docSearch}".`
+                                                : 'Este expediente aún no tiene documentos cargados.'}
+                                        </p>
+                                    </div>
+                                ) : docViewMode === 'typology' ? (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                                        {groupedDocs.map(([typology, docs]) => (
+                                            <div key={typology} className="dq-typology-group">
+                                                <div className="dq-typology-head">
+                                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                                                        <Folder size={15} style={{ color: '#003893' }} />
+                                                        {typology}
+                                                    </span>
+                                                    <span className="dq-doc-count-pill">{docs.length}</span>
+                                                </div>
+                                                <div className="dq-typology-list">
+                                                    {docs.map((doc) => renderDocCard(doc, false))}
                                                 </div>
                                             </div>
                                         ))}
                                     </div>
                                 ) : (
-                                    <div className="text-center p-12 border-2 border-dashed border-gray-100 rounded-xl">
-                                        <p className="text-gray-400 font-medium">No hay documentos asociados a este expediente.</p>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                                        {filteredExpDocs.map((doc) => renderDocCard(doc, true))}
                                     </div>
                                 )}
                             </div>
                         </div>
                     ) : (
-                        <div className="h-full min-h-[400px] flex flex-col items-center justify-center bg-gray-100/50 rounded-2xl border-2 border-dashed border-gray-200">
-                            <Info size={48} className="text-gray-300 mb-4" />
-                            <h3 className="text-xl font-bold text-gray-400">Seleccione un expediente</h3>
-                            <p className="text-gray-400">Para ver sus documentos y realizar trámites</p>
+                        <div className="dq-empty" style={{ minHeight: 360, justifyContent: 'center' }}>
+                            <div className="dq-empty-icon">
+                                <FileText size={24} />
+                            </div>
+                            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0C2146' }}>
+                                Seleccione un expediente
+                            </h3>
+                            <p style={{ margin: 0, fontSize: 13, maxWidth: 320 }}>
+                                Haga clic en cualquier expediente de la izquierda para listar sus documentos y visualizarlos aquí mismo debajo de cada archivo.
+                            </p>
                         </div>
                     )}
                 </div>
             </div>
 
-            {/* MODAL EDICIÓN DE DOCUMENTO */}
+            {/* ── MODAL EDICIÓN / REEMPLAZO (Azul Institucional) ───────────── */}
             {editingDoc && (
-                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
-                        <div className="bg-indigo-700 p-4 text-white flex justify-between items-center shrink-0">
-                            <div>
-                                <h3 className="font-bold flex items-center gap-2"><Pencil size={17} /> Editar Datos o Reemplazar Archivo</h3>
-                                <p className="text-xs text-indigo-200 mt-0.5 truncate max-w-[380px]">Actual: {editingDoc.filename}</p>
+                <div className="dq-modal-overlay" onClick={() => !savingEdit && setEditingDoc(null)}>
+                    <div className="dq-modal" onClick={(e) => e.stopPropagation()}>
+                        <div className="dq-modal-header">
+                            <div style={{ minWidth: 0 }}>
+                                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 }}>
+                                    <Pencil size={16} /> Editar Datos o Reemplazar Archivo
+                                </h3>
+                                <p style={{ margin: '3px 0 0', fontSize: 11.5, color: '#BFDBFE', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 410 }}>
+                                    Actual: {editingDoc.filename}
+                                </p>
                             </div>
-                            <button onClick={() => setEditingDoc(null)} className="hover:rotate-90 transition-transform"><X size={20} /></button>
+                            <button
+                                type="button"
+                                onClick={() => !savingEdit && setEditingDoc(null)}
+                                style={{ background: 'rgba(255,255,255,0.14)', border: 'none', color: '#FFFFFF', width: 28, height: 28, borderRadius: 7, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                            >
+                                <X size={16} />
+                            </button>
                         </div>
-                        <div className="p-5 space-y-4 overflow-y-auto">
+                        <div className="dq-modal-body">
                             <div>
-                                <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Tipología Documental (TRD)</label>
+                                <label className="dq-label">Tipología Documental (TRD)</label>
                                 {editTypologies.length > 0 ? (
                                     <select
-                                        className="w-full border border-gray-300 rounded-lg p-2.5 text-sm bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                                        className="dq-select"
                                         value={editingDoc.newTypology || ''}
                                         onChange={(e) => {
                                             const chosenName = e.target.value;
-                                            const matched = editTypologies.find(t => t.name === chosenName);
+                                            const matched = editTypologies.find((t) => t.name === chosenName);
                                             const suggestedName = matched
                                                 ? `${String(matched.trd_order || 99).padStart(2, '0')}_${chosenName.replace(/[^a-zA-Z0-9\s-_]/g, '').trim()}`
                                                 : editingDoc.newFilename;
@@ -487,7 +909,7 @@ function DocumentQuery() {
                                             });
                                         }}
                                     >
-                                        {editingDoc.newTypology && !editTypologies.some(t => t.name === editingDoc.newTypology) && (
+                                        {editingDoc.newTypology && !editTypologies.some((t) => t.name === editingDoc.newTypology) && (
                                             <option value={editingDoc.newTypology}>{editingDoc.newTypology} (Actual)</option>
                                         )}
                                         <option value="">-- Seleccione una tipología --</option>
@@ -500,42 +922,44 @@ function DocumentQuery() {
                                 ) : (
                                     <input
                                         type="text"
-                                        className="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                                        className="dq-input"
                                         value={editingDoc.newTypology}
                                         onChange={(e) => setEditingDoc({ ...editingDoc, newTypology: e.target.value })}
                                     />
                                 )}
                             </div>
 
-                            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-1.5">
-                                <label className="text-xs font-bold text-amber-900 uppercase flex items-center gap-1.5">
-                                    <Upload size={14} /> ¿Cargó mal el archivo? Seleccionar PDF/Imagen de reemplazo
+                            <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 10, padding: 12 }}>
+                                <label className="dq-label" style={{ color: '#B45309', display: 'flex', alignItems: 'center', gap: 5 }}>
+                                    <Upload size={13} /> Seleccionar archivo de reemplazo (opcional)
                                 </label>
                                 <input
                                     type="file"
-                                    accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff"
+                                    accept={UNIVERSAL_FILE_ACCEPT}
                                     onChange={(e) => setEditingDoc({ ...editingDoc, replacementFile: e.target.files?.[0] || null })}
-                                    className="block w-full text-xs text-gray-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-amber-600 file:text-white hover:file:bg-amber-700 cursor-pointer"
+                                    style={{ fontSize: 12, width: '100%' }}
                                 />
                                 {editingDoc.replacementFile && (
-                                    <p className="text-[11px] text-green-700 font-semibold">✅ Reemplazar por: {editingDoc.replacementFile.name}</p>
+                                    <p style={{ margin: '6px 0 0', fontSize: 11.5, color: '#003893', fontWeight: 700 }}>
+                                        Reemplazar por: {editingDoc.replacementFile.name}
+                                    </p>
                                 )}
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
                                 <div>
-                                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Fecha del Documento</label>
+                                    <label className="dq-label">Fecha del Documento</label>
                                     <input
                                         type="datetime-local"
-                                        className="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                                        className="dq-input"
                                         value={editingDoc.newDate}
                                         onChange={(e) => setEditingDoc({ ...editingDoc, newDate: e.target.value })}
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Soporte</label>
+                                    <label className="dq-label">Soporte</label>
                                     <select
-                                        className="w-full border border-gray-300 rounded-lg p-2.5 text-sm bg-white font-bold text-gray-700 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                        className="dq-select"
                                         value={editingDoc.newOrigen}
                                         onChange={(e) => setEditingDoc({ ...editingDoc, newOrigen: e.target.value })}
                                     >
@@ -546,20 +970,20 @@ function DocumentQuery() {
                             </div>
 
                             <div>
-                                <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Nombre del Archivo (Sin .pdf)</label>
+                                <label className="dq-label">Nombre del Archivo (Sin extensión)</label>
                                 <input
                                     type="text"
-                                    className="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    className="dq-input"
                                     value={editingDoc.newFilename}
                                     onChange={(e) => setEditingDoc({ ...editingDoc, newFilename: e.target.value, customFilenameEdited: true })}
                                 />
                             </div>
 
                             <div>
-                                <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Texto / Descripción</label>
+                                <label className="dq-label">Texto / Descripción</label>
                                 <textarea
                                     rows="2"
-                                    className="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    className="dq-textarea"
                                     value={editingDoc.newDescription || ''}
                                     onChange={(e) => setEditingDoc({ ...editingDoc, newDescription: e.target.value })}
                                     placeholder="Descripción opcional..."
@@ -567,30 +991,32 @@ function DocumentQuery() {
                             </div>
 
                             {Number(editingDoc.shared_count || 1) > 1 && (
-                                <label className="flex items-center gap-2 text-xs text-purple-900 bg-purple-50 border border-purple-200 rounded-lg p-2.5 cursor-pointer">
+                                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#0C2146', background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: 8, padding: '8px 11px', cursor: 'pointer' }}>
                                     <input
                                         type="checkbox"
                                         checked={Boolean(editingDoc.syncShared)}
                                         onChange={(e) => setEditingDoc({ ...editingDoc, syncShared: e.target.checked })}
-                                        className="rounded text-purple-600"
                                     />
-                                    <span>🔗 Sincronizar cambios en los <strong>{editingDoc.shared_count} expedientes</strong> relacionados</span>
+                                    <span>Sincronizar cambios en los <strong>{editingDoc.shared_count} expedientes</strong> relacionados</span>
                                 </label>
                             )}
 
-                            <div className="pt-2 flex gap-3">
+                            <div style={{ display: 'flex', gap: 10, paddingTop: 4 }}>
                                 <button
                                     type="button"
+                                    className="dq-btn-primary"
+                                    style={{ flex: 1 }}
                                     onClick={handleSaveEdit}
                                     disabled={savingEdit}
-                                    className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl flex items-center justify-center gap-2 shadow-md transition-colors"
                                 >
-                                    {savingEdit ? 'Guardando...' : <><Save size={16} /> Guardar Cambios</>}
+                                    <Save size={15} /> {savingEdit ? 'Guardando...' : 'Guardar Cambios'}
                                 </button>
                                 <button
                                     type="button"
+                                    className="dq-btn-secondary"
+                                    style={{ flex: 1 }}
                                     onClick={() => setEditingDoc(null)}
-                                    className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold py-2.5 rounded-xl transition-colors"
+                                    disabled={savingEdit}
                                 >
                                     Cancelar
                                 </button>
@@ -600,68 +1026,99 @@ function DocumentQuery() {
                 </div>
             )}
 
-            {/* MODAL COMPARTIR EN OTROS EXPEDIENTES */}
+            {/* ── MODAL COMPARTIR EN OTROS EXPEDIENTES (Azul Institucional) ── */}
             {sharingDoc && (
-                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[105] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
-                        <div className="bg-purple-700 p-4 text-white flex justify-between items-center shrink-0">
-                            <div>
-                                <h3 className="font-bold flex items-center gap-2"><Share2 size={18} /> Compartir y Relacionar en Otros Expedientes</h3>
-                                <p className="text-xs text-purple-200 mt-0.5 truncate max-w-[440px]">{sharingDoc.filename}</p>
+                <div className="dq-modal-overlay" onClick={() => !shareLoading && setSharingDoc(null)}>
+                    <div className="dq-modal" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
+                        <div className="dq-modal-header">
+                            <div style={{ minWidth: 0 }}>
+                                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 }}>
+                                    <Share2 size={16} /> Compartir y Relacionar en Otros Expedientes
+                                </h3>
+                                <p style={{ margin: '3px 0 0', fontSize: 11.5, color: '#BFDBFE', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 440 }}>
+                                    {sharingDoc.filename}
+                                </p>
                             </div>
-                            <button onClick={() => setSharingDoc(null)}><X size={20} /></button>
+                            <button
+                                type="button"
+                                onClick={() => !shareLoading && setSharingDoc(null)}
+                                style={{ background: 'rgba(255,255,255,0.14)', border: 'none', color: '#FFFFFF', width: 28, height: 28, borderRadius: 7, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                            >
+                                <X size={16} />
+                            </button>
                         </div>
-                        <div className="p-5 space-y-4 overflow-y-auto">
+                        <div className="dq-modal-body">
                             <div>
-                                <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Buscar Expedientes Destino (Cédula, Nombre, Ficha o Código)</label>
+                                <label className="dq-label">Buscar Expedientes Destino (Cédula, Nombre, Ficha o Código)</label>
                                 <input
                                     type="text"
+                                    className="dq-input"
                                     value={shareSearchTerm}
                                     onChange={(e) => handleShareSearchChange(e.target.value)}
                                     placeholder="Escriba Ficha, Cédula o Nombre..."
-                                    className="w-full border border-purple-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                                    autoFocus
                                 />
                             </div>
-                            {searchingShareExp && <p className="text-xs text-gray-400">Buscando...</p>}
+                            {searchingShareExp && <p style={{ margin: 0, fontSize: 12, color: '#64748B' }}>Buscando...</p>}
                             {shareSearchResults.length > 0 && (
-                                <div className="space-y-2">
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-xs font-bold text-gray-600">{shareSearchResults.length} resultado(s)</span>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                        <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>
+                                            {shareSearchResults.length} resultado(s)
+                                        </span>
                                         {shareSearchResults.length > 1 && (
                                             <button
                                                 type="button"
+                                                className="dq-manage-mini"
                                                 onClick={() => {
                                                     const srcId = Number(sharingDoc.expediente_id || 0);
-                                                    setShareSelectedExps(prev => {
-                                                        const setIds = new Set(prev.map(x => Number(x.id)));
-                                                        return [...prev, ...shareSearchResults.filter(e => Number(e.id) !== srcId && !setIds.has(Number(e.id)))];
+                                                    setShareSelectedExps((prev) => {
+                                                        const setIds = new Set(prev.map((x) => Number(x.id)));
+                                                        return [...prev, ...shareSearchResults.filter((e) => Number(e.id) !== srcId && !setIds.has(Number(e.id)))];
                                                     });
                                                 }}
-                                                className="text-xs font-bold text-purple-700 bg-purple-100 hover:bg-purple-200 px-2.5 py-1 rounded flex items-center gap-1"
                                             >
-                                                <Plus size={13} /> Agregar todos ({shareSearchResults.length})
+                                                <Plus size={12} /> Agregar todos ({shareSearchResults.length})
                                             </button>
                                         )}
                                     </div>
-                                    <div className="max-h-40 overflow-y-auto divide-y divide-gray-100 border border-gray-200 rounded-lg">
-                                        {shareSearchResults.map(exp => {
+                                    <div style={{ maxHeight: 180, overflowY: 'auto', border: '1px solid #E2E8F0', borderRadius: 10 }}>
+                                        {shareSearchResults.map((exp) => {
                                             const isSource = Number(exp.id) === Number(sharingDoc.expediente_id);
-                                            const isAdded = shareSelectedExps.some(x => Number(x.id) === Number(exp.id));
+                                            const isAdded = shareSelectedExps.some((x) => Number(x.id) === Number(exp.id));
                                             return (
-                                                <div key={exp.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-purple-50/40">
-                                                    <div className="min-w-0">
-                                                        <div className="font-bold text-gray-800 truncate">{exp.title}</div>
-                                                        <div className="text-[10px] text-gray-500">{exp.expediente_code || `ID-${exp.id}`}</div>
+                                                <div
+                                                    key={exp.id}
+                                                    style={{
+                                                        padding: '8px 12px',
+                                                        borderBottom: '1px solid #F1F5F9',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'space-between',
+                                                        gap: 10,
+                                                        fontSize: 12
+                                                    }}
+                                                >
+                                                    <div style={{ minWidth: 0 }}>
+                                                        <div style={{ fontWeight: 700, color: '#0F172A', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                            {exp.title}
+                                                        </div>
+                                                        <div style={{ fontSize: 11, color: '#64748B' }}>
+                                                            {exp.expediente_code || `ID-${exp.id}`}
+                                                        </div>
                                                     </div>
                                                     {isSource ? (
-                                                        <span className="text-[10px] text-gray-400 font-bold">Origen</span>
+                                                        <span style={{ fontSize: 11, color: '#64748B', fontWeight: 700 }}>Origen</span>
                                                     ) : isAdded ? (
-                                                        <span className="text-[10px] text-green-700 font-bold flex items-center gap-1"><Check size={11} /> Agregado</span>
+                                                        <span style={{ fontSize: 11, color: '#003893', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                                            <Check size={12} /> Agregado
+                                                        </span>
                                                     ) : (
                                                         <button
                                                             type="button"
-                                                            onClick={() => setShareSelectedExps(prev => [...prev, exp])}
-                                                            className="bg-purple-600 hover:bg-purple-700 text-white px-2.5 py-1 rounded font-bold text-[11px]"
+                                                            className="dq-btn-view"
+                                                            style={{ padding: '4px 10px', fontSize: 11 }}
+                                                            onClick={() => setShareSelectedExps((prev) => [...prev, exp])}
                                                         >
                                                             + Agregar
                                                         </button>
@@ -672,28 +1129,51 @@ function DocumentQuery() {
                                     </div>
                                 </div>
                             )}
+
                             {shareSelectedExps.length > 0 && (
-                                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 bg-purple-50 border border-purple-200 rounded-lg">
-                                    {shareSelectedExps.map(exp => (
-                                        <span key={exp.id} className="inline-flex items-center gap-1 bg-white border border-purple-300 text-purple-900 rounded-full px-2.5 py-0.5 text-xs font-semibold">
-                                            <span className="max-w-[200px] truncate">{exp.title || exp.expediente_code}</span>
-                                            <button type="button" onClick={() => setShareSelectedExps(prev => prev.filter(x => Number(x.id) !== Number(exp.id)))} className="hover:text-red-600">
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 110, overflowY: 'auto', padding: 10, background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: 10 }}>
+                                    {shareSelectedExps.map((exp) => (
+                                        <span
+                                            key={exp.id}
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: 5,
+                                                background: '#FFFFFF',
+                                                border: '1px solid #93C5FD',
+                                                color: '#0C2146',
+                                                borderRadius: 999,
+                                                padding: '3px 10px',
+                                                fontSize: 11.5,
+                                                fontWeight: 600
+                                            }}
+                                        >
+                                            <span style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {exp.title || exp.expediente_code}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748B', display: 'inline-flex', padding: 0 }}
+                                                onClick={() => setShareSelectedExps((prev) => prev.filter((x) => Number(x.id) !== Number(exp.id)))}
+                                            >
                                                 <X size={12} />
                                             </button>
                                         </span>
                                     ))}
                                 </div>
                             )}
-                            <div className="pt-2 flex gap-3">
+
+                            <div style={{ display: 'flex', gap: 10, paddingTop: 4 }}>
                                 <button
                                     type="button"
+                                    className="dq-btn-primary"
+                                    style={{ flex: 1 }}
                                     onClick={submitShareDocument}
                                     disabled={shareLoading || shareSelectedExps.length === 0}
-                                    className="flex-1 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold py-2.5 rounded-xl flex items-center justify-center gap-2 shadow-md"
                                 >
-                                    {shareLoading ? 'Vinculando...' : <><Share2 size={15} /> Vincular en {shareSelectedExps.length} Expediente(s)</>}
+                                    <Share2 size={14} /> {shareLoading ? 'Vinculando...' : `Vincular en ${shareSelectedExps.length} Expediente(s)`}
                                 </button>
-                                <button type="button" onClick={() => setSharingDoc(null)} className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold py-2.5 rounded-xl">
+                                <button type="button" className="dq-btn-secondary" style={{ flex: 1 }} onClick={() => setSharingDoc(null)}>
                                     Cancelar
                                 </button>
                             </div>
@@ -702,25 +1182,62 @@ function DocumentQuery() {
                 </div>
             )}
 
-            {/* MODAL VER EXPEDIENTES VINCULADOS */}
+            {/* ── MODAL EXPEDIENTES RELACIONADOS (Azul Institucional) ──────── */}
             {sharedInfoDoc && (
-                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[105] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden">
-                        <div className="bg-purple-800 p-4 text-white flex justify-between items-center shrink-0">
-                            <h3 className="font-bold text-sm">🔗 Expedientes Relacionados ({sharedInfoList.length})</h3>
-                            <button onClick={() => setSharedInfoDoc(null)}><X size={20} /></button>
+                <div className="dq-modal-overlay" onClick={() => setSharedInfoDoc(null)}>
+                    <div className="dq-modal" style={{ maxWidth: 490 }} onClick={(e) => e.stopPropagation()}>
+                        <div className="dq-modal-header">
+                            <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 }}>
+                                <Link2 size={15} /> Expedientes Relacionados ({sharedInfoList.length})
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setSharedInfoDoc(null)}
+                                style={{ background: 'rgba(255,255,255,0.14)', border: 'none', color: '#FFFFFF', width: 28, height: 28, borderRadius: 7, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                            >
+                                <X size={16} />
+                            </button>
                         </div>
-                        <div className="p-4 overflow-y-auto space-y-2">
+                        <div className="dq-modal-body">
                             {loadingSharedInfo ? (
-                                <p className="text-center text-xs text-gray-400 py-6">Cargando...</p>
+                                <p style={{ textAlign: 'center', fontSize: 12.5, color: '#64748B', margin: '18px 0' }}>Cargando...</p>
+                            ) : sharedInfoList.length === 0 ? (
+                                <p style={{ textAlign: 'center', fontSize: 12.5, color: '#64748B', margin: '18px 0' }}>No hay otros expedientes vinculados.</p>
                             ) : (
-                                sharedInfoList.map(item => (
-                                    <div key={item.id} className="p-3 border border-gray-200 rounded-lg flex items-center justify-between gap-2 bg-gray-50">
-                                        <div className="min-w-0">
-                                            <div className="text-xs font-bold text-gray-900 truncate">{item.title || `Expediente #${item.expediente_id}`}</div>
-                                            <div className="text-[11px] text-gray-500">{item.expediente_code || `ID-${item.expediente_id}`} · {item.filename}</div>
+                                sharedInfoList.map((item) => (
+                                    <div
+                                        key={item.id}
+                                        style={{
+                                            padding: '10px 12px',
+                                            border: '1px solid #E2E8F0',
+                                            borderRadius: 10,
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: 10,
+                                            background: '#F8FAFC'
+                                        }}
+                                    >
+                                        <div style={{ minWidth: 0 }}>
+                                            <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0C2146', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {item.title || `Expediente #${item.expediente_id}`}
+                                            </div>
+                                            <div style={{ fontSize: 11, color: '#64748B' }}>
+                                                {item.expediente_code || `ID-${item.expediente_id}`} · {item.filename}
+                                            </div>
                                         </div>
-                                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${item.status === 'Cargado' ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>
+                                        <span
+                                            style={{
+                                                fontSize: 10.5,
+                                                fontWeight: 700,
+                                                padding: '2px 8px',
+                                                borderRadius: 999,
+                                                background: item.status === 'Cargado' ? '#DBEAFE' : '#FFFBEB',
+                                                color: item.status === 'Cargado' ? '#003893' : '#B45309',
+                                                border: `1px solid ${item.status === 'Cargado' ? '#93C5FD' : '#FDE68A'}`,
+                                                flexShrink: 0
+                                            }}
+                                        >
                                             {item.status || 'Pendiente'}
                                         </span>
                                     </div>
@@ -730,29 +1247,6 @@ function DocumentQuery() {
                     </div>
                 </div>
             )}
-
-            <style>{`
-                .scrollbar-indigo::-webkit-scrollbar {
-                    width: 6px;
-                }
-                .scrollbar-indigo::-webkit-scrollbar-track {
-                    background: transparent;
-                }
-                .scrollbar-indigo::-webkit-scrollbar-thumb {
-                    background: #e0e7ff;
-                    border-radius: 10px;
-                }
-                .scrollbar-indigo::-webkit-scrollbar-thumb:hover {
-                    background: #c7d2fe;
-                }
-                .spin {
-                    animation: spin 1s linear infinite;
-                }
-                @keyframes spin {
-                    from { transform: rotate(0deg); }
-                    to { transform: rotate(360deg); }
-                }
-            `}</style>
         </div>
     );
 }

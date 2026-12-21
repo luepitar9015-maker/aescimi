@@ -14,10 +14,35 @@ frontend/.env
 backend/ssl/
 *.zip
 
-# Logs
+# Logs y respaldos locales
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+*.log
+*.bak*
+scratch/
+*.docx
+backend/backups_pg/
+backend/uploads/
+backend/storage/
+backend/scratch_*
+backend/uform_*
+backend/test_*
+backend/check_*
+backend/_tmp_*
+backend/_check_*
+backend/_inspect_*
+backend/_e2e_*
+backend/tmp_*
+backend/db_info_output.txt
+backend/frame6_html.html
+backend/*.py
+backend/get_real_summary.js
+backend/get_subseries_names.js
+backend/migrate_remote_pg.js
+backend/seed_contract_typologies.js
+backend/update_luismiguel_expedientes.js
+backend/update_org_creds.js
 
 # Configuraciones locales de sistema/editores
 .vscode/

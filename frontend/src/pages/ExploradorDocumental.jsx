@@ -18,11 +18,14 @@ const fmtDate = (d) => d ? new Date(d).toLocaleString('es-CO', { dateStyle: 'sho
 
 const EXT_COLORS = {
     pdf:  'text-red-500',
-    docx: 'text-blue-500', doc: 'text-blue-500',
-    xlsx: 'text-green-600', xls: 'text-green-600',
-    png:  'text-purple-500', jpg: 'text-purple-500', jpeg: 'text-purple-500', tif: 'text-purple-500',
-    zip:  'text-amber-500', rar: 'text-amber-500',
-    txt:  'text-gray-400',
+    docx: 'text-blue-500', doc: 'text-blue-500', odt: 'text-blue-500', rtf: 'text-blue-500',
+    xlsx: 'text-blue-600', xls: 'text-blue-600', xlsm: 'text-blue-600', csv: 'text-blue-600', ods: 'text-blue-600',
+    pptx: 'text-orange-500', ppt: 'text-orange-500', odp: 'text-orange-500',
+    png:  'text-purple-500', jpg: 'text-purple-500', jpeg: 'text-purple-500', tif: 'text-purple-500', webp: 'text-purple-500',
+    zip:  'text-amber-500', rar: 'text-amber-500', '7z': 'text-amber-500',
+    eml:  'text-indigo-500', msg: 'text-indigo-500',
+    mp4:  'text-pink-500', mp3: 'text-pink-500', wav: 'text-pink-500',
+    txt:  'text-gray-400', xml: 'text-gray-500', json: 'text-gray-500',
 };
 
 // ── Nodo del árbol ─────────────────────────────────────────────────────────────
@@ -342,43 +345,46 @@ export default function ExploradorDocumental() {
     const totalFolders = filtered.filter(i => i.type === 'folder').length;
 
     return (
-        <div className="flex flex-col h-full bg-gray-50 min-h-screen">
+        <div className="flex flex-col w-full min-w-0 rounded-xl overflow-hidden border border-slate-200 bg-white shadow-sm">
             {/* ─── CABECERA ─── */}
-            <div className="bg-white border-b border-gray-200 px-6 py-4 flex flex-wrap items-center justify-between gap-4 shadow-sm">
-                <div className="flex items-center gap-3">
-                    <div className="bg-gradient-to-br from-purple-600 to-indigo-700 p-2 rounded-xl text-white shadow">
-                        <HardDrive size={22} />
+            <div className="module-hero" style={{ marginBottom: 0, borderRadius: '12px 12px 0 0' }}>
+                <div className="module-hero-inner">
+                    <div className="flex items-center gap-3 min-w-0">
+                        <div className="bg-white/15 p-2 rounded-xl text-white border border-white/20 flex-shrink-0">
+                            <HardDrive size={20} />
+                        </div>
+                        <div className="min-w-0">
+                            <h1 className="text-lg sm:text-xl font-extrabold text-white m-0">Explorador Documental</h1>
+                            <p className="text-xs text-slate-200 truncate max-w-md m-0" title={rootPath}>
+                                {rootPath || 'Cargando ruta...'}
+                            </p>
+                        </div>
                     </div>
-                    <div>
-                        <h1 className="text-lg font-black text-gray-800">Explorador Documental</h1>
-                        <p className="text-xs text-gray-400 truncate max-w-xs" title={rootPath}>
-                            {rootPath || 'Cargando ruta...'}
-                        </p>
-                    </div>
-                </div>
 
-                <div className="flex items-center gap-2 flex-wrap">
-                    {selected.size > 0 && (
-                        <span className="text-xs bg-blue-100 text-blue-700 font-bold px-3 py-1 rounded-full">
-                            {selected.size} seleccionado{selected.size !== 1 ? 's' : ''}
-                        </span>
-                    )}
-                    <button
-                        onClick={descargarZip}
-                        disabled={selected.size === 0 || zipping}
-                        className="flex items-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-700 text-white text-xs font-bold px-4 py-2 rounded-lg shadow disabled:opacity-40 disabled:cursor-not-allowed hover:shadow-md transition-all"
-                    >
-                        <Archive size={15} />
-                        {zipping ? 'Comprimiendo...' : `Descargar ZIP${selected.size > 0 ? ` (${selected.size})` : ''}`}
-                    </button>
-                    <button
-                        onClick={() => { fetchFiles(); setBreadcrumb([]); setSelected(new Set()); }}
-                        className="p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
-                        title="Recargar"
-                    >
-                        <RefreshCw size={16} />
-                    </button>
+                    <div className="flex items-center gap-2 flex-wrap">
+                        {selected.size > 0 && (
+                            <span className="text-xs bg-[#38BDF8] text-[#0C2146] font-bold px-3 py-1 rounded-full">
+                                {selected.size} seleccionado{selected.size !== 1 ? 's' : ''}
+                            </span>
+                        )}
+                        <button
+                            onClick={descargarZip}
+                            disabled={selected.size === 0 || zipping}
+                            className="flex items-center gap-2 bg-white text-[#0C2146] hover:bg-[#EFF6FF] text-xs font-bold px-4 py-2 rounded-lg shadow disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+                        >
+                            <Archive size={15} className="text-[#003893]" />
+                            {zipping ? 'Comprimiendo...' : `Descargar ZIP${selected.size > 0 ? ` (${selected.size})` : ''}`}
+                        </button>
+                        <button
+                            onClick={() => { fetchFiles(); setBreadcrumb([]); setSelected(new Set()); }}
+                            className="p-2 text-white bg-white/12 hover:bg-white/22 border border-white/20 rounded-lg transition-colors cursor-pointer"
+                            title="Recargar"
+                        >
+                            <RefreshCw size={16} />
+                        </button>
+                    </div>
                 </div>
+                <div className="tricolor-bar" />
             </div>
 
             {/* ─── BARRA DE RUTA + BÚSQUEDA ─── */}

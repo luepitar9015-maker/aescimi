@@ -1,14 +1,51 @@
 import { useState, useEffect, useRef, useMemo, Fragment } from 'react';
 import axios from 'axios';
 import * as XLSX from 'xlsx';
-import { Play, CheckCircle, CheckSquare, Clock, AlertCircle, FileText, Search, RefreshCw, Monitor, X, Globe, Settings as SettingsIcon, Save, Download, Trash, Database, Eye, ChevronDown, ChevronRight, Maximize2 } from 'lucide-react';
+import { Play, CheckCircle, CheckSquare, Clock, AlertCircle, FileText, Search, RefreshCw, Monitor, X, Globe, Settings as SettingsIcon, Save, Download, Trash, Database, Eye, EyeOff, Key, Lock, ChevronDown, ChevronRight, Maximize2, Columns2, Tv, Table2, LayoutGrid } from 'lucide-react';
 import AesConfirmationsPanel from '../components/AesConfirmationsPanel';
+import CargueAesLiveMonitor from '../components/CargueAesLiveMonitor';
+import './CargueAes.css';
 
 function CargueAes() {
     const currentUser = (() => { try { return JSON.parse(localStorage.getItem('user') || '{}'); } catch { return {}; } })();
-    const isAuthorized = currentUser.role === 'admin' || currentUser.role === 'superadmin';
+    const isAdmin = currentUser.role === 'admin' || currentUser.role === 'superadmin';
+    const scopedDepKey = !isAdmin && Number(currentUser.organization_id) === 9 ? '681040' : null;
+    const [hasModuleAccess, setHasModuleAccess] = useState(isAdmin ? true : null);
+    const isAuthorized = isAdmin || hasModuleAccess === true;
+
+    const [myCreds, setMyCreds] = useState({ loading: false, loaded: false, depName: 'Grupo de Promoción y Relaciones Corporativas', onbase_user: '', hasPassword: false });
+    const [credsModalOpen, setCredsModalOpen] = useState(false);
+    const [credsForm, setCredsForm] = useState({ onbase_user: '', onbase_pass: '' });
+    const [showCredsPass, setShowCredsPass] = useState(false);
+    const [savingCreds, setSavingCreds] = useState(false);
+    const [credsError, setCredsError] = useState('');
+
+    useEffect(() => {
+        if (isAdmin) {
+            setHasModuleAccess(true);
+            return;
+        }
+        let cancelled = false;
+        (async () => {
+            try {
+                const token = localStorage.getItem('token');
+                const res = await axios.get(`/api/permissions/${currentUser.role || 'user'}`, {
+                    headers: token ? { Authorization: `Bearer ${token}` } : {}
+                });
+                const rows = res.data?.data || [];
+                const allowed = rows.some(p => p.module_id === 'cargue-aes' && Number(p.can_view) === 1);
+                if (!cancelled) setHasModuleAccess(allowed);
+            } catch {
+                if (!cancelled) setHasModuleAccess(false);
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [isAdmin, currentUser.role]);
 
     const [activeTab, setActiveTab] = useState('cargue'); // 'cargue' or 'creacion'
+    const [showLiveMonitor, setShowLiveMonitor] = useState(true);
+    const [layoutMode, setLayoutMode] = useState('split'); // 'split' | 'live' | 'table'
+    const [showBotDrawer, setShowBotDrawer] = useState(false);
     const [expandedExpedientes, setExpandedExpedientes] = useState([]);
 
     // Cargue AES State
@@ -20,9 +57,9 @@ function CargueAes() {
         const urlStatus = new URLSearchParams(window.location.search).get('status');
         return ['Todos', 'Pendiente', 'Cargado', 'SinCodigo'].includes(urlStatus) ? urlStatus : 'Pendiente';
     }); // 'Todos', 'Pendiente', 'Cargado'
-    const [dependencyFilter, setDependencyFilter] = useState('all'); // 'all', '9224', '9224.4', '9224.2'
+    const [dependencyFilter, setDependencyFilter] = useState(scopedDepKey || 'all'); // 'all', '9224', '9224.4', '9224.2', '681040'
     const [subserieFilter, setSubserieFilter] = useState('all'); // 'all' o código de subserie documental TRD
-    const [selectedOnBaseUser, setSelectedOnBaseUser] = useState('auto'); // 'auto', 'JRROZO', 'EDHERNANDEZM', 'luepitar'
+    const [selectedOnBaseUser, setSelectedOnBaseUser] = useState(scopedDepKey || 'auto'); // 'auto', 'JRROZO', 'EDHERNANDEZM', 'luepitar', '681040'
     const [documents, setDocuments] = useState([]);
     const [loading, setLoading] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
@@ -33,17 +70,24 @@ function CargueAes() {
     const [manualText, setManualText] = useState('');
     const [isInteracting, setIsInteracting] = useState(false);
 
-    // ── ESTADO MULTI-BOT (3 BOTS CONCURRENTES POR USUARIO ONBASE) ──
-    const [activeMonitorBot, setActiveMonitorBot] = useState('9224.4'); // '9224' | '9224.4' | '9224.2'
+    // ── ESTADO MULTI-BOT (BOTS CONCURRENTES POR DEPENDENCIA) ──
+    const [activeMonitorBot, setActiveMonitorBot] = useState(scopedDepKey || '9224.4'); // '9224' | '9224.4' | '9224.2' | '681040'
+    const [mobileCarguePane, setMobileCarguePane] = useState('cola'); // 'cola' | 'monitor' (solo móvil)
     const [mosaicView, setMosaicView] = useState(false);
     const [frameTick, setFrameTick] = useState(Date.now());
     const pollIntervalRef = useRef(null);
     const lastProcessedTotalRef = useRef(0);
+    const isMountedRef = useRef(true);
+    const isStatusPollInFlightRef = useRef(false);
+    const lastPendingRefreshAtRef = useRef(0);
+    const statusPollErrorStreakRef = useRef(0);
+    const pollSkipTicksRef = useRef(0);
     const [botsStatus, setBotsStatus] = useState({
         '9224': { botKey: '9224', label: 'Bot 1 · Subdirección (9224)', shortName: 'Subdirección', onbaseUser: 'TVILLAMIZARJ', running: false, completed: false, error: null, logs: [], totalDocs: 0, processedDocs: 0, currentStep: '', currentDocName: '', hasFrame: false, waitingForVerifier: false, stepStuckSeconds: 0, isBlocked: false },
         '9224.4': { botKey: '9224.4', label: 'Bot 2 · Formación (9224.4)', shortName: 'Formación', onbaseUser: 'EDHERNANDEZM', running: false, completed: false, error: null, logs: [], totalDocs: 0, processedDocs: 0, currentStep: '', currentDocName: '', hasFrame: false, waitingForVerifier: false, stepStuckSeconds: 0, isBlocked: false },
         '9224.2': { botKey: '9224.2', label: 'Bot 3 · Adm. Educativa (9224.2)', shortName: 'Adm. Educativa', onbaseUser: 'luepitar', running: false, completed: false, error: null, logs: [], totalDocs: 0, processedDocs: 0, currentStep: '', currentDocName: '', hasFrame: false, waitingForVerifier: false, stepStuckSeconds: 0, isBlocked: false },
-        'VERIFICADOR': { botKey: 'VERIFICADOR', label: 'Bot 4 · Verificador OnBase (SGDEA Expediente)', shortName: 'Verificador OnBase', onbaseUser: 'TVILLAMIZARJ', running: false, completed: false, error: null, logs: [], totalDocs: 0, processedDocs: 0, currentStep: '⏸️ En espera (listo para verificar 50% / 100%)', currentDocName: '', hasFrame: false, autoVerifyEnabled: true, stepStuckSeconds: 0, isBlocked: false }
+        '681040': { botKey: '681040', label: 'Bot 5 · Relaciones Corporativas (681040)', shortName: 'Rel. Corporativas', onbaseUser: 'Sin configurar', running: false, completed: false, error: null, logs: [], totalDocs: 0, processedDocs: 0, currentStep: '', currentDocName: '', hasFrame: false, waitingForVerifier: false, stepStuckSeconds: 0, isBlocked: false },
+        'VERIFICADOR': { botKey: 'VERIFICADOR', label: 'Bot 4 · Verificador OnBase (SGDEA Expediente)', shortName: 'Verificador OnBase', onbaseUser: 'AUDITOR-SGDEA', running: false, completed: false, error: null, logs: [], totalDocs: 0, processedDocs: 0, currentStep: '⏸️ En espera (listo para verificar 50% / 100%)', currentDocName: '', hasFrame: false, autoVerifyEnabled: true, stepStuckSeconds: 0, isBlocked: false }
     });
     const [systemAlerts, setSystemAlerts] = useState([]);
     const [autoVerifyEvery5Min, setAutoVerifyEvery5Min] = useState(true);
@@ -64,6 +108,8 @@ function CargueAes() {
         onbase_auto_verify_5min: 'true'
     });
     const seenAlertIdsRef = useRef(new Set());
+    const prevVerifierRunningRef = useRef(false);
+    const lastVerifierProcRef = useRef(0);
 
     // Sonido Web Audio API + Notificación nativa del navegador
     const playNotificationSound = (type = 'success') => {
@@ -118,10 +164,86 @@ function CargueAes() {
     const [orgUsers, setOrgUsers] = useState({
         '9224': 'TVILLAMIZARJ',
         '9224.4': 'EDHERNANDEZM',
-        '9224.2': 'luepitar'
+        '9224.2': 'luepitar',
+        '681040': 'Sin configurar'
     });
 
+    const fetchMyCredentials = async () => {
+        if (!isAuthorized) return;
+        setMyCreds(prev => ({ ...prev, loading: true }));
+        try {
+            const token = localStorage.getItem('token');
+            const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+            const res = await axios.get('/api/automation/my-onbase-credentials', { headers: authHeaders });
+            const d = res.data || {};
+            setMyCreds({
+                loading: false,
+                loaded: true,
+                depName: d.depName || 'Grupo de Promoción y Relaciones Corporativas',
+                onbase_user: d.onbase_user || '',
+                hasPassword: Boolean(d.hasPassword)
+            });
+            setCredsForm(f => ({ ...f, onbase_user: d.onbase_user || '', onbase_pass: '' }));
+            if (d.depKey && d.onbase_user) {
+                setOrgUsers(prev => ({ ...prev, [d.depKey]: d.onbase_user }));
+            }
+        } catch (e) {
+            setMyCreds(prev => ({ ...prev, loading: false, loaded: true }));
+        }
+    };
+
+    const handleSaveMyCredentials = async (e) => {
+        e.preventDefault();
+        setCredsError('');
+        const u = String(credsForm.onbase_user || '').trim();
+        const p = String(credsForm.onbase_pass || '').trim();
+        if (!u) {
+            setCredsError('Debe ingresar el Usuario de OnBase.');
+            return;
+        }
+        if (!myCreds.hasPassword && !p) {
+            setCredsError('Debe ingresar la Contraseña de OnBase.');
+            return;
+        }
+        setSavingCreds(true);
+        try {
+            const token = localStorage.getItem('token');
+            const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+            const res = await axios.put('/api/automation/my-onbase-credentials', {
+                onbase_user: u,
+                onbase_pass: p
+            }, { headers: authHeaders });
+            const d = res.data || {};
+            setMyCreds(prev => ({
+                ...prev,
+                loaded: true,
+                onbase_user: d.onbase_user || u,
+                hasPassword: true
+            }));
+            setOrgUsers(prev => ({ ...prev, [d.depKey || scopedDepKey || '681040']: d.onbase_user || u }));
+            setBotsStatus(prev => ({
+                ...prev,
+                [d.depKey || scopedDepKey || '681040']: {
+                    ...(prev[d.depKey || scopedDepKey || '681040'] || {}),
+                    onbaseUser: d.onbase_user || u
+                }
+            }));
+            setCredsForm(f => ({ ...f, onbase_user: d.onbase_user || u, onbase_pass: '' }));
+            setCredsModalOpen(false);
+            alert(`✅ ${d.message || 'Credenciales OnBase guardadas correctamente.'}`);
+        } catch (err) {
+            setCredsError(err.response?.data?.error || err.message || 'Error guardando credenciales.');
+        } finally {
+            setSavingCreds(false);
+        }
+    };
+
     useEffect(() => {
+        if (!isAuthorized) return;
+        if (!isAdmin) {
+            fetchMyCredentials();
+            return;
+        }
         (async () => {
             try {
                 const token = localStorage.getItem('token');
@@ -130,23 +252,39 @@ function CargueAes() {
                 const list = res.data?.data || [];
                 const mapping = {};
                 list.forEach(o => {
+                    const sec = (o.section_code || '').trim();
                     const sub = (o.subsection_code || '').trim();
+                    const ctr = (o.center_code || '').trim();
                     const u = (o.onbase_user || o.onbase_username || '').trim();
-                    if (sub === '9224.4' && u) mapping['9224.4'] = u;
+                    if ((sec === '681040' || ctr === '681040' || Number(o.id) === 9) && u) mapping['681040'] = u;
+                    else if (sub === '9224.4' && u) mapping['9224.4'] = u;
                     else if (sub === '9224.2' && u) mapping['9224.2'] = u;
-                    else if ((!sub || sub === '9224') && u) mapping['9224'] = u;
+                    else if ((sec === '9224' && !sub) && u) mapping['9224'] = u;
                 });
                 setOrgUsers(prev => ({ ...prev, ...mapping }));
             } catch (e) {
                 console.error('Error fetching org users:', e);
             }
         })();
-    }, []);
+    }, [isAuthorized, isAdmin]);
 
     // Helper de Dependencia y Usuario OnBase
     const getDepBadge = (code, user) => {
         const u = (user || '').toUpperCase();
         const c = String(code || '');
+        if (c.includes('681040') || c.includes('68.1080')) {
+            return {
+                label: 'Grupo de Promoción y Relaciones Corporativas',
+                shortLabel: 'Rel. Corporativas (681040)',
+                code: '681040',
+                user: (user && user !== 'Sin configurar') ? user : (orgUsers['681040'] || 'Sin configurar'),
+                icon: '🏛️',
+                bg: '#EFF6FF',
+                color: '#003893',
+                border: '#93C5FD',
+                pillBg: '#DBEAFE'
+            };
+        }
         if (c.includes('9224.4') || u.includes('EDHERNANDEZ')) {
             return {
                 label: 'Grupo de Formación Profesional Integral',
@@ -154,10 +292,10 @@ function CargueAes() {
                 code: '9224.4',
                 user: user || orgUsers['9224.4'] || 'EDHERNANDEZM',
                 icon: '🎓',
-                bg: '#e8f5e9',
-                color: '#1b5e20',
-                border: '#a5d6a7',
-                pillBg: '#c8e6c9'
+                bg: '#EFF6FF',
+                color: '#0C2146',
+                border: '#93C5FD',
+                pillBg: '#BFDBFE'
             };
         }
         if (c.includes('9224.2') || u.includes('LUEPITAR')) {
@@ -167,10 +305,10 @@ function CargueAes() {
                 code: '9224.2',
                 user: user || orgUsers['9224.2'] || 'luepitar',
                 icon: '📚',
-                bg: '#f3e5f5',
-                color: '#4a148c',
-                border: '#ce93d8',
-                pillBg: '#e1bee7'
+                bg: '#EFF6FF',
+                color: '#0C2146',
+                border: '#93C5FD',
+                pillBg: '#DBEAFE'
             };
         }
         return {
@@ -179,19 +317,20 @@ function CargueAes() {
             code: '9224',
             user: user || orgUsers['9224'] || 'TVILLAMIZARJ',
             icon: '🏢',
-            bg: '#e3f2fd',
-            color: '#0d47a1',
-            border: '#90caf9',
-            pillBg: '#bbdefb'
+            bg: '#EFF6FF',
+            color: '#003893',
+            border: '#93C5FD',
+            pillBg: '#DBEAFE'
         };
     };
 
-    // Helper que clasifica un documento en uno de los 3 Bots ('9224', '9224.4', '9224.2')
+    // Helper que clasifica un documento en su Bot ('9224', '9224.4', '9224.2', '681040')
     const getDocBotKey = (doc) => {
-        if (!doc) return '9224';
+        if (!doc) return scopedDepKey || '9224';
         const dep = String(doc.dependency_code || '').trim();
         const sub = String(doc.subserie || '').trim();
         const u = String(doc.target_onbase_user || '').toUpperCase();
+        if (dep === '681040' || sub.includes('681040') || sub.includes('68.1080') || Number(doc.organization_id) === 9) return '681040';
         if (dep === '9224.4' || sub.includes('9224.4') || u.includes('EDHERNANDEZ')) return '9224.4';
         if (dep === '9224.2' || sub.includes('9224.2') || u.includes('LUEPITAR')) return '9224.2';
         return '9224';
@@ -320,9 +459,10 @@ function CargueAes() {
     const fetchPending = () => fetchDocuments(statusFilter, dependencyFilter);
 
     useEffect(() => {
+        if (!isAuthorized) return;
         fetchDocuments(statusFilter, dependencyFilter);
         fetchSubseriesList();
-    }, [statusFilter, dependencyFilter]);
+    }, [statusFilter, dependencyFilter, isAuthorized]);
 
     useEffect(() => {
         const fetchActiveUsers = async () => {
@@ -356,13 +496,28 @@ function CargueAes() {
     };
 
     const startStatusPolling = () => {
-        if (pollIntervalRef.current) return; // Ya hay un polling activo
+        if (!isMountedRef.current || pollIntervalRef.current) return; // Ya hay un polling activo
 
         pollIntervalRef.current = setInterval(async () => {
+            if (!isMountedRef.current) {
+                if (pollIntervalRef.current) {
+                    clearInterval(pollIntervalRef.current);
+                    pollIntervalRef.current = null;
+                }
+                return;
+            }
+            if (isStatusPollInFlightRef.current) return;
+            if (pollSkipTicksRef.current > 0) {
+                pollSkipTicksRef.current -= 1;
+                return;
+            }
+            isStatusPollInFlightRef.current = true;
             try {
                 const token = localStorage.getItem('token');
                 const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
-                const statusRes = await axios.get('/api/automation/status', { headers: authHeaders });
+                const statusRes = await axios.get('/api/automation/status', { headers: authHeaders, timeout: 15000 });
+                if (!isMountedRef.current) return;
+                statusPollErrorStreakRef.current = 0;
                 const st = statusRes.data;
 
                 if (st.bots) {
@@ -370,55 +525,104 @@ function CargueAes() {
                     setFrameTick(Date.now());
 
                     const vBot = st.bots.VERIFICADOR || {};
+                    const wasVerifierRunning = prevVerifierRunningRef.current;
+                    const prevVerifierProc = lastVerifierProcRef.current;
                     const liveVerif = st.liveVerification || vBot.liveVerification || null;
                     const recentVerif = st.recentVerifications || vBot.recentVerifications || [];
                     if (liveVerif) setLiveVerification(liveVerif);
                     if (Array.isArray(recentVerif) && recentVerif.length > 0) setRecentVerifications(recentVerif);
 
                     // Actualizar en tiempo real el estado de los documentos en pantalla conforme el Verificador los valida uno por uno
-                    if (liveVerif && Array.isArray(liveVerif.documents)) {
+                    const verifSnapshots = [];
+                    if (Array.isArray(recentVerif) && recentVerif.length > 0) {
+                        for (let ri = recentVerif.length - 1; ri >= 0; ri--) {
+                            if (recentVerif[ri]) verifSnapshots.push(recentVerif[ri]);
+                        }
+                    }
+                    if (liveVerif) verifSnapshots.push(liveVerif);
+
+                    if (vBot.running && verifSnapshots.length > 0) {
                         const docMap = new Map();
-                        liveVerif.documents.forEach(ld => {
-                            if (ld.id) docMap.set(ld.id, ld);
+                        verifSnapshots.forEach(snap => {
+                            if (Array.isArray(snap.documents)) {
+                                snap.documents.forEach(ld => {
+                                    if (ld && ld.id) docMap.set(ld.id, ld);
+                                });
+                            }
                         });
                         if (docMap.size > 0) {
-                            setDocuments(prev => prev.map(d => {
+                            const applyLiveDocState = (list) => list.map(d => {
                                 const ld = docMap.get(d.id);
                                 if (!ld) return d;
                                 if (ld.verifyState === 'cargado') {
                                     return {
                                         ...d,
                                         status: 'Cargado',
+                                        file_md5: ld.file_md5 || d.file_md5,
+                                        onbase_doc_id: ld.onbase_doc_id || d.onbase_doc_id,
                                         onbase_verified: 2,
-                                        onbase_verify_stage: 'Verificado en OnBase ✅',
+                                        onbase_verify_stage: ld.onbase_verify_stage || (ld.matchedRow?.includes('MD5')
+                                            ? 'Confirmado OK por Auditoría (MD5 Índice) ✅'
+                                            : 'Confirmado OK por Auditoría (Índice Electrónico) ✅'),
                                         _liveMatchedRow: ld.matchedRow
                                     };
                                 }
                                 if (ld.verifyState === 'no_cargado') {
+                                    if (Number(d.onbase_verified) === 2) return d;
                                     return {
                                         ...d,
+                                        status: ld.dbStatus || d.status,
+                                        file_md5: ld.file_md5 || d.file_md5,
                                         onbase_verified: -1,
-                                        onbase_verify_stage: 'No encontrado en OnBase ❌',
+                                        onbase_verify_stage: 'Faltante en Índice Electrónico OnBase ⚠️',
                                         _liveMatchedRow: ld.matchedRow
                                     };
                                 }
                                 return {
                                     ...d,
+                                    file_md5: ld.file_md5 || d.file_md5,
                                     _liveVerifying: true
                                 };
-                            }));
+                            });
+                            setDocuments(prev => applyLiveDocState(prev));
+                            setVerifierDocs(prev => prev.length > 0 ? applyLiveDocState(prev) : prev);
                         }
                     }
 
-                    if (!vBot.running) {
-                        setVerifyingExpCode(null);
+                    const vProc = vBot.processedDocs || 0;
+                    if (vBot.running && vProc > prevVerifierProc) {
+                        const stepInterval = (vBot.totalDocs || 0) <= 25 ? 1 : 3;
+                        if (vProc - prevVerifierProc >= stepInterval || vProc >= (vBot.totalDocs || 0)) {
+                            lastVerifierProcRef.current = vProc;
+                            fetchPending();
+                            fetchVerifierDocuments(true);
+                        }
                     }
 
-                    // Calcular total de documentos procesados entre los 4 bots para refrescar la tabla en tiempo real cuando avance
+                    if (wasVerifierRunning && !vBot.running) {
+                        prevVerifierRunningRef.current = false;
+                        lastVerifierProcRef.current = 0;
+                        setVerifyingExpCode(null);
+                        fetchPending();
+                        fetchVerifierDocuments(true);
+                        showVerifierNotice('✅ Auditoría OnBase finalizada: expedientes confirmados pasaron a OK en AES');
+                    } else {
+                        prevVerifierRunningRef.current = !!vBot.running;
+                        if (!vBot.running) {
+                            lastVerifierProcRef.current = 0;
+                            setVerifyingExpCode(null);
+                        }
+                    }
+
+                    // Calcular total de documentos procesados entre los 4 bots para refrescar la tabla con throttle (máx. cada 12s)
                     const totalProc = Object.values(st.bots).reduce((acc, b) => acc + (b.processedDocs || 0) + (b.verifiedCount || 0), 0);
                     if (totalProc > lastProcessedTotalRef.current) {
                         lastProcessedTotalRef.current = totalProc;
-                        fetchPending();
+                        const nowMs = Date.now();
+                        if (nowMs - lastPendingRefreshAtRef.current >= 12000) {
+                            lastPendingRefreshAtRef.current = nowMs;
+                            fetchPending();
+                        }
                     }
                 }
                 if (st.alerts) {
@@ -437,26 +641,40 @@ function CargueAes() {
                         pollIntervalRef.current = null;
                     }
                     lastProcessedTotalRef.current = 0;
+                    lastPendingRefreshAtRef.current = Date.now();
                     await fetchPending();
+                    fetchVerifierDocuments();
                 }
             } catch (pollErr) {
-                console.error("Error al consultar estado de automatización:", pollErr);
+                statusPollErrorStreakRef.current += 1;
+                pollSkipTicksRef.current = 2; // Esperar ~7.5s antes de reintentar tras error transitorio
+                if (statusPollErrorStreakRef.current <= 2) {
+                    console.warn("Error al consultar estado de automatización (reintentando):", pollErr?.message || pollErr);
+                }
+            } finally {
+                isStatusPollInFlightRef.current = false;
             }
-        }, 1500);
+        }, 2500);
     };
 
-    // Al montar la vista, consultar si ya hay alguno de los 3 Bots ejecutándose en segundo plano
+    // Al montar la vista, consultar si ya hay Bots ejecutándose en segundo plano
     useEffect(() => {
+        if (!isAuthorized) return;
+        isMountedRef.current = true;
+        let cancelled = false;
         (async () => {
             try {
                 const token = localStorage.getItem('token');
                 const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
-                const statusRes = await axios.get('/api/automation/status', { headers: authHeaders });
+                const statusRes = await axios.get('/api/automation/status', { headers: authHeaders, timeout: 15000 });
+                if (cancelled || !isMountedRef.current) return;
                 const st = statusRes.data;
                 if (st?.bots) {
-                    setBotsStatus(st.bots);
+                    setBotsStatus(prev => ({ ...prev, ...st.bots }));
                     setFrameTick(Date.now());
                     const vBot = st.bots.VERIFICADOR || {};
+                    prevVerifierRunningRef.current = !!vBot.running;
+                    lastVerifierProcRef.current = vBot.processedDocs || 0;
                     if (st.liveVerification || vBot.liveVerification) {
                         setLiveVerification(st.liveVerification || vBot.liveVerification);
                     }
@@ -484,12 +702,14 @@ function CargueAes() {
             } catch {}
         })();
         return () => {
+            cancelled = true;
+            isMountedRef.current = false;
             if (pollIntervalRef.current) {
                 clearInterval(pollIntervalRef.current);
                 pollIntervalRef.current = null;
             }
         };
-    }, []);
+    }, [isAuthorized]);
 
     const handleRunAutomation = async (specificDocId = null, targetBotKey = null) => {
         if (launchingBot) return;
@@ -565,30 +785,48 @@ function CargueAes() {
                 } catch { /* no bloquear si falla la validación */ }
             }
 
-            let settings;
-            try {
-                const settingsRes = await axios.get('/api/settings/all', { headers: authHeaders });
-                settings = settingsRes.data;
-                if (!settings.ades_url) throw new Error("La URL de AES no está configurada. Vaya a Configuración AES.");
-            } catch (err) {
-                setLogs([`Error de configuración: ${err.message}`]);
-                setAutomationError(true);
+            if (scopedDepKey && (!myCreds.onbase_user || !myCreds.hasPassword)) {
+                setLogs([`⚠️ Falta configurar Usuario y Contraseña de OnBase antes de iniciar tu robot.`]);
                 setAutomationLoading(false);
+                setLaunchingBot(false);
+                setCredsError('Configure su Usuario y Contraseña de OnBase para iniciar el robot.');
+                setCredsModalOpen(true);
                 return;
             }
 
+            let settings = {};
+            if (isAdmin) {
+                try {
+                    const settingsRes = await axios.get('/api/settings/all', { headers: authHeaders });
+                    settings = settingsRes.data;
+                    if (!settings.ades_url) throw new Error("La URL de AES no está configurada. Vaya a Configuración AES.");
+                } catch (err) {
+                    setLogs([`Error de configuración: ${err.message}`]);
+                    setAutomationError(true);
+                    setAutomationLoading(false);
+                    return;
+                }
+            }
+
             const docIdsToProcess = docsToProcess.map(d => d.id);
-            const res = await axios.post('/api/automation/execute', {
-                url: settings.ades_url,
-                username: settings.ades_username,
-                password: settings.ades_password,
-                target_user: targetBotKey && targetBotKey !== 'all' ? targetBotKey : selectedOnBaseUser,
-                bot_key: targetBotKey && targetBotKey !== 'all' ? targetBotKey : undefined,
-                documentIds: docIdsToProcess
-            }, { headers: authHeaders });
+            const execPayload = isAdmin
+                ? {
+                    url: settings.ades_url,
+                    username: settings.ades_username,
+                    password: settings.ades_password,
+                    target_user: targetBotKey && targetBotKey !== 'all' ? targetBotKey : selectedOnBaseUser,
+                    bot_key: targetBotKey && targetBotKey !== 'all' ? targetBotKey : undefined,
+                    documentIds: docIdsToProcess
+                }
+                : {
+                    target_user: scopedDepKey || focusBot,
+                    bot_key: scopedDepKey || focusBot,
+                    documentIds: docIdsToProcess
+                };
+            const res = await axios.post('/api/automation/execute', execPayload, { headers: authHeaders });
 
             if (res.data?.bots) {
-                setBotsStatus(res.data.bots);
+                setBotsStatus(prev => ({ ...prev, ...res.data.bots }));
                 setFrameTick(Date.now());
             }
             if (res.data?.activeBotKey) {
@@ -598,7 +836,7 @@ function CargueAes() {
             const sentSet = new Set(docIdsToProcess);
             setSelectedDocs(prev => prev.filter(id => !sentSet.has(id)));
 
-            // Iniciar o mantener el polling de los 3 Bots
+            // Iniciar o mantener el polling de los Bots
             startStatusPolling();
 
         } catch (err) {
@@ -607,6 +845,10 @@ function CargueAes() {
             setLogs(prev => [...prev, `Error: ${errMsg}`]);
             setAutomationError(true);
             setAutomationLoading(false);
+            if (err.response?.data?.code === 'ONBASE_CREDS_REQUIRED') {
+                setCredsError(errMsg);
+                setCredsModalOpen(true);
+            }
         } finally {
             setLaunchingBot(false);
         }
@@ -614,8 +856,7 @@ function CargueAes() {
     // Documentos filtrados por dependencia (base para calcular subcategorías de Subserie TRD)
     const depFilteredDocs = documents.filter(doc => {
         if (dependencyFilter !== 'all') {
-            const docDep = doc.dependency_code || (doc.subserie && doc.subserie.includes('9224.4') ? '9224.4' : (doc.subserie && doc.subserie.includes('9224.2') ? '9224.2' : '9224'));
-            if (docDep !== dependencyFilter) return false;
+            return getDocBotKey(doc) === dependencyFilter;
         }
         return true;
     });
@@ -1000,12 +1241,16 @@ function CargueAes() {
                 autoReuploadMissing
             }, { headers: authHeaders });
             if (res.data?.bots) {
-                setBotsStatus(res.data.bots);
+                setBotsStatus(prev => ({ ...prev, ...res.data.bots }));
                 setFrameTick(Date.now());
             }
             startStatusPolling();
         } catch (err) {
             setVerifyingExpCode(null);
+            if (err.response?.data?.code === 'ONBASE_CREDS_REQUIRED') {
+                setCredsError(err.response.data.error);
+                setCredsModalOpen(true);
+            }
             alert('Error al iniciar verificación en OnBase: ' + (err.response?.data?.error || err.message));
         }
     };
@@ -1102,6 +1347,47 @@ function CargueAes() {
         }
     };
 
+    // Sincronizar estado local (documentos, verificador y snapshots en vivo) tras OK manual o devolución a Pendiente
+    const syncManualVerifyLocalState = ({ isOk = true, documentIds = [], expedienteIds = [] }) => {
+        const docIdSet = new Set((Array.isArray(documentIds) ? documentIds : []).map(Number).filter(Boolean));
+        const expIdSet = new Set((Array.isArray(expedienteIds) ? expedienteIds : []).map(Number).filter(Boolean));
+        if (docIdSet.size === 0 && expIdSet.size === 0) return;
+
+        const applyListUpdate = (list) => list.map(d => {
+            const hit = docIdSet.has(Number(d.id)) || expIdSet.has(Number(d.expediente_id));
+            if (!hit) return d;
+            return {
+                ...d,
+                status: isOk ? 'Cargado' : 'Pendiente',
+                onbase_verified: isOk ? 2 : 0,
+                onbase_verify_stage: isOk ? 'Verificado Manualmente OK ✅' : null
+            };
+        });
+        setDocuments(prev => applyListUpdate(prev));
+        setVerifierDocs(prev => prev.length > 0 ? applyListUpdate(prev) : prev);
+
+        const patchSnap = (snap) => {
+            if (!snap || !Array.isArray(snap.documents)) return snap;
+            const expHit = snap.expedienteId && expIdSet.has(Number(snap.expedienteId));
+            let changed = false;
+            const nextDocs = snap.documents.map(ld => {
+                if (!ld) return ld;
+                const hit = expHit || (ld.id && docIdSet.has(Number(ld.id)));
+                if (!hit) return ld;
+                changed = true;
+                return {
+                    ...ld,
+                    verifyState: isOk ? 'cargado' : 'pendiente',
+                    dbStatus: isOk ? 'Cargado' : 'Pendiente',
+                    onbase_verify_stage: isOk ? 'Verificado Manualmente OK ✅' : null
+                };
+            });
+            return changed ? { ...snap, documents: nextDocs } : snap;
+        };
+        setLiveVerification(prev => patchSnap(prev));
+        setRecentVerifications(prev => Array.isArray(prev) ? prev.map(patchSnap) : prev);
+    };
+
     // Marcar manualmente lote de documentos seleccionados como Cargado
     const handleMarkSelectedAsCargado = async () => {
         if (selectedDocs.length === 0) {
@@ -1113,15 +1399,19 @@ function CargueAes() {
         }
         try {
             const token = localStorage.getItem('token');
+            const targetIds = [...selectedDocs];
+            syncManualVerifyLocalState({ isOk: true, documentIds: targetIds });
             const res = await axios.post('/api/ades/mark-documents-cargado',
-                { document_ids: selectedDocs },
+                { document_ids: targetIds },
                 { headers: { Authorization: `Bearer ${token}` } }
             );
             alert(`✅ ${res.data?.message || 'Documentos marcados como Cargados correctamente en AES.'}`);
             setSelectedDocs([]);
             fetchPending();
+            fetchVerifierDocuments(true);
         } catch (err) {
             alert('Error al marcar como cargado: ' + (err.response?.data?.error || err.message));
+            fetchPending();
         }
     };
 
@@ -1132,14 +1422,17 @@ function CargueAes() {
         }
         try {
             const token = localStorage.getItem('token');
+            syncManualVerifyLocalState({ isOk: true, expedienteIds: [exp.expediente_id] });
             const res = await axios.post('/api/ades/mark-documents-cargado',
                 { expediente_ids: [exp.expediente_id] },
                 { headers: { Authorization: `Bearer ${token}` } }
             );
             alert(`✅ ${res.data?.message || 'Expediente marcado como Cargado correctamente en AES.'}`);
             fetchPending();
+            fetchVerifierDocuments(true);
         } catch (err) {
             alert('Error al marcar expediente: ' + (err.response?.data?.error || err.message));
+            fetchPending();
         }
     };
 
@@ -1150,14 +1443,17 @@ function CargueAes() {
         }
         try {
             const token = localStorage.getItem('token');
+            syncManualVerifyLocalState({ isOk: true, documentIds: [doc.id] });
             const res = await axios.post('/api/ades/mark-documents-cargado',
                 { document_ids: [doc.id] },
                 { headers: { Authorization: `Bearer ${token}` } }
             );
             alert(`✅ Documento marcado como Cargado en AES.`);
             fetchPending();
+            fetchVerifierDocuments(true);
         } catch (err) {
             alert('Error al marcar documento: ' + (err.response?.data?.error || err.message));
+            fetchPending();
         }
     };
 
@@ -1165,21 +1461,88 @@ function CargueAes() {
     const [verifierDocs, setVerifierDocs] = useState([]);
     const [verifierLoading, setVerifierLoading] = useState(false);
     const [verifierFilter, setVerifierFilter] = useState('PorRevisar'); // 'PorRevisar' | 'Todos' | 'VerificadosOK' | 'ConPendientes'
-    const [verifierDepFilter, setVerifierDepFilter] = useState('all');
+    const [verifierDepFilter, setVerifierDepFilter] = useState(scopedDepKey || 'all');
     const [verifierSearch, setVerifierSearch] = useState('');
     const [verifierExpandedExps, setVerifierExpandedExps] = useState([]);
     const [verifierSelectedDocs, setVerifierSelectedDocs] = useState([]);
     const [verifierPreviewDocIds, setVerifierPreviewDocIds] = useState([]);
     const [copiedExpCode, setCopiedExpCode] = useState(null);
     const [verifierToast, setVerifierToast] = useState(null);
+    const [autoRequeueMissing, setAutoRequeueMissing] = useState(true);
+    const [downloadingVerifyExcel, setDownloadingVerifyExcel] = useState(false);
+
+    const handleLaunchIndiceAudit = async ({ codes = null, scope = null, label = '' } = {}) => {
+        try {
+            if (scopedDepKey && (!myCreds.onbase_user || !myCreds.hasPassword)) {
+                setCredsError('Configure su Usuario y Contraseña de OnBase antes de usar el Bot Auditor.');
+                setCredsModalOpen(true);
+                return;
+            }
+            const token = localStorage.getItem('token');
+            const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+            const payload = {
+                autoRequeueMissing,
+                dependency: scopedDepKey || verifierDepFilter,
+                search: verifierSearch || ''
+            };
+            if (Array.isArray(codes) && codes.length > 0) {
+                payload.expedienteCodes = codes;
+            } else if (scope) {
+                payload.scope = scope;
+                payload.limit = 600;
+            }
+            setActiveMonitorBot('VERIFICADOR');
+            const res = await axios.post('/api/automation/verify-expedientes', payload, { headers: authHeaders });
+            if (res.data?.bots) {
+                setBotsStatus(prev => ({ ...prev, ...res.data.bots }));
+                setFrameTick(Date.now());
+            }
+            showVerifierNotice(res.data?.message || `🔍 Auditoría Índice Electrónico iniciada${label ? ` (${label})` : ''}`);
+            startStatusPolling();
+        } catch (err) {
+            if (err.response?.data?.code === 'ONBASE_CREDS_REQUIRED') {
+                setCredsError(err.response.data.error);
+                setCredsModalOpen(true);
+            }
+            alert('No se pudo iniciar la auditoría por Índice Electrónico: ' + (err.response?.data?.error || err.message));
+        }
+    };
+
+    const handleDownloadVerifyExcel = async () => {
+        setDownloadingVerifyExcel(true);
+        try {
+            const token = localStorage.getItem('token');
+            const params = new URLSearchParams();
+            if (verifierDepFilter && verifierDepFilter !== 'all') params.set('dependency', verifierDepFilter);
+            if (verifierFilter && verifierFilter !== 'Todos') params.set('filter', verifierFilter);
+            if (verifierSearch && verifierSearch.trim()) params.set('search', verifierSearch.trim());
+
+            const res = await axios.get(`/api/automation/verification-excel?${params.toString()}`, {
+                headers: token ? { Authorization: `Bearer ${token}` } : {},
+                responseType: 'blob'
+            });
+            const blobUrl = window.URL.createObjectURL(new Blob([res.data]));
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.setAttribute('download', `Conciliacion_Indice_Electronico_AES_${new Date().toISOString().slice(0, 10)}.xlsx`);
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.URL.revokeObjectURL(blobUrl);
+        } catch (err) {
+            alert('Error descargando Excel de conciliación: ' + (err.response?.data?.error || err.message));
+        } finally {
+            setDownloadingVerifyExcel(false);
+        }
+    };
 
     const showVerifierNotice = (msg) => {
         setVerifierToast(msg);
         setTimeout(() => setVerifierToast(null), 2600);
     };
 
-    const fetchVerifierDocuments = async () => {
-        setVerifierLoading(true);
+    const fetchVerifierDocuments = async (silent = false) => {
+        if (!silent) setVerifierLoading(true);
         try {
             const res = await axios.get('/api/ades/pending?status=Todos');
             const data = Array.isArray(res.data) ? res.data : [];
@@ -1187,7 +1550,7 @@ function CargueAes() {
         } catch (err) {
             console.error('Error cargando documentos del Verificador:', err);
         } finally {
-            setVerifierLoading(false);
+            if (!silent) setVerifierLoading(false);
         }
     };
 
@@ -1213,20 +1576,8 @@ function CargueAes() {
         try {
             const token = localStorage.getItem('token');
             const isOk = action === 'ok';
-            // Actualización optimista inmediata en ambas tablas (Verificador y Gestión de Cargue)
-            const applyLocalUpdate = (list) => list.map(d => {
-                const hit = (documentIds.length > 0 && documentIds.includes(d.id)) ||
-                            (expedienteIds.length > 0 && expedienteIds.includes(d.expediente_id));
-                if (!hit) return d;
-                return {
-                    ...d,
-                    status: isOk ? 'Cargado' : 'Pendiente',
-                    onbase_verified: isOk ? 2 : 0,
-                    onbase_verify_stage: isOk ? 'Verificado Manualmente OK ✅' : null
-                };
-            });
-            setVerifierDocs(prev => applyLocalUpdate(prev));
-            setDocuments(prev => applyLocalUpdate(prev));
+            // Actualización optimista inmediata en ambas tablas (Verificador, Gestión de Cargue y snapshots en vivo)
+            syncManualVerifyLocalState({ isOk, documentIds, expedienteIds });
 
             await axios.post(
                 '/api/ades/manual-verify',
@@ -1243,8 +1594,10 @@ function CargueAes() {
                     : `↩️ Devuelto a Pendiente para cargue${label ? `: ${label}` : ''}`
             );
             fetchPending();
+            fetchVerifierDocuments(true);
         } catch (err) {
             alert('Error al actualizar estado de verificación: ' + (err.response?.data?.error || err.message));
+            fetchPending();
             fetchVerifierDocuments();
         }
     };
@@ -1730,6 +2083,14 @@ function CargueAes() {
         e.target.value = null;
     };
 
+    if (!isAdmin && hasModuleAccess === null) {
+        return (
+            <div style={{ padding: '60px', textAlign: 'center', color: '#475569', fontWeight: '600' }}>
+                Verificando permisos de Cargue AES...
+            </div>
+        );
+    }
+
     if (!isAuthorized) {
         return (
             <div style={{ padding: '40px', maxWidth: '600px', margin: '80px auto', textAlign: 'center', background: '#fff', borderRadius: '16px', boxShadow: '0 10px 25px rgba(0,0,0,0.05)', border: '1px solid #ffebee' }}>
@@ -1738,7 +2099,7 @@ function CargueAes() {
                 </div>
                 <h1 style={{ fontSize: '24px', fontWeight: 'bold', color: '#b71c1c', margin: '0 0 12px 0' }}>Acceso Restringido</h1>
                 <p style={{ fontSize: '15px', color: '#555', lineHeight: '1.6', margin: '0 0 24px 0' }}>
-                    Esta sección y la ejecución del <strong>Cargue AES (OnBase)</strong> están reservadas exclusivamente para Administradores y Superusuarios del sistema.
+                    Esta sección y la ejecución del <strong>Cargue AES (OnBase)</strong> requieren permiso habilitado por el Administrador del sistema.
                 </p>
                 <div style={{ fontSize: '13px', color: '#888', borderTop: '1px solid #eee', paddingTop: '16px' }}>
                     Si considera que esto es un error, por favor comuníquese con el Administrador de TI.
@@ -1797,8 +2158,8 @@ function CargueAes() {
                 expediente_metadata: doc.expediente_metadata || {},
                 has_first_three_typologies: doc.has_first_three_typologies ?? true,
                 dependency_name: doc.dependency_name || 'Subdirección de Centro',
-                dependency_code: doc.dependency_code || (doc.subserie && doc.subserie.includes('9224.4') ? '9224.4' : (doc.subserie && doc.subserie.includes('9224.2') ? '9224.2' : '9224')),
-                target_onbase_user: doc.target_onbase_user || (doc.subserie && doc.subserie.includes('9224.4') ? (orgUsers['9224.4'] || 'EDHERNANDEZM') : (doc.subserie && doc.subserie.includes('9224.2') ? (orgUsers['9224.2'] || 'luepitar') : (orgUsers['9224'] || 'TVILLAMIZARJ'))),
+                dependency_code: doc.dependency_code || getDocBotKey(doc),
+                target_onbase_user: doc.target_onbase_user || getDepBadge(getDocBotKey(doc)).user,
                 documents: []
             };
             groupedExpedientes.push(expGroupMap[expId]);
@@ -1824,214 +2185,319 @@ function CargueAes() {
         return String(a.expediente_code || '').localeCompare(String(b.expediente_code || ''), undefined, { numeric: true });
     });
 
+    const anyBotRunning = Object.values(botsStatus || {}).some(b => b?.running);
+
+    const selectedPendingDocsList = documents.filter(d => selectedDocsSet.has(d.id) && d.status === 'Pendiente');
+    const sharedBotCards = isAdmin ? [
+        { key: '9224', icon: '🏢', title: 'Bot 1 · Subdirección', code: '9224', user: orgUsers['9224'] || 'TVILLAMIZARJ', count: selectedPendingDocsList.filter(d => getDocBotKey(d) === '9224').length, bg: '#EFF6FF', border: '#93C5FD', color: '#003893', isVerifier: false },
+        { key: '9224.4', icon: '🎓', title: 'Bot 2 · Formación', code: '9224.4', user: orgUsers['9224.4'] || 'EDHERNANDEZM', count: selectedPendingDocsList.filter(d => getDocBotKey(d) === '9224.4').length, bg: '#EFF6FF', border: '#93C5FD', color: '#0C2146', isVerifier: false },
+        { key: '9224.2', icon: '📚', title: 'Bot 3 · Adm. Educativa', code: '9224.2', user: orgUsers['9224.2'] || 'luepitar', count: selectedPendingDocsList.filter(d => getDocBotKey(d) === '9224.2').length, bg: '#EFF6FF', border: '#93C5FD', color: '#0C2146', isVerifier: false },
+        ...(dependencyFilter === '681040' || documents.some(d => getDocBotKey(d) === '681040')
+            ? [{ key: '681040', icon: '🏛️', title: 'Bot 5 · Rel. Corporativas', code: '681040', user: orgUsers['681040'] || 'Sin configurar', count: selectedPendingDocsList.filter(d => getDocBotKey(d) === '681040').length, bg: '#EFF6FF', border: '#93C5FD', color: '#003893', isVerifier: false }]
+            : [])
+    ] : [
+        { key: '681040', icon: '🏛️', title: 'Bot 5 · Relaciones Corporativas', code: '681040', user: myCreds.onbase_user || orgUsers['681040'] || 'Sin configurar', count: selectedPendingDocsList.filter(d => getDocBotKey(d) === '681040').length, bg: '#EFF6FF', border: '#93C5FD', color: '#003893', isVerifier: false }
+    ];
+
+    const liveMonitorSharedProps = {
+        isAdmin,
+        orgUsers,
+        myCreds,
+        botsStatus,
+        activeMonitorBot,
+        setActiveMonitorBot,
+        activeBotState,
+        liveFrame,
+        frameTick,
+        logs,
+        automationSteps,
+        currentStepIndex,
+        automationError,
+        automationLoading,
+        mosaicView,
+        setMosaicView,
+        handleImageClick,
+        clickPoint,
+        manualText,
+        setManualText,
+        sendManualText,
+        sendManualKey,
+        isInteracting,
+        handleUnlockBot,
+        unlockingBotKey,
+        killAutomation,
+        handleRunAutomation,
+        handleVerifyExpedientesOnBase,
+        verifyingExpCode,
+        handleSkipVerifierWait,
+        launchingBot,
+        botCards: sharedBotCards
+    };
+
     return (
-        <div className="cargue-ades-container" style={{ padding: '20px', width: '100%', maxWidth: '100%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-                <h1 style={{ margin: 0, color: '#2e7d32' }}>Cargue AES (OnBase)</h1>
-                <div className="tabs" style={{ display: 'flex', gap: '8px' }}>
+        <div className="cargue-ades-container" style={{ padding: 0, width: '100%', maxWidth: '100%', minWidth: 0 }}>
+            <div className="module-hero">
+                <div className="module-hero-inner">
+                    <div style={{ minWidth: 0 }}>
+                        <h1 className="aes-page-title" style={{ margin: 0, color: '#FFFFFF', fontSize: '22px', fontWeight: 800, letterSpacing: '-0.01em' }}>
+                            {scopedDepKey ? 'Cargue AES · Relaciones Corporativas' : 'Cargue AES (OnBase)'}
+                        </h1>
+                        <p style={{ margin: '4px 0 0', color: 'rgba(226, 232, 240, 0.88)', fontSize: '12.5px' }}>
+                            Automatización multi-bot, auditoría SGDEA por huella MD5 y control de cargue
+                        </p>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        {!isAdmin && (
+                            <button
+                                type="button"
+                                onClick={() => { setCredsError(''); setCredsModalOpen(true); }}
+                                style={{
+                                    display: 'inline-flex', alignItems: 'center', gap: '7px',
+                                    padding: '8px 13px', borderRadius: '8px',
+                                    border: (myCreds.onbase_user && myCreds.hasPassword) ? '1px solid rgba(255,255,255,0.28)' : '2px solid #F59E0B',
+                                    backgroundColor: (myCreds.onbase_user && myCreds.hasPassword) ? 'rgba(255,255,255,0.14)' : '#FEF3C7',
+                                    color: (myCreds.onbase_user && myCreds.hasPassword) ? '#FFFFFF' : '#78350F',
+                                    fontWeight: 700, fontSize: '12px', cursor: 'pointer'
+                                }}
+                            >
+                                <Key size={14} />
+                                {(myCreds.onbase_user && myCreds.hasPassword)
+                                    ? `OnBase: ${myCreds.onbase_user}`
+                                    : 'Configurar Credenciales OnBase'}
+                            </button>
+                        )}
+                        {activeTab === 'cargue' && (
+                            <div className="ca-view-switcher" role="group" aria-label="Modo de vista Cargue AES">
+                                <button
+                                    type="button"
+                                    className={`ca-view-btn ${layoutMode === 'split' ? 'active' : ''}`}
+                                    onClick={() => { setLayoutMode('split'); setShowLiveMonitor(true); }}
+                                    title="Ver tabla de expedientes junto al monitor en vivo"
+                                >
+                                    <Columns2 size={14} /> Tabla + Monitor
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`ca-view-btn ${layoutMode === 'live' ? 'active' : ''}`}
+                                    onClick={() => { setLayoutMode('live'); setShowLiveMonitor(true); }}
+                                    title="Abrir Sala de Control en pantalla grande para ver trabajar al Bot"
+                                >
+                                    <Tv size={14} /> Ver Bot en Vivo
+                                    {anyBotRunning && (
+                                        <span className="ca-live-badge">
+                                            <span className="ca-live-dot solid-white" /> EN VIVO
+                                        </span>
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`ca-view-btn ${layoutMode === 'table' ? 'active' : ''}`}
+                                    onClick={() => { setLayoutMode('table'); setShowLiveMonitor(false); }}
+                                    title="Ocultar monitor y ampliar tabla a ancho completo"
+                                >
+                                    <Table2 size={14} /> Solo Tabla
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+                <div className="tricolor-bar" />
+            </div>
+
+            <div className="aes-header-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px', borderBottom: '1px solid #E2E8F0' }}>
+                <div className="tabs aes-main-tabs" style={{ display: 'flex', gap: '6px' }}>
                     <button
+                        type="button"
                         onClick={() => setActiveTab('cargue')}
-                        style={{ padding: '10px 20px', borderRadius: '8px 8px 0 0', border: 'none', background: activeTab === 'cargue' ? '#fff' : '#e0e0e0', color: activeTab === 'cargue' ? '#1b5e20' : '#444', fontWeight: 'bold', cursor: 'pointer', borderBottom: activeTab === 'cargue' ? '3px solid #2e7d32' : 'none' }}
+                        style={{ padding: '9px 18px', borderRadius: '8px 8px 0 0', border: 'none', background: activeTab === 'cargue' ? '#FFFFFF' : 'transparent', color: activeTab === 'cargue' ? '#003893' : '#64748B', fontWeight: activeTab === 'cargue' ? 700 : 600, fontSize: '12.5px', cursor: 'pointer', borderBottom: activeTab === 'cargue' ? '2px solid #003893' : '2px solid transparent', marginBottom: -1 }}
                     >
-                        🚀 Gestión de Cargue
+                        Gestión de Cargue
                     </button>
                     <button
+                        type="button"
                         onClick={() => setActiveTab('verificador')}
-                        style={{ padding: '10px 22px', borderRadius: '8px 8px 0 0', border: 'none', background: activeTab === 'verificador' ? '#e8f5e9' : '#e0e0e0', color: activeTab === 'verificador' ? '#1b5e20' : '#333', fontWeight: 'bold', cursor: 'pointer', borderBottom: activeTab === 'verificador' ? '3px solid #2e7d32' : 'none', display: 'flex', alignItems: 'center', gap: '6px' }}
+                        style={{ padding: '9px 18px', borderRadius: '8px 8px 0 0', border: 'none', background: activeTab === 'verificador' ? '#FFFFFF' : 'transparent', color: activeTab === 'verificador' ? '#003893' : '#64748B', fontWeight: activeTab === 'verificador' ? 700 : 600, fontSize: '12.5px', cursor: 'pointer', borderBottom: activeTab === 'verificador' ? '2px solid #003893' : '2px solid transparent', marginBottom: -1 }}
                     >
-                        ✅ Verificador
+                        Verificador
                     </button>
                     <button
+                        type="button"
                         onClick={() => setActiveTab('confirmaciones')}
-                        style={{ padding: '10px 20px', borderRadius: '8px 8px 0 0', border: 'none', background: activeTab === 'confirmaciones' ? '#eff6ff' : '#e0e0e0', color: activeTab === 'confirmaciones' ? '#00324d' : '#333', fontWeight: 'bold', cursor: 'pointer', borderBottom: activeTab === 'confirmaciones' ? '3px solid #00324d' : 'none', display: 'flex', alignItems: 'center', gap: '6px' }}
+                        style={{ padding: '9px 18px', borderRadius: '8px 8px 0 0', border: 'none', background: activeTab === 'confirmaciones' ? '#FFFFFF' : 'transparent', color: activeTab === 'confirmaciones' ? '#003893' : '#64748B', fontWeight: activeTab === 'confirmaciones' ? 700 : 600, fontSize: '12.5px', cursor: 'pointer', borderBottom: activeTab === 'confirmaciones' ? '2px solid #003893' : '2px solid transparent', marginBottom: -1 }}
                     >
-                        🕒 Registro Confirmación (Hora Exacta)
+                        Confirmación
                     </button>
                     <button
+                        type="button"
                         onClick={() => setActiveTab('creacion')}
-                        style={{ padding: '10px 20px', borderRadius: '8px 8px 0 0', border: 'none', background: activeTab === 'creacion' ? '#fff' : '#e0e0e0', color: activeTab === 'creacion' ? '#1b5e20' : '#444', fontWeight: 'bold', cursor: 'pointer', borderBottom: activeTab === 'creacion' ? '3px solid #2e7d32' : 'none' }}
+                        style={{ padding: '9px 18px', borderRadius: '8px 8px 0 0', border: 'none', background: activeTab === 'creacion' ? '#FFFFFF' : 'transparent', color: activeTab === 'creacion' ? '#003893' : '#64748B', fontWeight: activeTab === 'creacion' ? 700 : 600, fontSize: '12.5px', cursor: 'pointer', borderBottom: activeTab === 'creacion' ? '2px solid #003893' : '2px solid transparent', marginBottom: -1 }}
                     >
-                        📁 Creación de Expedientes
+                        Creación Exp.
                     </button>
                 </div>
             </div>
 
+            {!isAdmin && myCreds.loaded && (!myCreds.onbase_user || !myCreds.hasPassword) && (
+                <div style={{
+                    marginBottom: '14px',
+                    padding: '12px 16px',
+                    borderRadius: '10px',
+                    backgroundColor: '#fffbeb',
+                    border: '1.5px solid #f59e0b',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '10px'
+                }}>
+                    <div style={{ fontSize: '13px', color: '#78350f' }}>
+                        <strong>🔐 Credenciales OnBase requeridas:</strong> Tu robot (<strong>Bot 5 · Relaciones Corporativas</strong>) es completamente independiente. Ingresa tu usuario y contraseña de OnBase para iniciar cargues y auditorías.
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => { setCredsError(''); setCredsModalOpen(true); }}
+                        style={{ padding: '8px 14px', borderRadius: '8px', border: 'none', backgroundColor: '#d97706', color: '#fff', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer' }}
+                    >
+                        Configurar Ahora
+                    </button>
+                </div>
+            )}
+
+            {activeTab === 'cargue' && (
+                <div className="aes-mobile-pane-switch">
+                    <button
+                        type="button"
+                        onClick={() => setMobileCarguePane('cola')}
+                        className={`aes-mobile-pane-btn ${mobileCarguePane === 'cola' ? 'active' : ''}`}
+                    >
+                        📋 Cola y Bots ({filteredDocs.length})
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => { setShowLiveMonitor(true); setMobileCarguePane('monitor'); }}
+                        className={`aes-mobile-pane-btn ${mobileCarguePane === 'monitor' ? 'active' : ''}`}
+                    >
+                        {isAdmin ? 'Monitor en Vivo (4 Bots)' : 'Monitor en Vivo (Mi Robot)'}
+                    </button>
+                </div>
+            )}
+
             {activeTab === 'cargue' ? (
-                <div className="workspace" style={{ display: 'flex', gap: '15px', width: '100%' }}>
-                    <div style={{ flex: '1' }}>
-                        <div className="card" style={{ padding: '15px', backgroundColor: '#fff', borderRadius: '12px', boxShadow: '0 4px 15px rgba(0,0,0,0.05)', width: '100%' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', gap: '10px' }}>
-                                <div style={{ position: 'relative', flex: 1 }}>
-                                    <Search style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#666' }} size={20} />
-                                    <input
-                                        type="text"
-                                        placeholder="Busque por cualquier dato: Nombre, # Identificación (72025...), Caja, Expediente..."
-                                        value={searchTerm}
-                                        onChange={e => setSearchTerm(e.target.value)}
-                                        style={{ width: '100%', padding: '12px 12px 12px 45px', borderRadius: '8px', border: '2px solid #39a900', outline: 'none', fontSize: '15px', fontWeight: '500' }}
-                                    />
-                                </div>
-                                <div style={{ display: 'flex', gap: '5px', background: '#f0f0f0', padding: '5px', borderRadius: '8px' }}>
-                                    {[
-                                        { id: 'SinCódigo', label: 'Sin Código' },
-                                        { id: 'Pendiente', label: 'Pendientes (Con Código)' },
-                                        { id: 'Cargado', label: 'Cargados' },
-                                        { id: 'Todos', label: 'Todos' }
-                                    ].map(tab => (
-                                        <button
-                                            key={tab.id}
-                                            onClick={() => setStatusFilter(tab.id)}
-                                            style={{
-                                                padding: '6px 14px',
-                                                border: 'none',
-                                                background: statusFilter === tab.id ? '#2e7d32' : 'transparent',
-                                                color: statusFilter === tab.id ? '#fff' : '#444',
-                                                borderRadius: '6px',
-                                                fontSize: '12px',
-                                                fontWeight: 'bold',
-                                                cursor: 'pointer',
-                                                transition: 'all 0.2s'
-                                            }}
-                                        >
-                                            {tab.label}
-                                        </button>
-                                    ))}
-                                </div>
-                                <button
-                                    onClick={fetchPending}
-                                    className="btn btn-secondary"
-                                    style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 20px', whiteSpace: 'nowrap' }}
-                                    disabled={loading}
-                                >
-                                    <RefreshCw size={18} className={loading ? 'spin' : ''} /> Actualizar Datos
-                                </button>
-                            </div>
-
-                            {/* Barra de Filtro por Dependencia Institucional */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '15px', padding: '10px 14px', backgroundColor: '#f9fbf9', borderRadius: '10px', border: '1px solid #e0ede0', flexWrap: 'wrap' }}>
-                                <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#2e7d32', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                                    🏛️ Dependencia TRD:
-                                </span>
-                                {[
-                                    { id: 'all', label: 'Todas las Dependencias', count: documents.length, color: '#37474f', bg: '#eceff1' },
-                                    { id: '9224', label: `🏢 Subdirección (9224) • ${orgUsers['9224'] || 'TVILLAMIZARJ'}`, count: documents.filter(d => d.dependency_code === '9224' || (!d.dependency_code && (!d.subserie || !d.subserie.includes('9224.')))).length, color: '#0d47a1', bg: '#e3f2fd' },
-                                    { id: '9224.4', label: `🎓 Formación Profesional (9224.4) • ${orgUsers['9224.4'] || 'EDHERNANDEZM'}`, count: documents.filter(d => d.dependency_code === '9224.4' || (d.subserie && d.subserie.includes('9224.4'))).length, color: '#1b5e20', bg: '#e8f5e9' },
-                                    { id: '9224.2', label: `📚 Adm. Educativa (9224.2) • ${orgUsers['9224.2'] || 'luepitar'}`, count: documents.filter(d => d.dependency_code === '9224.2' || (d.subserie && d.subserie.includes('9224.2'))).length, color: '#4a148c', bg: '#f3e5f5' }
-                                ].map(dep => {
-                                    const isSelected = dependencyFilter === dep.id;
-                                    return (
-                                        <button
-                                            key={dep.id}
-                                            onClick={() => setDependencyFilter(dep.id)}
-                                            style={{
-                                                padding: '6px 12px',
-                                                borderRadius: '20px',
-                                                border: isSelected ? `2px solid ${dep.color}` : '1px solid #d0d7de',
-                                                backgroundColor: isSelected ? dep.bg : '#ffffff',
-                                                color: isSelected ? dep.color : '#555',
-                                                fontWeight: isSelected ? 'bold' : '500',
-                                                fontSize: '12px',
-                                                cursor: 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: '6px',
-                                                boxShadow: isSelected ? '0 2px 4px rgba(0,0,0,0.08)' : 'none',
-                                                transition: 'all 0.15s ease-in-out'
-                                            }}
-                                        >
-                                            <span>{dep.label}</span>
-                                            <span style={{
-                                                padding: '1px 7px',
-                                                borderRadius: '10px',
-                                                fontSize: '10px',
-                                                fontWeight: 'bold',
-                                                backgroundColor: isSelected ? dep.color : '#e0e0e0',
-                                                color: isSelected ? '#fff' : '#555'
-                                            }}>
-                                                {dep.count}
-                                            </span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-
-                            {/* Barra de Subcategorías por Subserie Documental TRD (Ordenado por Oleadas de Tipología + Espera 3m Pre-Verificación) */}
-                            {subseriesSummaryList.length > 0 && (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '15px', padding: '10px 14px', backgroundColor: '#f1f8e9', borderRadius: '10px', border: '1px solid #c5e1a5' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                                        <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#1b5e20', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                            🗂️ Subcategorías por Subserie Documental TRD ({subseriesSummaryList.length}):
-                                        </span>
-                                        <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#00695c', backgroundColor: '#e0f2f1', padding: '3px 10px', borderRadius: '12px', border: '1px solid #80cbc4' }}>
-                                            🌊 Cargue Continuo por Oleadas de Tipología (Sin pausas automáticas · Revisión en pestaña "✅ Verificador")
-                                        </span>
+                layoutMode === 'live' ? (
+                    <CargueAesLiveMonitor
+                        mode="studio"
+                        {...liveMonitorSharedProps}
+                    />
+                ) : (
+                <div className="workspace aes-workspace" style={{ display: 'flex', gap: '15px', width: '100%', alignItems: 'flex-start' }}>
+                    <div className={`aes-left-col ${mobileCarguePane === 'monitor' ? 'aes-mobile-hidden' : ''}`} style={{ flex: '1', minWidth: 0 }}>
+                        <div className="card" style={{ padding: '14px', backgroundColor: '#fff', borderRadius: '12px', boxShadow: '0 4px 15px rgba(12,33,70,0.06)', border: '1px solid #E2E8F0', width: '100%' }}>
+                            {/* Barra compacta de filtros en 2 líneas (Opción 1: Tabla visible de inmediato) */}
+                            <div className="ca-filter-panel">
+                                <div className="ca-filter-row1">
+                                    <div className="ca-search-box">
+                                        <Search className="ca-search-icon" size={16} />
+                                        <input
+                                            type="text"
+                                            className="ca-search-input"
+                                            placeholder="Buscar por Nombre, ID, Caja, Expediente..."
+                                            value={searchTerm}
+                                            onChange={e => setSearchTerm(e.target.value)}
+                                        />
                                     </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', maxHeight: '115px', overflowY: 'auto', paddingRight: '4px' }}>
-                                        <button
-                                            type="button"
-                                            onClick={() => setSubserieFilter('all')}
-                                            style={{
-                                                padding: '5px 11px',
-                                                borderRadius: '16px',
-                                                border: subserieFilter === 'all' ? '2px solid #2e7d32' : '1px solid #c8e6c9',
-                                                backgroundColor: subserieFilter === 'all' ? '#2e7d32' : '#ffffff',
-                                                color: subserieFilter === 'all' ? '#ffffff' : '#2e7d32',
-                                                fontWeight: 'bold',
-                                                fontSize: '11px',
-                                                cursor: 'pointer'
-                                            }}
-                                        >
-                                            Todas las Subseries ({depFilteredDocs.length} docs)
-                                        </button>
-                                        {subseriesSummaryList.map(subItem => {
-                                            const isSubSelected = subserieFilter === subItem.code;
-                                            return (
-                                                <button
-                                                    type="button"
-                                                    key={subItem.code}
-                                                    onClick={() => setSubserieFilter(isSubSelected ? 'all' : subItem.code)}
-                                                    title={`${subItem.code} — ${subItem.name} (${subItem.expIds.size} expediente(s), ${subItem.docCount} documento(s))`}
-                                                    style={{
-                                                        padding: '5px 10px',
-                                                        borderRadius: '16px',
-                                                        border: isSubSelected ? '2px solid #1b5e20' : '1px solid #c5e1a5',
-                                                        backgroundColor: isSubSelected ? '#c8e6c9' : '#ffffff',
-                                                        color: isSubSelected ? '#1b5e20' : '#33691e',
-                                                        fontWeight: isSubSelected ? 'bold' : '600',
-                                                        fontSize: '11px',
-                                                        cursor: 'pointer',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        gap: '5px'
-                                                    }}
-                                                >
-                                                    <span>📁 {subItem.code}</span>
-                                                    {subItem.name && (
-                                                        <span style={{ maxWidth: '170px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 'normal', opacity: 0.9 }}>
-                                                            · {subItem.name}
+                                    <div className="ca-status-pills">
+                                        {[
+                                            { id: 'SinCódigo', label: 'Sin Código' },
+                                            { id: 'Pendiente', label: 'Pendientes (Con Código)' },
+                                            { id: 'Cargado', label: 'Cargados' },
+                                            { id: 'Todos', label: 'Todos' }
+                                        ].map(tab => (
+                                            <button
+                                                key={tab.id}
+                                                type="button"
+                                                className={`ca-status-pill ${statusFilter === tab.id ? 'active' : ''}`}
+                                                onClick={() => setStatusFilter(tab.id)}
+                                            >
+                                                {tab.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={fetchPending}
+                                        className="ca-refresh-btn"
+                                        disabled={loading}
+                                        title="Actualizar lista de expedientes"
+                                    >
+                                        <RefreshCw size={14} className={loading ? 'spin' : ''} /> Actualizar
+                                    </button>
+                                </div>
+
+                                <div className="ca-filter-row2">
+                                    <select
+                                        className="ca-dep-select"
+                                        value={dependencyFilter}
+                                        onChange={e => { setDependencyFilter(e.target.value); setSubserieFilter('all'); }}
+                                        aria-label="Filtrar por dependencia TRD"
+                                    >
+                                        {isAdmin ? (
+                                            <>
+                                                <option value="all">Dependencia: Todas ({documents.length})</option>
+                                                <option value="9224">Subdirección 9224 · {orgUsers['9224'] || 'TVILLAMIZARJ'} ({documents.filter(d => getDocBotKey(d) === '9224').length})</option>
+                                                <option value="9224.4">Formación 9224.4 · {orgUsers['9224.4'] || 'EDHERNANDEZM'} ({documents.filter(d => getDocBotKey(d) === '9224.4').length})</option>
+                                                <option value="9224.2">Adm. Educativa 9224.2 · {orgUsers['9224.2'] || 'luepitar'} ({documents.filter(d => getDocBotKey(d) === '9224.2').length})</option>
+                                                {documents.some(d => getDocBotKey(d) === '681040') && (
+                                                    <option value="681040">Rel. Corporativas 681040 · {orgUsers['681040'] || 'Sin configurar'} ({documents.filter(d => getDocBotKey(d) === '681040').length})</option>
+                                                )}
+                                            </>
+                                        ) : (
+                                            <option value={scopedDepKey || '681040'}>
+                                                Rel. Corporativas 681040 · {myCreds.onbase_user || orgUsers['681040'] || 'Sin configurar'} ({documents.length})
+                                            </option>
+                                        )}
+                                    </select>
+
+                                    {subseriesSummaryList.length > 0 && (
+                                        <div className="ca-subserie-chips" role="group" aria-label="Filtrar por subserie TRD">
+                                            <button
+                                                type="button"
+                                                className={`ca-sub-chip ${subserieFilter === 'all' ? 'active' : ''}`}
+                                                onClick={() => setSubserieFilter('all')}
+                                            >
+                                                Todas
+                                                <span className="ca-sub-chip-count">{depFilteredDocs.length}</span>
+                                            </button>
+                                            {subseriesSummaryList.map(subItem => {
+                                                const isSubSelected = subserieFilter === subItem.code;
+                                                return (
+                                                    <button
+                                                        type="button"
+                                                        key={subItem.code}
+                                                        className={`ca-sub-chip ${isSubSelected ? 'active' : ''}`}
+                                                        onClick={() => setSubserieFilter(isSubSelected ? 'all' : subItem.code)}
+                                                        title={`${subItem.code} — ${subItem.name} (${subItem.expIds.size} expediente(s), ${subItem.docCount} documento(s))`}
+                                                    >
+                                                        <span>{subItem.code}</span>
+                                                        {subItem.name && (
+                                                            <span style={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500, opacity: 0.9 }}>
+                                                                · {subItem.name}
+                                                            </span>
+                                                        )}
+                                                        <span className="ca-sub-chip-count">
+                                                            {subItem.expIds.size} exp / {subItem.docCount} docs
                                                         </span>
-                                                    )}
-                                                    <span style={{
-                                                        padding: '1px 6px',
-                                                        borderRadius: '10px',
-                                                        fontSize: '10px',
-                                                        fontWeight: 'bold',
-                                                        backgroundColor: isSubSelected ? '#1b5e20' : '#e8f5e9',
-                                                        color: isSubSelected ? '#fff' : '#1b5e20'
-                                                    }}>
-                                                        {subItem.expIds.size} exp / {subItem.docCount} docs
-                                                    </span>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
                                 </div>
-                            )}
+                            </div>
 
                             <div style={{ overflowX: 'auto' }}>
                                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
                                     <thead>
-                                        <tr style={{ backgroundColor: '#e8f5e9', textAlign: 'left', borderBottom: '2px solid #2e7d32' }}>
+                                        <tr style={{ backgroundColor: '#EFF6FF', textAlign: 'left', borderBottom: '2px solid #0C2146' }}>
                                             <th style={{ padding: '12px', width: '70px', textAlign: 'center' }}>
                                                 <input
                                                     type="checkbox"
@@ -2081,7 +2547,7 @@ function CargueAes() {
                                                 <Fragment key={exp.expediente_id || Math.random()}>
                                                     {/* Cabecera de Subcategoría por Subserie Documental TRD */}
                                                     {isFirstOfSubserie && (
-                                                        <tr style={{ backgroundColor: '#e8f5e9', borderTop: '2px solid #2e7d32', borderBottom: '1px solid #a5d6a7' }}>
+                                                        <tr style={{ backgroundColor: '#EFF6FF', borderTop: '2px solid #0C2146', borderBottom: '1px solid #93C5FD' }}>
                                                             <td colSpan="7" style={{ padding: '8px 14px' }}>
                                                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                                                                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -2093,15 +2559,15 @@ function CargueAes() {
                                                                             title="Seleccionar todos los expedientes pendientes de esta Subserie Documental"
                                                                             style={{ transform: 'scale(1.2)', cursor: subseriePendingDocIds.length === 0 ? 'not-allowed' : 'pointer' }}
                                                                         />
-                                                                        <span style={{ fontWeight: 'bold', fontSize: '13px', color: '#1b5e20' }}>
+                                                                        <span style={{ fontWeight: 'bold', fontSize: '13px', color: '#0C2146' }}>
                                                                             🗂️ SUBSERIE DOCUMENTAL: {currentSubKey} {exp.subserie_name ? `— ${exp.subserie_name}` : ''}
                                                                         </span>
-                                                                        <span style={{ fontSize: '11px', fontWeight: 'bold', backgroundColor: '#ffffff', color: '#2e7d32', padding: '2px 9px', borderRadius: '12px', border: '1px solid #81c784' }}>
-                                                                            📁 {subserieExps.length} expediente(s) · 🌊 {maxWavesInSub} oleada(s) de tipología
+                                                                        <span style={{ fontSize: '11px', fontWeight: 'bold', backgroundColor: '#ffffff', color: '#0C2146', padding: '2px 9px', borderRadius: '12px', border: '1px solid #93C5FD' }}>
+                                                                            {subserieExps.length} expediente(s) · {maxWavesInSub} oleada(s)
                                                                         </span>
                                                                     </div>
-                                                                    <span style={{ fontSize: '11px', color: '#004d40', fontWeight: '600' }}>
-                                                                        🔄 Orden continuo: Tipología #1 en los {subserieExps.length} exp. ➡️ Tipología #2 ➡️ Tipología #3... (Revisión en pestaña Verificador)
+                                                                    <span style={{ fontSize: '11px', color: '#003893', fontWeight: '600' }}>
+                                                                        Orden continuo por tipología · Revisión en Verificador
                                                                     </span>
                                                                 </div>
                                                             </td>
@@ -2109,8 +2575,8 @@ function CargueAes() {
                                                     )}
                                                     {/* Parent Row */}
                                                     <tr style={{ 
-                                                        borderTop: '1px solid #c8e6c9', 
-                                                        backgroundColor: isAllSelected ? '#f1f8e9' : isExpanded ? '#f9fbe7' : 'transparent',
+                                                        borderTop: '1px solid #E2E8F0', 
+                                                        backgroundColor: isAllSelected ? '#EFF6FF' : isExpanded ? '#F8FAFC' : 'transparent',
                                                         transition: 'background-color 0.2s'
                                                     }}>
                                                         <td style={{ padding: '12px', textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
@@ -2126,7 +2592,7 @@ function CargueAes() {
                                                             />
                                                             <button
                                                                 onClick={() => toggleExpediente(exp.expediente_id)}
-                                                                style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: '4px', color: '#2e7d32' }}
+                                                                style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: '4px', color: '#0C2146' }}
                                                                 title={isExpanded ? "Contraer" : "Expandir"}
                                                             >
                                                                 {isExpanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
@@ -2142,13 +2608,13 @@ function CargueAes() {
                                                                         setEditingCode(prev => ({ ...prev, [firstDocId]: val }));
                                                                     }}
                                                                     onBlur={() => saveExpedienteCode(firstDocId)}
-                                                                    style={{ width: '110px', padding: '6px', border: '2px solid #39a900', borderRadius: '6px', fontSize: '13px', fontWeight: 'bold', color: '#1b5e20', outline: 'none' }}
+                                                                    style={{ width: '110px', padding: '6px', border: '2px solid #003893', borderRadius: '6px', fontSize: '13px', fontWeight: 'bold', color: '#0C2146', outline: 'none' }}
                                                                     placeholder="Código"
                                                                 />
                                                             ) : '-'}
                                                         </td>
                                                         <td style={{ padding: '12px' }}>
-                                                            <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#1b5e20', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                            <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#0C2146', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                                                 <span>{exp.title}</span>
                                                                 {!exp.has_first_three_typologies && (
                                                                     <span style={{
@@ -2175,8 +2641,8 @@ function CargueAes() {
                                                             <span style={{ 
                                                                 padding: '4px 10px', 
                                                                 borderRadius: '12px', 
-                                                                backgroundColor: '#e0f2f1', 
-                                                                color: '#00695c',
+                                                                backgroundColor: '#EFF6FF', 
+                                                                color: '#003893',
                                                                 fontSize: '12px' 
                                                             }}>
                                                                 {exp.documents.length} documento(s)
@@ -2228,14 +2694,14 @@ function CargueAes() {
                                                                                 borderRadius: '10px',
                                                                                 fontSize: '11px',
                                                                                 fontWeight: 'bold',
-                                                                                backgroundColor: pendingDocs.length === 0 ? '#e8f5e9' : '#fff3e0',
-                                                                                color: pendingDocs.length === 0 ? '#2e7d32' : '#ef6c00',
-                                                                                border: `1px solid ${pendingDocs.length === 0 ? '#c8e6c9' : '#ffe0b2'}`
+                                                                                backgroundColor: pendingDocs.length === 0 ? '#EFF6FF' : '#fff3e0',
+                                                                                color: pendingDocs.length === 0 ? '#0C2146' : '#ef6c00',
+                                                                                border: `1px solid ${pendingDocs.length === 0 ? '#BFDBFE' : '#ffe0b2'}`
                                                                             }}>
                                                                                 {pendingDocs.length === 0 ? 'Cargado Local' : `${pendingDocs.length} pendiente(s)`}
                                                                             </span>
                                                                             {allVerified100 ? (
-                                                                                <span style={{ padding: '3px 8px', borderRadius: '10px', fontSize: '10px', fontWeight: 'bold', backgroundColor: '#e0f2f1', color: '#00695c', border: '1px solid #80cbc4' }} title="Verificado 100% en OnBase mediante Consulta Personalizada SGDEA Expediente">
+                                                                                <span style={{ padding: '3px 8px', borderRadius: '10px', fontSize: '10px', fontWeight: 'bold', backgroundColor: '#EFF6FF', color: '#003893', border: '1px solid #93C5FD' }} title="Verificado 100% en OnBase mediante Consulta Personalizada SGDEA Expediente">
                                                                                     🛡️ Verificado 100% OnBase ({verified100Count}/{exp.documents.length})
                                                                                 </span>
                                                                             ) : missingVerifiedCount > 0 ? (
@@ -2255,9 +2721,9 @@ function CargueAes() {
                                                                                 title="Abrir este expediente en la pestaña Verificador para revisar sus archivos y dar el OK"
                                                                                 style={{
                                                                                     padding: '5px 9px',
-                                                                                    background: '#e0f7fa',
-                                                                                    border: '1px solid #4dd0e1',
-                                                                                    color: '#006064',
+                                                                                    background: '#EFF6FF',
+                                                                                    border: '1px solid #93C5FD',
+                                                                                    color: '#003893',
                                                                                     borderRadius: '6px',
                                                                                     cursor: 'pointer',
                                                                                     fontSize: '11px',
@@ -2276,12 +2742,12 @@ function CargueAes() {
                                                                                     expedienteIds: [exp.expediente_id],
                                                                                     label: `Expediente ${exp.expediente_code || exp.title}`
                                                                                 })}
-                                                                                title="Dar OK a todos los documentos de este expediente (confirmar como Cargados)"
+                                                                                title={allVerified100 ? 'OK completo confirmado en AES' : 'Dar OK a todos los documentos de este expediente (confirmar como Cargados)'}
                                                                                 style={{ 
                                                                                     padding: '5px 10px', 
-                                                                                    background: '#2e7d32', 
-                                                                                    border: '1px solid #1b5e20', 
-                                                                                    color: '#fff',
+                                                                                    background: allVerified100 ? '#EFF6FF' : '#0C2146', 
+                                                                                    border: '1px solid #0C2146', 
+                                                                                    color: allVerified100 ? '#0C2146' : '#fff',
                                                                                     borderRadius: '6px', 
                                                                                     cursor: 'pointer', 
                                                                                     fontSize: '11px', 
@@ -2291,7 +2757,7 @@ function CargueAes() {
                                                                                     gap: '4px'
                                                                                 }}
                                                                             >
-                                                                                <CheckCircle size={13} /> Dar OK
+                                                                                <CheckCircle size={13} /> {allVerified100 ? 'OK Confirmado ✓' : 'Dar OK'}
                                                                             </button>
                                                                             <button
                                                                                 onClick={() => toggleExpediente(exp.expediente_id)}
@@ -2320,7 +2786,7 @@ function CargueAes() {
                                                     {/* Child Row (Expanded Documents List) */}
                                                     {isExpanded && (
                                                         <tr style={{ backgroundColor: '#fafafa' }}>
-                                                            <td colSpan="7" style={{ padding: '15px 15px 15px 50px', borderTop: '1px dashed #c8e6c9', borderBottom: '1px solid #e0e0e0' }}>
+                                                            <td colSpan="7" style={{ padding: '15px 15px 15px 50px', borderTop: '1px dashed #BFDBFE', borderBottom: '1px solid #e0e0e0' }}>
                                                                 <div style={{ 
                                                                     backgroundColor: '#fff', 
                                                                     borderRadius: '8px', 
@@ -2346,7 +2812,7 @@ function CargueAes() {
                                                                                 const isDupTyp = !!doc.is_duplicate_typology;
                                                                                 return (
                                                                                 <Fragment key={doc.id}>
-                                                                                <tr style={{ borderBottom: '1px solid #f0f0f0', backgroundColor: inlinePreviewDocIds.includes(doc.id) ? '#e3f2fd' : (selectedDocsSet.has(doc.id) ? '#f1f8e9' : (isDupTyp ? '#fff8e1' : 'transparent')) }}>
+                                                                                <tr style={{ borderBottom: '1px solid #E2E8F0', backgroundColor: inlinePreviewDocIds.includes(doc.id) ? '#DBEAFE' : (selectedDocsSet.has(doc.id) ? '#EFF6FF' : (isDupTyp ? '#FFFBEB' : 'transparent')) }}>
                                                                                     <td style={{ padding: '8px 12px', textAlign: 'center' }}>
                                                                                         <input
                                                                                             type="checkbox"
@@ -2367,7 +2833,7 @@ function CargueAes() {
                                                                                     </td>
                                                                                     <td style={{ padding: '8px 12px', color: '#555' }}>
                                                                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                                                                            <span style={{ padding: '1px 6px', borderRadius: '8px', fontSize: '10px', fontWeight: 'bold', backgroundColor: '#e0f2f1', color: '#00695c', border: '1px solid #80cbc4' }}>
+                                                                                            <span style={{ padding: '1px 6px', borderRadius: '8px', fontSize: '10px', fontWeight: 'bold', backgroundColor: '#EFF6FF', color: '#003893', border: '1px solid #93C5FD' }}>
                                                                                                 🌊 Oleada #{docIdx + 1}
                                                                                             </span>
                                                                                             <span>{doc.typology_name}</span>
@@ -2403,8 +2869,8 @@ function CargueAes() {
                                                                                                 ? liveVerification.documents.find(ld => Number(ld.id) === Number(doc.id))
                                                                                                 : null;
                                                                                             const isVerifyingNow = (liveDoc && liveDoc.verifyState === 'verificando') || (verifyingExpCode === exp.expediente_code && liveVerification?.status === 'VERIFICANDO' && !liveDoc);
-                                                                                            const isVerifiedOk = (liveDoc && liveDoc.verifyState === 'cargado') || Number(doc.onbase_verified) > 0;
-                                                                                            const isVerifiedMissing = (liveDoc && liveDoc.verifyState === 'no_cargado') || Number(doc.onbase_verified) === -1;
+                                                                                            const isVerifiedOk = (Number(doc.onbase_verified) === 2) || (Number(doc.onbase_verified) > 0 && !(liveDoc && liveDoc.verifyState === 'no_cargado')) || (liveDoc && liveDoc.verifyState === 'cargado');
+                                                                                            const isVerifiedMissing = !isVerifiedOk && (Number(doc.onbase_verified) === -1 || (!!botsStatus.VERIFICADOR?.running && liveDoc && liveDoc.verifyState === 'no_cargado'));
                                                                                             return (
                                                                                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
                                                                                                     <span style={{
@@ -2412,19 +2878,19 @@ function CargueAes() {
                                                                                                         borderRadius: '10px',
                                                                                                         fontSize: '11px',
                                                                                                         fontWeight: 'bold',
-                                                                                                        backgroundColor: (doc.status === 'Cargado' || isVerifiedOk) ? '#e8f5e9' : '#fff3e0',
-                                                                                                        color: (doc.status === 'Cargado' || isVerifiedOk) ? '#2e7d32' : '#ef6c00',
-                                                                                                        border: `1px solid ${(doc.status === 'Cargado' || isVerifiedOk) ? '#c8e6c9' : '#ffe0b2'}`
+                                                                                                        backgroundColor: (doc.status === 'Cargado' || isVerifiedOk) ? '#EFF6FF' : '#fff3e0',
+                                                                                                        color: (doc.status === 'Cargado' || isVerifiedOk) ? '#0C2146' : '#ef6c00',
+                                                                                                        border: `1px solid ${(doc.status === 'Cargado' || isVerifiedOk) ? '#BFDBFE' : '#ffe0b2'}`
                                                                                                     }}>
                                                                                                         {(doc.status === 'Cargado' || isVerifiedOk) ? 'Cargado' : doc.status}
                                                                                                     </span>
                                                                                                     {isVerifyingNow && (
-                                                                                                        <span style={{ fontSize: '10px', fontWeight: 'bold', color: '#006064', backgroundColor: '#e0f7fa', padding: '2px 7px', borderRadius: '8px', border: '1px solid #4dd0e1', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                                                                                            🔄 Verificando en OnBase...
+                                                                                                        <span style={{ fontSize: '10px', fontWeight: 'bold', color: '#003893', backgroundColor: '#DBEAFE', padding: '2px 7px', borderRadius: '8px', border: '1px solid #93C5FD', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                                                                            Verificando en OnBase...
                                                                                                         </span>
                                                                                                     )}
                                                                                                     {!isVerifyingNow && isVerifiedOk && (
-                                                                                                        <span title={liveDoc?.matchedRow || doc.onbase_verify_note || 'Confirmado en SGDEA Expediente'} style={{ fontSize: '10px', fontWeight: 'bold', color: '#00695c', backgroundColor: '#e0f2f1', padding: '2px 7px', borderRadius: '8px', border: '1px solid #80cbc4' }}>
+                                                                                                        <span title={liveDoc?.matchedRow || doc.onbase_verify_note || 'Confirmado en SGDEA Expediente'} style={{ fontSize: '10px', fontWeight: 'bold', color: '#003893', backgroundColor: '#EFF6FF', padding: '2px 7px', borderRadius: '8px', border: '1px solid #93C5FD' }}>
                                                                                                             ✅ SÍ CARGADO EN AES ({doc.onbase_verify_stage || 'OnBase OK'})
                                                                                                         </span>
                                                                                                     )}
@@ -2442,37 +2908,44 @@ function CargueAes() {
                                                                                             <button
                                                                                                 onClick={() => handleView(doc)}
                                                                                                 title="Visualizar Archivo"
-                                                                                                style={{ padding: '5px', background: inlinePreviewDocIds.includes(doc.id) ? '#2e7d32' : '#e8f5e9', border: '1px solid #2e7d32', borderRadius: '4px', color: inlinePreviewDocIds.includes(doc.id) ? '#fff' : '#2e7d32', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                                                                                                style={{ padding: '5px', background: inlinePreviewDocIds.includes(doc.id) ? '#0C2146' : '#EFF6FF', border: '1px solid #0C2146', borderRadius: '4px', color: inlinePreviewDocIds.includes(doc.id) ? '#fff' : '#0C2146', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
                                                                                             >
                                                                                                 <Eye size={13} />
                                                                                             </button>
                                                                                             {doc.status === 'Cargado' ? (
-                                                                                                <button
-                                                                                                    title="Revertir a Pendiente"
-                                                                                                    onClick={async () => {
-                                                                                                        if (!window.confirm(`¿Revertir "${doc.typology_name}" a estado Pendiente?`)) return;
-                                                                                                        try {
-                                                                                                            const token = localStorage.getItem('token');
-                                                                                                            await axios.post('/api/ades/update-status',
-                                                                                                                { id: doc.id, status: 'Pendiente', ades_id: null },
-                                                                                                                { headers: { Authorization: `Bearer ${token}` } }
-                                                                                                            );
-                                                                                                            alert(`✅ Documento "${doc.typology_name}" revertido a Pendiente.`);
-                                                                                                            fetchPending();
-                                                                                                        } catch (err) {
-                                                                                                            alert('Error al revertir: ' + (err.response?.data?.error || err.message));
-                                                                                                        }
-                                                                                                    }}
-                                                                                                    style={{ padding: '3px 8px', background: '#fff3e0', border: '1px solid #ffcc02', borderRadius: '4px', color: '#e65100', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '3px' }}
-                                                                                                >
-                                                                                                    <RefreshCw size={11} /> Revertir
-                                                                                                </button>
+                                                                                                <div style={{ display: 'flex', gap: '4px', alignItems: 'center', justifyContent: 'center' }}>
+                                                                                                    {Number(doc.onbase_verified) === 2 && (
+                                                                                                        <span style={{ padding: '3px 7px', background: '#EFF6FF', border: '1px solid #93C5FD', borderRadius: '4px', color: '#003893', fontSize: '10px', fontWeight: 'bold' }} title={doc.onbase_verify_stage || 'OK confirmado en AES'}>
+                                                                                                            OK
+                                                                                                        </span>
+                                                                                                    )}
+                                                                                                    <button
+                                                                                                        title="Revertir a Pendiente"
+                                                                                                        onClick={async () => {
+                                                                                                            if (!window.confirm(`¿Revertir "${doc.typology_name}" a estado Pendiente?`)) return;
+                                                                                                            try {
+                                                                                                                const token = localStorage.getItem('token');
+                                                                                                                await axios.post('/api/ades/update-status',
+                                                                                                                    { id: doc.id, status: 'Pendiente', ades_id: null },
+                                                                                                                    { headers: { Authorization: `Bearer ${token}` } }
+                                                                                                                );
+                                                                                                                alert(`✅ Documento "${doc.typology_name}" revertido a Pendiente.`);
+                                                                                                                fetchPending();
+                                                                                                            } catch (err) {
+                                                                                                                alert('Error al revertir: ' + (err.response?.data?.error || err.message));
+                                                                                                            }
+                                                                                                        }}
+                                                                                                        style={{ padding: '3px 8px', background: '#fff3e0', border: '1px solid #ffcc02', borderRadius: '4px', color: '#e65100', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '3px' }}
+                                                                                                    >
+                                                                                                        <RefreshCw size={11} /> Revertir
+                                                                                                    </button>
+                                                                                                </div>
                                                                                             ) : (
                                                                                                 <div style={{ display: 'flex', gap: '4px', justifyContent: 'center' }}>
                                                                                                     <button
                                                                                                         onClick={() => handleMarkSingleDocumentAsCargado(doc)}
                                                                                                         title="Marcar este documento como Cargado en AES (OnBase)"
-                                                                                                        style={{ padding: '3px 8px', background: '#e8f5e9', border: '1px solid #a5d6a7', borderRadius: '4px', color: '#1b5e20', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '3px' }}
+                                                                                                        style={{ padding: '3px 8px', background: '#EFF6FF', border: '1px solid #93C5FD', borderRadius: '4px', color: '#0C2146', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '3px' }}
                                                                                                     >
                                                                                                         <CheckCircle size={11} /> Cargado
                                                                                                     </button>
@@ -2494,10 +2967,10 @@ function CargueAes() {
                                                                                         <td colSpan="7" style={{ padding: '12px 16px' }}>
                                                                                             <div style={{ border: '1px solid #90caf9', borderRadius: '8px', overflow: 'hidden', backgroundColor: '#fff', boxShadow: '0 4px 12px rgba(25, 118, 210, 0.12)' }}>
                                                                                                 {/* Barra superior de Vista Previa y Edición Rápida de Tipología */}
-                                                                                                <div style={{ background: 'linear-gradient(90deg, #e3f2fd 0%, #f1f8e9 100%)', padding: '10px 14px', borderBottom: '1px solid #bbdefb', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                                                                                                <div style={{ background: 'linear-gradient(90deg, #EFF6FF 0%, #F8FAFC 100%)', padding: '10px 14px', borderBottom: '1px solid #BFDBFE', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
                                                                                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flex: 1 }}>
                                                                                                         <span style={{ fontWeight: 'bold', color: '#0d47a1', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                                                                                                            <Eye size={15} /> Vista Previa: <span style={{ color: '#1b5e20' }}>{doc.filename}</span>
+                                                                                                            <Eye size={15} /> Vista Previa: <span style={{ color: '#0C2146' }}>{doc.filename}</span>
                                                                                                         </span>
                                                                                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginLeft: '8px', flex: 1, minWidth: '320px' }}>
                                                                                                             <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#333' }}>Tipología TRD:</span>
@@ -2522,13 +2995,13 @@ function CargueAes() {
                                                                                                                 value={editingTypology[doc.id] !== undefined ? editingTypology[doc.id] : (doc.typology_name || '')}
                                                                                                                 onChange={(e) => setEditingTypology(prev => ({ ...prev, [doc.id]: e.target.value }))}
                                                                                                                 placeholder="Escriba o seleccione la tipología..."
-                                                                                                                style={{ flex: 1, minWidth: '200px', padding: '5px 8px', borderRadius: '5px', border: '1px solid #39a900', fontSize: '11px', fontWeight: 'bold', color: '#1b5e20', backgroundColor: '#fff' }}
+                                                                                                                style={{ flex: 1, minWidth: '200px', padding: '5px 8px', borderRadius: '5px', border: '1px solid #003893', fontSize: '11px', fontWeight: 'bold', color: '#0C2146', backgroundColor: '#fff' }}
                                                                                                             />
                                                                                                             <button
                                                                                                                 onClick={() => saveDocTypology(doc.id)}
                                                                                                                 disabled={savingTypologyId === doc.id}
                                                                                                                 title="Guardar cambio de Tipología"
-                                                                                                                style={{ padding: '5px 10px', background: '#39a900', color: '#fff', border: 'none', borderRadius: '5px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                                                                                                style={{ padding: '5px 10px', background: '#003893', color: '#fff', border: 'none', borderRadius: '5px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
                                                                                                             >
                                                                                                                 <Save size={12} /> {savingTypologyId === doc.id ? 'Guardando...' : 'Guardar Tipología'}
                                                                                                             </button>
@@ -2603,521 +3076,204 @@ function CargueAes() {
                                 </table>
                             </div>
 
-                            {filteredDocs.length > 0 && (() => {
-                                const selectedDocsList = documents.filter(d => selectedDocsSet.has(d.id) && d.status === 'Pendiente');
-                                const subCount = selectedDocsList.filter(d => getDocBotKey(d) === '9224').length;
-                                const formCount = selectedDocsList.filter(d => getDocBotKey(d) === '9224.4').length;
-                                const adminCount = selectedDocsList.filter(d => getDocBotKey(d) === '9224.2').length;
-
-                                const botCards = [
-                                    { key: '9224', icon: '🏢', title: 'Bot 1 · Subdirección', code: '9224', user: orgUsers['9224'] || 'TVILLAMIZARJ', count: subCount, bg: '#e3f2fd', border: '#90caf9', color: '#0d47a1', isVerifier: false },
-                                    { key: '9224.4', icon: '🎓', title: 'Bot 2 · Formación', code: '9224.4', user: orgUsers['9224.4'] || 'EDHERNANDEZM', count: formCount, bg: '#e8f5e9', border: '#a5d6a7', color: '#1b5e20', isVerifier: false },
-                                    { key: '9224.2', icon: '📚', title: 'Bot 3 · Adm. Educativa', code: '9224.2', user: orgUsers['9224.2'] || 'luepitar', count: adminCount, bg: '#f3e5f5', border: '#ce93d8', color: '#4a148c', isVerifier: false }
-                                ];
-
-                                return (
-                                <div style={{ marginTop: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                    {/* Acceso Rápido a la Pestaña Verificador Manual */}
-                                    <div style={{ backgroundColor: '#e8f5e9', border: '2px solid #2e7d32', borderRadius: '10px', padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                                            <span style={{ fontSize: '14px', fontWeight: 'bold', color: '#1b5e20' }}>
-                                                ✅ Verificación Manual de Expedientes y Documentos:
+                            {/* Barra flotante fija inferior de lanzamiento (Opción 1) */}
+                            {filteredDocs.length > 0 && (
+                                <>
+                                    <div className="ca-sticky-dock">
+                                        <div className="ca-dock-left">
+                                            <span className="ca-dock-count">
+                                                {selectedDocs.length > 0
+                                                    ? `${selectedDocs.length} documento(s) seleccionado(s)`
+                                                    : `${groupedExpedientes.length} expediente(s) en cola`}
                                             </span>
-                                            <span style={{ fontSize: '12px', color: '#2e7d32' }}>
-                                                Los Bots cargan de forma continua sin interrupciones. Revise los archivos y dé el <strong>OK</strong> en la pestaña <strong>Verificador</strong>.
-                                            </span>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => setActiveTab('verificador')}
-                                            style={{
-                                                padding: '8px 16px',
-                                                backgroundColor: '#2e7d32',
-                                                color: '#fff',
-                                                border: 'none',
-                                                borderRadius: '8px',
-                                                fontSize: '12px',
-                                                fontWeight: 'bold',
-                                                cursor: 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: '6px',
-                                                boxShadow: '0 2px 6px rgba(46,125,50,0.25)'
-                                            }}
-                                        >
-                                            ✅ Abrir Pestaña Verificador ({groupedExpedientes.length} expedientes)
-                                        </button>
-                                    </div>
-
-                                    {/* Panel de Control de 3 Bots Cargadores Independientes */}
-                                    <div style={{ backgroundColor: '#f5faf5', border: '1px solid #c8e6c9', borderRadius: '10px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                                                <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#1b5e20' }}>
-                                                    🤖 Arquitectura 3 Bots Cargadores en Paralelo (Sin pausas automáticas):
-                                                </span>
+                                            {isAdmin && (
                                                 <select
+                                                    className="ca-dock-select"
                                                     value={selectedOnBaseUser}
                                                     onChange={(e) => setSelectedOnBaseUser(e.target.value)}
-                                                    style={{
-                                                        padding: '6px 12px',
-                                                        borderRadius: '6px',
-                                                        border: '2px solid #39a900',
-                                                        backgroundColor: '#fff',
-                                                        color: '#1b5e20',
-                                                        fontWeight: 'bold',
-                                                        fontSize: '12px',
-                                                        outline: 'none',
-                                                        cursor: 'pointer'
-                                                    }}
+                                                    aria-label="Seleccionar modo de envío a Bots"
                                                 >
-                                                    <option value="auto">⚡ Simultáneo Automático por Dependencia TRD (Continuo)</option>
-                                                    <option value={orgUsers['9224'] || 'TVILLAMIZARJ'}>🏢 Forzar todo por Bot 1 · Subdirección ({orgUsers['9224'] || 'TVILLAMIZARJ'})</option>
-                                                    <option value={orgUsers['9224.4'] || 'EDHERNANDEZM'}>🎓 Forzar todo por Bot 2 · Formación ({orgUsers['9224.4'] || 'EDHERNANDEZM'})</option>
-                                                    <option value={orgUsers['9224.2'] || 'luepitar'}>📚 Forzar todo por Bot 3 · Adm. Educativa ({orgUsers['9224.2'] || 'luepitar'})</option>
+                                                    <option value="auto">Automático por Dependencia (3 Bots)</option>
+                                                    <option value={orgUsers['9224'] || 'TVILLAMIZARJ'}>Bot 1 · Subdirección ({orgUsers['9224'] || 'TVILLAMIZARJ'})</option>
+                                                    <option value={orgUsers['9224.4'] || 'EDHERNANDEZM'}>Bot 2 · Formación ({orgUsers['9224.4'] || 'EDHERNANDEZM'})</option>
+                                                    <option value={orgUsers['9224.2'] || 'luepitar'}>Bot 3 · Adm. Educativa ({orgUsers['9224.2'] || 'luepitar'})</option>
+                                                    <option value="681040">Bot 5 · Rel. Corporativas ({orgUsers['681040'] || '681040'})</option>
                                                 </select>
-                                            </div>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                            )}
+                                        </div>
+                                        <div className="ca-dock-actions">
+                                            <button
+                                                type="button"
+                                                className="ca-dock-btn-primary"
+                                                onClick={() => handleRunAutomation()}
+                                                disabled={selectedDocs.length === 0 || launchingBot}
+                                            >
+                                                <Play size={14} />
+                                                {launchingBot
+                                                    ? 'Iniciando Bot...'
+                                                    : 'Iniciar Cargue AES'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="ca-dock-btn-light"
+                                                onClick={handleMarkSelectedAsCargado}
+                                                disabled={selectedDocs.length === 0}
+                                            >
+                                                <CheckSquare size={14} /> Marcar como Cargados
+                                            </button>
+                                            {selectedDocs.length > 0 && (
                                                 <button
                                                     type="button"
-                                                    onClick={() => { setMosaicView(true); setIsMonitorExpanded(true); }}
-                                                    style={{
-                                                        padding: '6px 12px',
-                                                        borderRadius: '6px',
-                                                        border: '1px solid #1976d2',
-                                                        backgroundColor: '#e3f2fd',
-                                                        color: '#0d47a1',
-                                                        fontWeight: 'bold',
-                                                        fontSize: '12px',
-                                                        cursor: 'pointer',
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        gap: '6px'
-                                                    }}
+                                                    className="ca-dock-btn-ghost"
+                                                    onClick={() => setSelectedDocs([])}
                                                 >
-                                                    <Monitor size={14} /> Ver Mosaico de Bots en Vivo
+                                                    Limpiar
                                                 </button>
-                                            </div>
+                                            )}
+                                            <button
+                                                type="button"
+                                                className="ca-dock-btn-light"
+                                                onClick={() => { setMosaicView(true); setLayoutMode('live'); }}
+                                                title="Ver todos los Bots en vivo en vista mosaico 2×2"
+                                            >
+                                                <LayoutGrid size={14} /> Mosaico Bots
+                                            </button>
                                         </div>
+                                    </div>
 
-                                        {/* Tarjetas de estado y lanzamiento individual por cada uno de los 4 Bots */}
-                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '10px' }}>
-                                            {botCards.map(b => {
-                                                const st = botsStatus[b.key] || {};
-                                                const isFocused = activeMonitorBot === b.key;
-                                                const stuckSec = st.stepStuckSeconds || 0;
-                                                return (
-                                                    <div
-                                                        key={b.key}
-                                                        onClick={() => setActiveMonitorBot(b.key)}
-                                                        style={{
-                                                            backgroundColor: st.isBlocked ? '#fff8f8' : '#fff',
-                                                            border: st.isBlocked ? '2px solid #d32f2f' : (isFocused ? `2px solid ${b.color}` : `1px solid ${b.border}`),
-                                                            borderRadius: '8px',
-                                                            padding: '10px 12px',
-                                                            cursor: 'pointer',
-                                                            boxShadow: isFocused ? '0 3px 10px rgba(0,0,0,0.08)' : 'none',
-                                                            display: 'flex',
-                                                            flexDirection: 'column',
-                                                            gap: '6px'
-                                                        }}
-                                                    >
-                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                                                            <span style={{ fontWeight: 'bold', fontSize: '12px', color: b.color }}>
-                                                                {b.icon} {b.title}
-                                                            </span>
-                                                            <span style={{
-                                                                fontSize: '10px',
-                                                                fontWeight: 'bold',
-                                                                padding: '2px 7px',
-                                                                borderRadius: '10px',
-                                                                backgroundColor: st.isBlocked ? '#ffcdd2' : (st.waitingForVerifier ? '#fff9c4' : (st.running ? '#c8e6c9' : (st.completed ? '#e3f2fd' : '#f5f5f5'))),
-                                                                color: st.isBlocked ? '#b71c1c' : (st.waitingForVerifier ? '#f57f17' : (st.running ? '#1b5e20' : (st.completed ? '#0d47a1' : '#666')))
-                                                            }}>
-                                                                {st.isBlocked
-                                                                    ? `🚨 Bloqueado (${stuckSec}s)`
-                                                                    : st.waitingForVerifier
-                                                                        ? `⏸️ Esperando Verificador`
-                                                                        : st.running
-                                                                            ? (b.isVerifier ? `🔍 Verificando (${st.processedDocs || 0}/${st.totalDocs || 0})` : `🟢 Activo (${st.processedDocs || 0}/${st.totalDocs || 0})`)
-                                                                            : (st.completed ? `✅ Listo (${st.processedDocs || 0}/${st.totalDocs || 0})` : '⏸️ En espera')}
-                                                            </span>
-                                                        </div>
-                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#555' }}>
-                                                            <span>Usuario: <strong>{st.onbaseUser || b.user}</strong></span>
-                                                            <span style={{ backgroundColor: b.bg, color: b.color, padding: '1px 7px', borderRadius: '10px', fontWeight: 'bold' }}>
-                                                                {b.isVerifier ? `Expedientes: ${b.count}` : `Seleccionados: ${b.count}`}
-                                                            </span>
-                                                        </div>
-                                                        {(st.running || b.isVerifier) && st.currentStep && (
-                                                            <div style={{ fontSize: '10px', color: st.isBlocked ? '#c62828' : '#006064', fontWeight: '600', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                                ⚡ {st.currentStep}
+                                    {/* Panel colapsable de Bots individuales */}
+                                    <div className="ca-bots-drawer">
+                                        <button
+                                            type="button"
+                                            className="ca-bots-drawer-toggle"
+                                            onClick={() => setShowBotDrawer(v => !v)}
+                                        >
+                                            <span>
+                                                Panel de Bots Individuales y Verificador ({sharedBotCards.length} bots cargadores)
+                                            </span>
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#003893' }}>
+                                                {showBotDrawer ? 'Ocultar' : 'Mostrar controles'}
+                                                {showBotDrawer ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                                            </span>
+                                        </button>
+                                        {showBotDrawer && (
+                                            <div className="ca-bots-drawer-body">
+                                                {sharedBotCards.map(b => {
+                                                    const st = botsStatus[b.key] || {};
+                                                    const isFocused = activeMonitorBot === b.key;
+                                                    return (
+                                                        <div
+                                                            key={b.key}
+                                                            onClick={() => setActiveMonitorBot(b.key)}
+                                                            style={{
+                                                                background: st.isBlocked ? '#FEF2F2' : '#FFFFFF',
+                                                                border: st.isBlocked ? '1.5px solid #CE1126' : (isFocused ? '1.5px solid #003893' : '1px solid #CBD5E1'),
+                                                                borderRadius: 10,
+                                                                padding: '10px 12px',
+                                                                cursor: 'pointer',
+                                                                display: 'flex',
+                                                                flexDirection: 'column',
+                                                                gap: 6
+                                                            }}
+                                                        >
+                                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                                                                <strong style={{ fontSize: 12, color: '#0C2146' }}>{b.title}</strong>
+                                                                <span className={`ca-fleet-pill ${st.isBlocked ? 'blocked' : (st.running ? 'running' : (st.completed ? 'done' : ''))}`}>
+                                                                    {st.isBlocked ? `Bloqueado (${st.stepStuckSeconds || 0}s)` : (st.running ? `Activo ${st.processedDocs || 0}/${st.totalDocs || 0}` : (st.completed ? 'Listo' : 'En espera'))}
+                                                                </span>
                                                             </div>
-                                                        )}
-                                                        <div style={{ display: 'flex', gap: '5px', marginTop: '2px', flexWrap: 'wrap' }} onClick={e => e.stopPropagation()}>
-                                                            {b.isVerifier ? (
-                                                                st.running ? (
+                                                            <div style={{ fontSize: 11, color: '#475569', display: 'flex', justifyContent: 'space-between' }}>
+                                                                <span>{st.onbaseUser || b.user}</span>
+                                                                <strong style={{ color: '#003893' }}>{b.count} sel.</strong>
+                                                            </div>
+                                                            <div style={{ display: 'flex', gap: 6, marginTop: 2 }} onClick={e => e.stopPropagation()}>
+                                                                {st.running ? (
                                                                     <button
                                                                         type="button"
-                                                                        onClick={() => killAutomation('VERIFICADOR')}
-                                                                        style={{ flex: 1, padding: '5px 8px', backgroundColor: '#ffebee', color: '#c62828', border: '1px solid #ef9a9a', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
+                                                                        className="ca-btn-outline-sm danger"
+                                                                        style={{ flex: 1, justifyContent: 'center' }}
+                                                                        onClick={() => killAutomation(b.key)}
                                                                     >
-                                                                        🛑 Detener Verificador
+                                                                        Detener
                                                                     </button>
                                                                 ) : (
                                                                     <button
                                                                         type="button"
-                                                                        disabled={verifyingExpCode !== null}
-                                                                        onClick={() => handleVerifyExpedientesOnBase(null, true)}
-                                                                        style={{
-                                                                            flex: 1,
-                                                                            padding: '5px 8px',
-                                                                            backgroundColor: '#00838f',
-                                                                            color: '#fff',
-                                                                            border: 'none',
-                                                                            borderRadius: '6px',
-                                                                            fontSize: '11px',
-                                                                            fontWeight: 'bold',
-                                                                            cursor: 'pointer'
-                                                                        }}
+                                                                        className="ca-dock-btn-primary"
+                                                                        style={{ flex: 1, justifyContent: 'center', padding: '5px 8px', fontSize: 11 }}
+                                                                        disabled={b.count === 0 || launchingBot}
+                                                                        onClick={() => handleRunAutomation(null, b.key)}
                                                                     >
-                                                                        🔍 Verificar en OnBase Ahora
+                                                                        Lanzar ({b.count})
                                                                     </button>
-                                                                )
-                                                            ) : st.running ? (
+                                                                )}
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => killAutomation(b.key)}
-                                                                    style={{ flex: 1, padding: '5px 8px', backgroundColor: '#ffebee', color: '#c62828', border: '1px solid #ef9a9a', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
+                                                                    className="ca-btn-outline-sm"
+                                                                    onClick={() => { setActiveMonitorBot(b.key); setMosaicView(false); setLayoutMode('live'); }}
                                                                 >
-                                                                    🛑 Detener
+                                                                    Ver
                                                                 </button>
-                                                            ) : (
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={b.count === 0 || launchingBot}
-                                                                    onClick={() => handleRunAutomation(null, b.key)}
-                                                                    style={{
-                                                                        flex: 1,
-                                                                        padding: '5px 8px',
-                                                                        backgroundColor: (b.count > 0 && !launchingBot) ? b.color : '#e0e0e0',
-                                                                        color: (b.count > 0 && !launchingBot) ? '#fff' : '#888',
-                                                                        border: 'none',
-                                                                        borderRadius: '6px',
-                                                                        fontSize: '11px',
-                                                                        fontWeight: 'bold',
-                                                                        cursor: (b.count > 0 && !launchingBot) ? 'pointer' : 'not-allowed'
-                                                                    }}
-                                                                >
-                                                                    {launchingBot ? '⏳ Iniciando...' : `▶️ Lanzar Bot (${b.count})`}
-                                                                </button>
-                                                            )}
-                                                            {st.waitingForVerifier && !b.isVerifier && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleSkipVerifierWait(b.key)}
-                                                                    title="Saltar la espera de 3 minutos de la oleada y verificar inmediatamente en OnBase"
-                                                                    style={{ padding: '5px 8px', backgroundColor: '#e0f7fa', color: '#006064', border: '1px solid #00acc1', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
-                                                                >
-                                                                    ⚡ Verificar Ya (Saltar 3m)
-                                                                </button>
-                                                            )}
-                                                            {(st.running || st.isBlocked) && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleUnlockBot(b.key)}
-                                                                    disabled={unlockingBotKey === b.key}
-                                                                    title="Destrabar OnBase si se quedó pensando o bloqueado en un modal"
-                                                                    style={{ padding: '5px 7px', backgroundColor: '#fff3e0', color: '#e65100', border: '1px solid #ffb74d', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
-                                                                >
-                                                                    🔓 {unlockingBotKey === b.key ? '...' : 'Destrabar'}
-                                                                </button>
-                                                            )}
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => { setActiveMonitorBot(b.key); setMosaicView(false); }}
-                                                                style={{ padding: '5px 8px', backgroundColor: isFocused ? b.bg : '#f5f5f5', color: isFocused ? b.color : '#555', border: `1px solid ${isFocused ? b.border : '#ddd'}`, borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
-                                                                title="Ver este Bot en el monitor lateral"
-                                                            >
-                                                                👁️ Monitor
-                                                            </button>
+                                                            </div>
                                                         </div>
+                                                    );
+                                                })}
+                                                <div
+                                                    style={{
+                                                        background: '#EFF6FF',
+                                                        border: '1px solid #93C5FD',
+                                                        borderRadius: 10,
+                                                        padding: '10px 12px',
+                                                        display: 'flex',
+                                                        flexDirection: 'column',
+                                                        justifyContent: 'space-between',
+                                                        gap: 8
+                                                    }}
+                                                >
+                                                    <div>
+                                                        <strong style={{ fontSize: 12, color: '#0C2146', display: 'block' }}>Auditoría SGDEA · Bot 4</strong>
+                                                        <span style={{ fontSize: 11, color: '#475569' }}>
+                                                            Revisa los archivos y confirma OK en la pestaña Verificador.
+                                                        </span>
                                                     </div>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-
-                                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                                        {selectedDocs.length > 0 && (
-                                            <button
-                                                className="btn"
-                                                onClick={() => setSelectedDocs([])}
-                                                style={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: '6px',
-                                                    padding: '12px 16px',
-                                                    backgroundColor: '#f5f5f5',
-                                                    color: '#555',
-                                                    border: '1px solid #ccc',
-                                                    borderRadius: '8px',
-                                                    fontWeight: 'bold',
-                                                    cursor: 'pointer',
-                                                    whiteSpace: 'nowrap'
-                                                }}
-                                                title="Deseleccionar todos los documentos"
-                                            >
-                                                <X size={16} /> Limpiar
-                                            </button>
+                                                    <div style={{ display: 'flex', gap: 6 }}>
+                                                        <button
+                                                            type="button"
+                                                            className="ca-dock-btn-primary"
+                                                            style={{ flex: 1, justifyContent: 'center', padding: '5px 8px', fontSize: 11 }}
+                                                            disabled={verifyingExpCode !== null}
+                                                            onClick={() => handleVerifyExpedientesOnBase(null, true)}
+                                                        >
+                                                            Verificar Ahora
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="ca-btn-outline-sm"
+                                                            onClick={() => setActiveTab('verificador')}
+                                                        >
+                                                            Abrir
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
                                         )}
-                                        <button
-                                            className="btn btn-primary"
-                                            onClick={() => handleRunAutomation()}
-                                            disabled={selectedDocs.length === 0 || launchingBot}
-                                            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '12px', opacity: (selectedDocs.length === 0 || launchingBot) ? 0.65 : 1 }}
-                                        >
-                                            <Play size={18} />
-                                            {launchingBot
-                                                ? '⏳ Validando e Iniciando Bots...'
-                                                : selectedOnBaseUser === 'auto'
-                                                    ? `🚀 Iniciar Cargue Simultáneo con los 3 Bots (${selectedDocs.length} Docs seleccionados)`
-                                                    : `Iniciar Cargue AES (${selectedDocs.length} de ${filteredDocs.filter(d => d.status === 'Pendiente').length} Docs seleccionados)`}
-                                        </button>
-
-                                        <button
-                                            className="btn"
-                                            onClick={handleMarkSelectedAsCargado}
-                                            disabled={selectedDocs.length === 0}
-                                            style={{ 
-                                                display: 'flex', 
-                                                alignItems: 'center', 
-                                                justifyContent: 'center', 
-                                                gap: '8px', 
-                                                padding: '12px 20px', 
-                                                backgroundColor: selectedDocs.length > 0 ? '#2e7d32' : '#cccccc',
-                                                color: '#ffffff',
-                                                border: 'none',
-                                                borderRadius: '8px',
-                                                fontWeight: 'bold',
-                                                cursor: selectedDocs.length > 0 ? 'pointer' : 'not-allowed',
-                                                whiteSpace: 'nowrap'
-                                            }}
-                                            title="Marcar manualmente los documentos seleccionados como cargados en AES"
-                                        >
-                                            <CheckSquare size={18} /> Marcar Seleccionados como Cargados ({selectedDocs.length})
-                                        </button>
                                     </div>
-                                </div>
-                                );
-                            })()}
-                        </div>
-                    </div>
-
-                    <div style={{ width: '480px' }}>
-                        <div className="card" style={{ marginBottom: '20px', padding: '15px', backgroundColor: '#fff', borderRadius: '12px', borderLeft: '4px solid #39a900' }}>
-                            <h3 style={{ marginTop: 0, fontSize: '16px', borderBottom: '1px solid #eee', paddingBottom: '8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
-                                <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Monitor size={18} /> Monitoreo en Vivo (4 Bots)
-                                </span>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                    {(activeBotState.running || activeBotState.isBlocked) && (
-                                        <button
-                                            onClick={() => handleUnlockBot(activeMonitorBot)}
-                                            disabled={unlockingBotKey === activeMonitorBot}
-                                            style={{
-                                                background: '#ef6c00',
-                                                color: '#fff',
-                                                border: 'none',
-                                                borderRadius: '4px',
-                                                padding: '4px 8px',
-                                                cursor: 'pointer',
-                                                fontSize: '11px',
-                                                fontWeight: 'bold'
-                                            }}
-                                            title="Destrabar OnBase en este Bot (cierra alertas/modales y reactiva)"
-                                        >
-                                            🔓 Destrabar
-                                        </button>
-                                    )}
-                                    {activeBotState.running && (
-                                        <button
-                                            onClick={() => killAutomation(activeMonitorBot)}
-                                            style={{
-                                                background: '#d32f2f',
-                                                color: '#fff',
-                                                border: 'none',
-                                                borderRadius: '4px',
-                                                padding: '4px 8px',
-                                                cursor: 'pointer',
-                                                fontSize: '11px',
-                                                fontWeight: 'bold'
-                                            }}
-                                            title="Detener solo este Bot"
-                                        >
-                                            🛑 Detener Bot
-                                        </button>
-                                    )}
-                                    <button 
-                                        onClick={() => setIsMonitorExpanded(true)}
-                                        style={{
-                                            background: '#1976d2',
-                                            color: '#fff',
-                                            border: 'none',
-                                            borderRadius: '4px',
-                                            padding: '4px 8px',
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '4px',
-                                            fontSize: '12px',
-                                            fontWeight: '600'
-                                        }}
-                                    >
-                                        <Maximize2 size={13} /> Ampliar / Mosaico
-                                    </button>
-                                </div>
-                            </h3>
-
-                            {/* Pestañas selectoras de los 4 Bots en el Monitor en Vivo */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '6px', marginBottom: '10px' }}>
-                                {[
-                                    { key: '9224', icon: '🏢', label: 'Bot 1 (9224)', user: orgUsers['9224'] || 'TVILLAMIZARJ', activeBg: '#0d47a1' },
-                                    { key: '9224.4', icon: '🎓', label: 'Bot 2 (9224.4)', user: orgUsers['9224.4'] || 'EDHERNANDEZM', activeBg: '#1b5e20' },
-                                    { key: '9224.2', icon: '📚', label: 'Bot 3 (9224.2)', user: orgUsers['9224.2'] || 'luepitar', activeBg: '#4a148c' },
-                                    { key: 'VERIFICADOR', icon: '🔍', label: 'Bot 4 (Verificador)', user: 'SGDEA Expediente', activeBg: '#006064' }
-                                ].map(tab => {
-                                    const bst = botsStatus[tab.key] || {};
-                                    const isSel = activeMonitorBot === tab.key;
-                                    return (
-                                        <button
-                                            key={tab.key}
-                                            type="button"
-                                            onClick={() => setActiveMonitorBot(tab.key)}
-                                            style={{
-                                                flex: 1,
-                                                padding: '6px 6px',
-                                                borderRadius: '6px',
-                                                border: isSel ? `2px solid ${tab.activeBg}` : '1px solid #ddd',
-                                                backgroundColor: isSel ? tab.activeBg : '#f8f9fa',
-                                                color: isSel ? '#fff' : '#333',
-                                                cursor: 'pointer',
-                                                fontSize: '11px',
-                                                fontWeight: 'bold',
-                                                display: 'flex',
-                                                flexDirection: 'column',
-                                                alignItems: 'center',
-                                                gap: '2px'
-                                            }}
-                                        >
-                                            <span>{bst.running ? '🟢' : (bst.completed ? '✅' : '⚪')} {tab.icon} {tab.label}</span>
-                                            <span style={{ fontSize: '9px', opacity: isSel ? 0.9 : 0.7 }}>
-                                                {bst.onbaseUser || tab.user} {bst.totalDocs > 0 ? `(${bst.processedDocs || 0}/${bst.totalDocs})` : ''}
-                                            </span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-
-                            {liveFrame ? (
-                                <div style={{ border: '2px solid #000', borderRadius: '8px', overflow: 'hidden', background: '#000', boxShadow: '0 4px 15px rgba(0,0,0,0.3)' }}>
-                                    <img 
-                                        src={liveFrame} 
-                                        alt="Live Stream" 
-                                        onClick={() => { setMosaicView(false); setIsMonitorExpanded(true); }}
-                                        style={{ width: '100%', display: 'block', maxHeight: '350px', objectFit: 'contain', cursor: 'pointer' }} 
-                                        title="Haz clic para ampliar pantalla e interactuar con este Bot"
-                                    />
-                                    <div style={{ background: activeBotState.running ? '#ff0000' : '#263238', color: '#fff', fontSize: '11px', padding: '4px 10px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                                        <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                            <span style={{ width: '8px', height: '8px', background: '#fff', borderRadius: '50%', display: 'inline-block', animation: activeBotState.running ? 'blink 1s step-end infinite' : 'none' }}></span>
-                                            {activeBotState.label || `Bot ${activeMonitorBot}`} ({activeBotState.onbaseUser})
-                                        </span>
-                                        <span>{activeBotState.totalDocs > 0 ? `${activeBotState.processedDocs || 0}/${activeBotState.totalDocs} Docs` : ''}</span>
-                                    </div>
-                                </div>
-                            ) : (
-                                <div style={{ height: '300px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#f0f0f0', border: '2px dashed #ccc', color: '#999', borderRadius: '8px' }}>
-                                    <Monitor size={48} style={{ marginBottom: '12px', opacity: 0.4 }} />
-                                    <p style={{ fontSize: '13px', textAlign: 'center', padding: '0 20px', fontWeight: '500' }}>
-                                        {activeBotState.running ? `Conectando ${activeBotState.label} (${activeBotState.onbaseUser})... espere` : `Sin actividad en ${activeBotState.label || `Bot ${activeMonitorBot}`}`}
-                                    </p>
-                                    {activeBotState.running && <p style={{ fontSize: '11px', color: '#aaa', marginTop: '5px' }}>El video aparecerá cuando este Bot abra OnBase</p>}
-                                </div>
+                                </>
                             )}
                         </div>
-
-                        <div className="card" style={{ marginBottom: '20px', padding: '15px', backgroundColor: '#fff', borderRadius: '12px', borderLeft: '4px solid #1976d2', boxShadow: '0 4px 15px rgba(0,0,0,0.05)' }}>
-                            <h3 style={{ marginTop: 0, fontSize: '16px', borderBottom: '1px solid #eee', paddingBottom: '8px' }}>Flujo de Automatización</h3>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginTop: '15px' }}>
-                                {automationSteps.map((step, idx) => {
-                                    let statusColor = '#e0e0e0';
-                                    let icon = <Clock size={16} color="#999" />;
-                                    let textColor = '#666';
-
-                                    if (currentStepIndex > idx || currentStepIndex === automationSteps.length) {
-                                        // Passed step
-                                        statusColor = '#4caf50'; // Green
-                                        icon = <CheckCircle size={16} color="#fff" />;
-                                        textColor = '#333';
-                                    } else if (currentStepIndex === idx) {
-                                        // Current step
-                                        if (automationError) {
-                                            statusColor = '#f44336'; // Red
-                                            icon = <AlertCircle size={16} color="#fff" />;
-                                            textColor = '#f44336';
-                                        } else {
-                                            if (!automationLoading && idx === 0 && !automationError) {
-                                                statusColor = '#e0e0e0';
-                                            } else {
-                                                statusColor = '#1976d2'; // Blue
-                                                icon = <RefreshCw size={16} className="spin" color="#fff" />;
-                                                textColor = '#1976d2';
-                                            }
-                                        }
-                                    }
-
-                                    return (
-                                        <div key={step.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', position: 'relative' }}>
-                                            {idx < automationSteps.length - 1 && (
-                                                <div style={{
-                                                    position: 'absolute',
-                                                    left: '14px',
-                                                    top: '28px',
-                                                    bottom: '-15px',
-                                                    width: '2px',
-                                                    backgroundColor: currentStepIndex > idx ? '#4caf50' : '#e0e0e0',
-                                                    zIndex: 0
-                                                }} />
-                                            )}
-                                            <div style={{
-                                                width: '30px', height: '30px', borderRadius: '50%', backgroundColor: statusColor,
-                                                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                                                transition: 'background-color 0.3s', zIndex: 1, boxShadow: currentStepIndex === idx ? '0 0 0 4px rgba(25, 118, 210, 0.2)' : 'none'
-                                            }}>
-                                                {icon}
-                                            </div>
-                                            <div style={{ fontWeight: currentStepIndex === idx ? 'bold' : 'normal', color: textColor, fontSize: '13px', lineHeight: '1.2' }}>
-                                                {step.label}
-                                                {currentStepIndex === idx && automationError && (
-                                                    <div style={{ color: '#f44336', fontSize: '11px', marginTop: '2px', fontWeight: 'normal' }}>Error en este punto de la tarea</div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-
-                        <div className="card" style={{ padding: '15px', backgroundColor: '#fff', borderRadius: '12px', borderLeft: '4px solid #2d3e50' }}>
-                            <h3 style={{ marginTop: 0, fontSize: '16px', borderBottom: '1px solid #eee', paddingBottom: '8px' }}>Logs del Sistema</h3>
-                            <div style={{ background: '#1e1e1e', color: '#0f0', padding: '10px', borderRadius: '4px', height: '350px', overflowY: 'auto', fontFamily: 'monospace', fontSize: '11px', lineHeight: '1.4' }}>
-                                {logs.length > 0 ? logs.map((log, i) => <div key={i} style={{ marginBottom: '4px' }}>&gt; {log}</div>) : <div style={{ color: '#555' }}>Esperando ejecución...</div>}
-                                {automationLoading && <div className="blink">&gt; _</div>}
-                            </div>
-                        </div>
                     </div>
+
+                    {layoutMode === 'split' && (
+                        <div className={`aes-right-col ${mobileCarguePane === 'cola' ? 'aes-mobile-hidden' : ''}`} style={{ width: '430px', flexShrink: 0 }}>
+                            <CargueAesLiveMonitor
+                                mode="sidebar"
+                                onOpenStudio={() => { setMosaicView(false); setLayoutMode('live'); }}
+                                {...liveMonitorSharedProps}
+                            />
+                        </div>
+                    )}
                 </div>
+                )
             ) : activeTab === 'verificador' ? (
                 (() => {
                     const sourceDocs = verifierDocs.length > 0 ? verifierDocs : documents;
@@ -3126,8 +3282,7 @@ function CargueAes() {
                     // Filtrar por Dependencia
                     const depDocs = docsWithExpCode.filter(doc => {
                         if (verifierDepFilter === 'all') return true;
-                        const docDep = doc.dependency_code || (doc.subserie && doc.subserie.includes('9224.4') ? '9224.4' : (doc.subserie && doc.subserie.includes('9224.2') ? '9224.2' : '9224'));
-                        return docDep === verifierDepFilter;
+                        return getDocBotKey(doc) === verifierDepFilter;
                     });
 
                     // Agrupar por Expediente
@@ -3136,6 +3291,7 @@ function CargueAes() {
                     depDocs.forEach(doc => {
                         const expId = doc.expediente_id || `CODE_${doc.expediente_code}`;
                         if (!verifExpMap[expId]) {
+                            const dKey = getDocBotKey(doc);
                             verifExpMap[expId] = {
                                 expediente_id: doc.expediente_id,
                                 expediente_code: String(doc.expediente_code || '').trim(),
@@ -3144,8 +3300,8 @@ function CargueAes() {
                                 subserie_name: doc.subserie_name || doc.series_name || '',
                                 box_id: doc.box_id || '',
                                 opening_date: doc.opening_date || '',
-                                dependency_code: doc.dependency_code || (doc.subserie && doc.subserie.includes('9224.4') ? '9224.4' : (doc.subserie && doc.subserie.includes('9224.2') ? '9224.2' : '9224')),
-                                target_onbase_user: doc.target_onbase_user || (doc.subserie && doc.subserie.includes('9224.4') ? (orgUsers['9224.4'] || 'EDHERNANDEZM') : (doc.subserie && doc.subserie.includes('9224.2') ? (orgUsers['9224.2'] || 'luepitar') : (orgUsers['9224'] || 'TVILLAMIZARJ'))),
+                                dependency_code: doc.dependency_code || dKey,
+                                target_onbase_user: doc.target_onbase_user || getDepBadge(dKey).user,
                                 documents: []
                             };
                             verifExpedientesAll.push(verifExpMap[expId]);
@@ -3164,7 +3320,9 @@ function CargueAes() {
                         exp.okCount = exp.documents.filter(d => Number(d.onbase_verified) === 2).length;
                         exp.cargadoCount = exp.documents.filter(d => d.status === 'Cargado').length;
                         exp.pendingCount = exp.documents.filter(d => d.status === 'Pendiente').length;
-                        exp.isAllOk = exp.totalCount > 0 && exp.okCount === exp.totalCount;
+                        exp.unverifiedCargadoCount = exp.documents.filter(d => d.status === 'Cargado' && Number(d.onbase_verified) !== 2).length;
+                        exp.isAllOk = exp.totalCount > 0 && exp.okCount === exp.totalCount && exp.pendingCount === 0;
+                        exp.needsAudit = exp.unverifiedCargadoCount > 0;
                     });
 
                     verifExpedientesAll.sort((a, b) => {
@@ -3177,15 +3335,16 @@ function CargueAes() {
                     // Totales globales para las tarjetas de resumen
                     const totalExpsCount = verifExpedientesAll.length;
                     const totalExpsAllOk = verifExpedientesAll.filter(e => e.isAllOk).length;
-                    const totalExpsPendingReview = verifExpedientesAll.filter(e => !e.isAllOk).length;
+                    const totalExpsNeedsAudit = verifExpedientesAll.filter(e => e.needsAudit).length;
+                    const totalExpsWithPendientes = verifExpedientesAll.filter(e => e.pendingCount > 0).length;
                     const totalDocsCount = depDocs.length;
                     const totalDocsOk = depDocs.filter(d => Number(d.onbase_verified) === 2).length;
-                    const totalDocsWithoutOk = depDocs.filter(d => Number(d.onbase_verified) !== 2).length;
+                    const totalUnverifiedCargadoDocs = depDocs.filter(d => d.status === 'Cargado' && Number(d.onbase_verified) !== 2).length;
                     const totalDocsPendingUpload = depDocs.filter(d => d.status === 'Pendiente').length;
 
                     // Filtrar por pestaña de estado del Verificador y por texto de búsqueda
                     const filteredVerifExps = verifExpedientesAll.filter(exp => {
-                        if (verifierFilter === 'PorRevisar' && exp.isAllOk) return false;
+                        if (verifierFilter === 'PorRevisar' && !exp.needsAudit) return false;
                         if (verifierFilter === 'VerificadosOK' && !exp.isAllOk) return false;
                         if (verifierFilter === 'ConPendientes' && exp.pendingCount === 0) return false;
 
@@ -3206,7 +3365,7 @@ function CargueAes() {
                                     bottom: '24px',
                                     right: '24px',
                                     zIndex: 9999,
-                                    backgroundColor: '#1b5e20',
+                                    backgroundColor: '#0C2146',
                                     color: '#fff',
                                     padding: '12px 20px',
                                     borderRadius: '10px',
@@ -3219,35 +3378,209 @@ function CargueAes() {
                                 </div>
                             )}
 
-                            {/* Tarjetas de Resumen del Verificador Manual */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
-                                <div style={{ background: '#fff', borderRadius: '12px', padding: '14px 18px', borderLeft: '5px solid #1976d2', boxShadow: '0 2px 10px rgba(0,0,0,0.05)' }}>
-                                    <div style={{ fontSize: '12px', color: '#555', fontWeight: 'bold' }}>📁 Total Carpetas con Código</div>
-                                    <div style={{ fontSize: '26px', fontWeight: '900', color: '#0d47a1', marginTop: '4px' }}>{totalExpsCount}</div>
-                                    <div style={{ fontSize: '11px', color: '#666' }}>{totalDocsCount} documentos en total</div>
+                            {/* Tarjetas de Resumen del Verificador Manual (Estilo Ejecutivo Azul) */}
+                            <div className="aes-verif-kpis" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '12px' }}>
+                                <div style={{ background: '#FFFFFF', borderRadius: '12px', padding: '14px 18px', border: '1px solid #E2E8F0', borderTop: '3px solid #0C2146', boxShadow: '0 1px 4px rgba(15,23,42,0.04)' }}>
+                                    <div style={{ fontSize: '12px', color: '#475569', fontWeight: 700 }}>Total Carpetas con Código</div>
+                                    <div style={{ fontSize: '25px', fontWeight: 900, color: '#0C2146', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>{totalExpsCount.toLocaleString('es-CO')}</div>
+                                    <div style={{ fontSize: '11px', color: '#64748B' }}>{totalDocsCount.toLocaleString('es-CO')} documentos en total</div>
                                 </div>
-                                <div style={{ background: '#fff', borderRadius: '12px', padding: '14px 18px', borderLeft: '5px solid #f57c00', boxShadow: '0 2px 10px rgba(0,0,0,0.05)' }}>
-                                    <div style={{ fontSize: '12px', color: '#555', fontWeight: 'bold' }}>🔎 Carpetas por Revisar / Dar OK</div>
-                                    <div style={{ fontSize: '26px', fontWeight: '900', color: '#e65100', marginTop: '4px' }}>{totalExpsPendingReview}</div>
-                                    <div style={{ fontSize: '11px', color: '#666' }}>{totalDocsWithoutOk} documento(s) esperando tu OK</div>
+                                <div style={{ background: '#FFFFFF', borderRadius: '12px', padding: '14px 18px', border: '1px solid #E2E8F0', borderTop: '3px solid #F59E0B', boxShadow: '0 1px 4px rgba(15,23,42,0.04)' }}>
+                                    <div style={{ fontSize: '12px', color: '#475569', fontWeight: 700 }}>Carpetas por Auditar / Dar OK</div>
+                                    <div style={{ fontSize: '25px', fontWeight: 900, color: '#B45309', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>{totalExpsNeedsAudit.toLocaleString('es-CO')}</div>
+                                    <div style={{ fontSize: '11px', color: '#64748B' }}>{totalUnverifiedCargadoDocs.toLocaleString('es-CO')} doc(s) esperando OK del Auditor</div>
                                 </div>
-                                <div style={{ background: '#fff', borderRadius: '12px', padding: '14px 18px', borderLeft: '5px solid #2e7d32', boxShadow: '0 2px 10px rgba(0,0,0,0.05)' }}>
-                                    <div style={{ fontSize: '12px', color: '#555', fontWeight: 'bold' }}>✅ Confirmados con OK Manual</div>
-                                    <div style={{ fontSize: '26px', fontWeight: '900', color: '#1b5e20', marginTop: '4px' }}>{totalDocsOk} <span style={{ fontSize: '14px', fontWeight: 'bold', color: '#2e7d32' }}>docs ({totalExpsAllOk} carpetas)</span></div>
-                                    <div style={{ fontSize: '11px', color: '#666' }}>Revisados y aprobados por ti</div>
+                                <div style={{ background: '#FFFFFF', borderRadius: '12px', padding: '14px 18px', border: '1px solid #E2E8F0', borderTop: '3px solid #003893', boxShadow: '0 1px 4px rgba(15,23,42,0.04)' }}>
+                                    <div style={{ fontSize: '12px', color: '#475569', fontWeight: 700 }}>Validados OK en AES</div>
+                                    <div style={{ fontSize: '25px', fontWeight: 900, color: '#003893', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>{totalDocsOk.toLocaleString('es-CO')} <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#475569' }}>({totalExpsAllOk.toLocaleString('es-CO')} carpetas)</span></div>
+                                    <div style={{ fontSize: '11px', color: '#64748B' }}>Confirmados por Auditoría o manual</div>
                                 </div>
-                                <div style={{ background: '#fff', borderRadius: '12px', padding: '14px 18px', borderLeft: '5px solid #7b1fa2', boxShadow: '0 2px 10px rgba(0,0,0,0.05)' }}>
-                                    <div style={{ fontSize: '12px', color: '#555', fontWeight: 'bold' }}>⏳ En Cola Pendientes de Cargue</div>
-                                    <div style={{ fontSize: '26px', fontWeight: '900', color: '#4a148c', marginTop: '4px' }}>{totalDocsPendingUpload}</div>
-                                    <div style={{ fontSize: '11px', color: '#666' }}>Listos para subir con los Bots</div>
+                                <div style={{ background: '#FFFFFF', borderRadius: '12px', padding: '14px 18px', border: '1px solid #E2E8F0', borderTop: '3px solid #1D4ED8', boxShadow: '0 1px 4px rgba(15,23,42,0.04)' }}>
+                                    <div style={{ fontSize: '12px', color: '#475569', fontWeight: 700 }}>En Cola Pendientes de Cargue</div>
+                                    <div style={{ fontSize: '25px', fontWeight: 900, color: '#1D4ED8', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>{totalDocsPendingUpload.toLocaleString('es-CO')}</div>
+                                    <div style={{ fontSize: '11px', color: '#64748B' }}>Listos para subir con los Bots</div>
                                 </div>
                             </div>
+
+                            {/* Barra de Auditoría Automática por SGDEA - Índice Electrónico (Huella MD5) */}
+                            {(() => {
+                                const vBotSt = botsStatus.VERIFICADOR || {};
+                                const isBusyByOther = Boolean(!isAdmin && vBotSt.busyByOtherDep);
+                                const isVerifRunning = Boolean(vBotSt.running);
+                                const verifDisabled = isVerifRunning || isBusyByOther;
+                                const selectedExpCodesFromVerifier = [...new Set(
+                                    depDocs.filter(d => verifierSelectedDocs.includes(d.id)).map(d => String(d.expediente_code || '').trim()).filter(Boolean)
+                                )];
+                                const visibleExpCodes = filteredVerifExps.map(e => e.expediente_code).filter(Boolean);
+                                const targetCodesForBtn = selectedExpCodesFromVerifier.length > 0 ? selectedExpCodesFromVerifier : visibleExpCodes.slice(0, 600);
+                                const verifPct = vBotSt.totalDocs > 0 ? Math.round(((vBotSt.processedDocs || 0) / vBotSt.totalDocs) * 100) : 0;
+
+                                return (
+                                    <div style={{
+                                        background: 'linear-gradient(135deg, #EFF6FF 0%, #F8FAFC 100%)',
+                                        border: '1.5px solid #93C5FD',
+                                        borderLeft: '4px solid #003893',
+                                        borderRadius: '12px',
+                                        padding: '15px 18px',
+                                        boxShadow: '0 2px 10px rgba(12, 33, 70, 0.06)',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '12px'
+                                    }}>
+                                        {isBusyByOther && (
+                                            <div style={{ padding: '10px 12px', backgroundColor: '#fef3c7', border: '1px solid #f59e0b', borderRadius: '8px', color: '#92400e', fontSize: '12px', fontWeight: 'bold' }}>
+                                                ⏳ El Bot Auditor (Bot 4) está siendo utilizado actualmente por otra dependencia. Podrás lanzar tu auditoría apenas termine, sin interrumpir su proceso.
+                                            </div>
+                                        )}
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                                            <div>
+                                                <div style={{ fontSize: '15.5px', fontWeight: 800, color: '#0C2146', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                    Auditoría Automática por «SGDEA - Índice Electrónico» (Huella MD5)
+                                                </div>
+                                                <div style={{ fontSize: '12px', color: '#0f172a', marginTop: '3px' }}>
+                                                    El Bot abre <strong>Consultas personalizadas → SGDEA Expediente</strong>, hace clic en <strong>SGDEA - Indice Electronico</strong>, extrae las 14 columnas oficiales (<code>ID</code>, <code>Tipología</code>, <code>Valor Huella MD5</code>, <code>Tamaño</code>) y concilia 1 a 1 contra los PDFs locales.
+                                                </div>
+                                            </div>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                <button
+                                                    type="button"
+                                                    disabled={verifDisabled || targetCodesForBtn.length === 0}
+                                                    onClick={() => handleLaunchIndiceAudit({
+                                                        codes: targetCodesForBtn,
+                                                        label: selectedExpCodesFromVerifier.length > 0 ? `${selectedExpCodesFromVerifier.length} seleccionados` : `${targetCodesForBtn.length} visibles`
+                                                    })}
+                                                    style={{
+                                                        padding: '9px 15px',
+                                                        backgroundColor: verifDisabled ? '#94a3b8' : '#003893',
+                                                        color: '#fff',
+                                                        border: 'none',
+                                                        borderRadius: '8px',
+                                                        fontWeight: 'bold',
+                                                        fontSize: '12px',
+                                                        cursor: verifDisabled ? 'not-allowed' : 'pointer',
+                                                        boxShadow: '0 2px 6px rgba(0,0,0,0.15)'
+                                                    }}
+                                                >
+                                                    🔍 {selectedExpCodesFromVerifier.length > 0
+                                                        ? `Auditar Seleccionados en Índice (${selectedExpCodesFromVerifier.length})`
+                                                        : `Auditar Carpetas Filtradas (${targetCodesForBtn.length})`}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={verifDisabled}
+                                                    onClick={() => handleLaunchIndiceAudit({
+                                                        scope: 'cargados_sin_verificar',
+                                                        label: 'Cargados sin verificar'
+                                                    })}
+                                                    style={{
+                                                        padding: '9px 15px',
+                                                        backgroundColor: verifDisabled ? '#94a3b8' : '#1565c0',
+                                                        color: '#fff',
+                                                        border: 'none',
+                                                        borderRadius: '8px',
+                                                        fontWeight: 'bold',
+                                                        fontSize: '12px',
+                                                        cursor: verifDisabled ? 'not-allowed' : 'pointer'
+                                                    }}
+                                                    title="Audita masivamente los expedientes con documentos marcados como Cargado que aún no tienen confirmación por Índice Electrónico"
+                                                >
+                                                    🚀 Barrido Masivo Cargados Sin Auditar
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={downloadingVerifyExcel}
+                                                    onClick={handleDownloadVerifyExcel}
+                                                    style={{
+                                                        padding: '9px 15px',
+                                                        backgroundColor: '#0C2146',
+                                                        color: '#fff',
+                                                        border: 'none',
+                                                        borderRadius: '8px',
+                                                        fontWeight: 'bold',
+                                                        fontSize: '12px',
+                                                        cursor: 'pointer',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: '6px'
+                                                    }}
+                                                >
+                                                    <Download size={14} /> {downloadingVerifyExcel ? 'Generando Excel...' : 'Descargar Excel Conciliación MD5'}
+                                                </button>
+                                                {!isBusyByOther && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setActiveMonitorBot('VERIFICADOR'); setMosaicView(false); setIsMonitorExpanded(true); }}
+                                                        style={{
+                                                            padding: '9px 13px',
+                                                            backgroundColor: '#0f172a',
+                                                            color: '#38bdf8',
+                                                            border: '1px solid #0284c7',
+                                                            borderRadius: '8px',
+                                                            fontWeight: 'bold',
+                                                            fontSize: '12px',
+                                                            cursor: 'pointer',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: '6px'
+                                                        }}
+                                                    >
+                                                        <Monitor size={14} /> Ver Pantalla Bot 4
+                                                    </button>
+                                                )}
+                                                {isVerifRunning && !isBusyByOther && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => killAutomation('VERIFICADOR')}
+                                                        style={{
+                                                            padding: '9px 13px',
+                                                            backgroundColor: '#dc2626',
+                                                            color: '#fff',
+                                                            border: 'none',
+                                                            borderRadius: '8px',
+                                                            fontWeight: 'bold',
+                                                            fontSize: '12px',
+                                                            cursor: 'pointer'
+                                                        }}
+                                                    >
+                                                        🛑 Detener
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', paddingTop: '6px', borderTop: '1px dashed #80deea' }}>
+                                            <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 'bold', color: '#0C2146', cursor: 'pointer' }}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={autoRequeueMissing}
+                                                    onChange={e => setAutoRequeueMissing(e.target.checked)}
+                                                    style={{ transform: 'scale(1.15)', cursor: 'pointer' }}
+                                                />
+                                                ↩️ Auto-curación activa: Si un documento marcado «Cargado» NO aparece en el Índice Electrónico de OnBase, pasarlo automáticamente a «Pendiente» para re-cargue limpio.
+                                            </label>
+                                            <div style={{ fontSize: '12px', fontWeight: 'bold', color: isVerifRunning ? '#0C2146' : '#475569' }}>
+                                                {isBusyByOther
+                                                    ? '⏳ Bot Auditor ocupado por otra dependencia'
+                                                    : isVerifRunning
+                                                        ? `🟢 Auditando en vivo (${vBotSt.onbaseUser || 'OnBase'}): [${vBotSt.processedDocs || 0}/${vBotSt.totalDocs || 0} carpetas · ${verifPct}%] — ${vBotSt.currentStep || ''}`
+                                                        : `⚪ Estado Bot 4: ${vBotSt.currentStep || 'Listo para auditar Índice Electrónico'}`}
+                                            </div>
+                                        </div>
+
+                                        {isVerifRunning && !isBusyByOther && vBotSt.totalDocs > 0 && (
+                                            <div style={{ width: '100%', height: '8px', backgroundColor: '#cbd5e1', borderRadius: '999px', overflow: 'hidden' }}>
+                                                <div style={{ width: `${verifPct}%`, height: '100%', backgroundColor: '#003893', transition: 'width 0.3s ease' }} />
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()}
 
                             {/* Panel Principal de Revisión Manual */}
                             <div className="card" style={{ padding: '18px', backgroundColor: '#fff', borderRadius: '12px', boxShadow: '0 4px 15px rgba(0,0,0,0.05)' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '15px', paddingBottom: '12px', borderBottom: '1px solid #e0e0e0' }}>
                                     <div>
-                                        <h2 style={{ margin: 0, fontSize: '19px', color: '#1b5e20', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <h2 style={{ margin: 0, fontSize: '19px', color: '#0C2146', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                             ✅ Verificador Manual de Expedientes y Documentos (Control Directo)
                                         </h2>
                                         <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#555' }}>
@@ -3285,9 +3618,9 @@ function CargueAes() {
                                             }}
                                             style={{
                                                 padding: '9px 14px',
-                                                backgroundColor: '#e8f5e9',
-                                                color: '#1b5e20',
-                                                border: '1px solid #a5d6a7',
+                                                backgroundColor: '#EFF6FF',
+                                                color: '#0C2146',
+                                                border: '1px solid #93C5FD',
                                                 borderRadius: '8px',
                                                 fontWeight: 'bold',
                                                 fontSize: '12px',
@@ -3322,23 +3655,23 @@ function CargueAes() {
                                 </div>
 
                                 {/* Buscador y Filtros de Estado del Verificador */}
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
-                                    <div style={{ position: 'relative', flex: 1, minWidth: '280px' }}>
+                                <div className="aes-verif-search-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+                                    <div style={{ position: 'relative', flex: '1 1 240px', minWidth: 0 }}>
                                         <Search style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#666' }} size={18} />
                                         <input
                                             type="text"
                                             placeholder="Buscar en el Verificador por Código (2026EX-...), Nombre, Subserie o Tipología..."
                                             value={verifierSearch}
                                             onChange={e => setVerifierSearch(e.target.value)}
-                                            style={{ width: '100%', padding: '10px 12px 10px 40px', borderRadius: '8px', border: '2px solid #2e7d32', outline: 'none', fontSize: '14px', fontWeight: '500' }}
+                                            style={{ width: '100%', padding: '10px 12px 10px 40px', borderRadius: '8px', border: '2px solid #0C2146', outline: 'none', fontSize: '14px', fontWeight: '500' }}
                                         />
                                     </div>
                                     <div style={{ display: 'flex', gap: '5px', background: '#f0f0f0', padding: '5px', borderRadius: '8px', flexWrap: 'wrap' }}>
                                         {[
-                                            { id: 'PorRevisar', label: `🔎 Por Revisar / Sin OK (${totalExpsPendingReview})` },
-                                            { id: 'Todos', label: `📁 Todos (${totalExpsCount})` },
-                                            { id: 'VerificadosOK', label: `✅ Con OK Completo (${totalExpsAllOk})` },
-                                            { id: 'ConPendientes', label: `⏳ Con Pendientes de Subir (${verifExpedientesAll.filter(e => e.pendingCount > 0).length})` }
+                                            { id: 'PorRevisar', label: `🔎 Por Auditar / Sin OK (${totalExpsNeedsAudit})` },
+                                            { id: 'VerificadosOK', label: `✅ Validados OK en AES (${totalExpsAllOk})` },
+                                            { id: 'ConPendientes', label: `⏳ Con Pendientes de Subir (${totalExpsWithPendientes})` },
+                                            { id: 'Todos', label: `📁 Todos (${totalExpsCount})` }
                                         ].map(t => (
                                             <button
                                                 key={t.id}
@@ -3351,7 +3684,7 @@ function CargueAes() {
                                                     fontSize: '12px',
                                                     fontWeight: 'bold',
                                                     cursor: 'pointer',
-                                                    backgroundColor: verifierFilter === t.id ? '#2e7d32' : 'transparent',
+                                                    backgroundColor: verifierFilter === t.id ? '#0C2146' : 'transparent',
                                                     color: verifierFilter === t.id ? '#fff' : '#444'
                                                 }}
                                             >
@@ -3364,13 +3697,16 @@ function CargueAes() {
                                 {/* Filtro por Dependencia y Acciones Masivas en Lote */}
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '15px', padding: '10px 14px', backgroundColor: '#f9fbf9', borderRadius: '10px', border: '1px solid #e0ede0' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                        <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#2e7d32' }}>🏛️ Dependencia:</span>
-                                        {[
+                                        <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#0C2146' }}>🏛️ Dependencia:</span>
+                                        {(isAdmin ? [
                                             { id: 'all', label: 'Todas' },
                                             { id: '9224', label: `🏢 Subdirección (9224)` },
                                             { id: '9224.4', label: `🎓 Formación Profesional (9224.4)` },
-                                            { id: '9224.2', label: `📚 Adm. Educativa (9224.2)` }
-                                        ].map(dep => (
+                                            { id: '9224.2', label: `📚 Adm. Educativa (9224.2)` },
+                                            { id: '681040', label: `🏛️ Rel. Corporativas (681040)` }
+                                        ] : [
+                                            { id: scopedDepKey || '681040', label: `🏛️ Relaciones Corporativas (681040)` }
+                                        ]).map(dep => (
                                             <button
                                                 key={dep.id}
                                                 type="button"
@@ -3378,9 +3714,9 @@ function CargueAes() {
                                                 style={{
                                                     padding: '5px 12px',
                                                     borderRadius: '16px',
-                                                    border: verifierDepFilter === dep.id ? '2px solid #2e7d32' : '1px solid #ccc',
-                                                    backgroundColor: verifierDepFilter === dep.id ? '#e8f5e9' : '#fff',
-                                                    color: verifierDepFilter === dep.id ? '#1b5e20' : '#555',
+                                                    border: verifierDepFilter === dep.id ? '2px solid #0C2146' : '1px solid #ccc',
+                                                    backgroundColor: verifierDepFilter === dep.id ? '#EFF6FF' : '#fff',
+                                                    color: verifierDepFilter === dep.id ? '#0C2146' : '#555',
                                                     fontWeight: 'bold',
                                                     fontSize: '11px',
                                                     cursor: 'pointer'
@@ -3393,7 +3729,7 @@ function CargueAes() {
 
                                     {verifierSelectedDocs.length > 0 && (
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                            <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#1b5e20' }}>
+                                            <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#0C2146' }}>
                                                 {verifierSelectedDocs.length} documento(s) seleccionado(s):
                                             </span>
                                             <button
@@ -3405,7 +3741,7 @@ function CargueAes() {
                                                 })}
                                                 style={{
                                                     padding: '6px 14px',
-                                                    backgroundColor: '#2e7d32',
+                                                    backgroundColor: '#0C2146',
                                                     color: '#fff',
                                                     border: 'none',
                                                     borderRadius: '6px',
@@ -3462,7 +3798,7 @@ function CargueAes() {
                                 <div style={{ overflowX: 'auto' }}>
                                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
                                         <thead>
-                                            <tr style={{ backgroundColor: '#e8f5e9', textAlign: 'left', borderBottom: '2px solid #2e7d32' }}>
+                                            <tr style={{ backgroundColor: '#EFF6FF', textAlign: 'left', borderBottom: '2px solid #0C2146' }}>
                                                 <th style={{ padding: '12px', width: '65px', textAlign: 'center' }}>
                                                     <input
                                                         type="checkbox"
@@ -3494,7 +3830,7 @@ function CargueAes() {
                                                 return (
                                                     <Fragment key={exp.expediente_id || exp.expediente_code}>
                                                         <tr style={{
-                                                            borderTop: '1px solid #c8e6c9',
+                                                            borderTop: '1px solid #BFDBFE',
                                                             backgroundColor: exp.isAllOk ? '#f1f8e9' : (isExpOpen ? '#fffde7' : '#ffffff')
                                                         }}>
                                                             <td style={{ padding: '12px', textAlign: 'center' }}>
@@ -3514,7 +3850,7 @@ function CargueAes() {
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => setVerifierExpandedExps(prev => prev.includes(exp.expediente_id) ? prev.filter(i => i !== exp.expediente_id) : [...prev, exp.expediente_id])}
-                                                                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#2e7d32', padding: '2px', display: 'flex', alignItems: 'center' }}
+                                                                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#0C2146', padding: '2px', display: 'flex', alignItems: 'center' }}
                                                                     >
                                                                         {isExpOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
                                                                     </button>
@@ -3526,8 +3862,8 @@ function CargueAes() {
                                                                         fontFamily: 'monospace',
                                                                         fontWeight: 'bold',
                                                                         fontSize: '13px',
-                                                                        color: '#1b5e20',
-                                                                        backgroundColor: '#e8f5e9',
+                                                                        color: '#0C2146',
+                                                                        backgroundColor: '#EFF6FF',
                                                                         padding: '4px 8px',
                                                                         borderRadius: '6px',
                                                                         border: '1px solid #81c784'
@@ -3554,7 +3890,7 @@ function CargueAes() {
                                                                 </div>
                                                             </td>
                                                             <td style={{ padding: '12px' }}>
-                                                                <div style={{ fontWeight: 'bold', color: '#1b5e20', fontSize: '14px' }}>{exp.title}</div>
+                                                                <div style={{ fontWeight: 'bold', color: '#0C2146', fontSize: '14px' }}>{exp.title}</div>
                                                                 <div style={{ fontSize: '11px', color: '#666', marginTop: '3px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                                                                     <span>{depBadge.icon} {depBadge.shortLabel} ({exp.target_onbase_user})</span>
                                                                     {exp.opening_date && <span>· Apertura: {new Date(exp.opening_date).toLocaleDateString()}</span>}
@@ -3572,8 +3908,8 @@ function CargueAes() {
                                                                         fontSize: '11px',
                                                                         fontWeight: 'bold',
                                                                         width: 'fit-content',
-                                                                        backgroundColor: exp.isAllOk ? '#c8e6c9' : '#fff3e0',
-                                                                        color: exp.isAllOk ? '#1b5e20' : '#e65100',
+                                                                        backgroundColor: exp.isAllOk ? '#BFDBFE' : '#fff3e0',
+                                                                        color: exp.isAllOk ? '#0C2146' : '#e65100',
                                                                         border: `1px solid ${exp.isAllOk ? '#81c784' : '#ffcc80'}`
                                                                     }}>
                                                                         {exp.isAllOk
@@ -3596,9 +3932,9 @@ function CargueAes() {
                                                                         })}
                                                                         style={{
                                                                             padding: '6px 12px',
-                                                                            backgroundColor: exp.isAllOk ? '#e8f5e9' : '#2e7d32',
-                                                                            color: exp.isAllOk ? '#1b5e20' : '#ffffff',
-                                                                            border: '1px solid #1b5e20',
+                                                                            backgroundColor: exp.isAllOk ? '#EFF6FF' : '#0C2146',
+                                                                            color: exp.isAllOk ? '#0C2146' : '#ffffff',
+                                                                            border: '1px solid #0C2146',
                                                                             borderRadius: '6px',
                                                                             fontWeight: 'bold',
                                                                             fontSize: '12px',
@@ -3610,6 +3946,28 @@ function CargueAes() {
                                                                         title="Confirmar y dar OK a todos los documentos de este expediente"
                                                                     >
                                                                         <CheckCircle size={14} /> {exp.isAllOk ? 'OK Confirmado ✓' : 'Dar OK a Carpeta'}
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            if (!verifierExpandedExps.includes(exp.expediente_id)) {
+                                                                                setVerifierExpandedExps(prev => [...prev, exp.expediente_id]);
+                                                                            }
+                                                                            handleLaunchIndiceAudit({ codes: [exp.expediente_code], label: exp.expediente_code });
+                                                                        }}
+                                                                        style={{
+                                                                            padding: '6px 10px',
+                                                                            backgroundColor: '#e0f7fa',
+                                                                            color: '#0C2146',
+                                                                            border: '1px solid #4dd0e1',
+                                                                            borderRadius: '6px',
+                                                                            fontWeight: 'bold',
+                                                                            fontSize: '11px',
+                                                                            cursor: 'pointer'
+                                                                        }}
+                                                                        title="Verificar automáticamente esta carpeta abriendo su SGDEA - Indice Electronico (MD5) en OnBase"
+                                                                    >
+                                                                        🔍 Bot Índice MD5
                                                                     </button>
                                                                     <button
                                                                         type="button"
@@ -3634,11 +3992,11 @@ function CargueAes() {
                                                         {/* Subtabla de Documentos del Expediente en la Pestaña Verificador */}
                                                         {isExpOpen && (
                                                             <tr style={{ backgroundColor: '#f8faf8' }}>
-                                                                <td colSpan="6" style={{ padding: '12px 18px 16px 46px', borderBottom: '2px solid #c8e6c9' }}>
-                                                                    <div style={{ backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #c8e6c9', overflow: 'hidden' }}>
+                                                                <td colSpan="6" style={{ padding: '12px 18px 16px 46px', borderBottom: '2px solid #BFDBFE' }}>
+                                                                    <div style={{ backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #BFDBFE', overflow: 'hidden' }}>
                                                                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
                                                                             <thead>
-                                                                                <tr style={{ backgroundColor: '#f1f8e9', color: '#1b5e20', textAlign: 'left', borderBottom: '1px solid #c8e6c9' }}>
+                                                                                <tr style={{ backgroundColor: '#f1f8e9', color: '#0C2146', textAlign: 'left', borderBottom: '1px solid #BFDBFE' }}>
                                                                                     <th style={{ padding: '8px 10px', width: '40px', textAlign: 'center' }}>#</th>
                                                                                     <th style={{ padding: '8px 10px' }}>Archivo PDF</th>
                                                                                     <th style={{ padding: '8px 10px' }}>Tipología Documental TRD</th>
@@ -3687,19 +4045,31 @@ function CargueAes() {
                                                                                                     {doc.document_date ? new Date(doc.document_date).toLocaleDateString() : '-'}
                                                                                                 </td>
                                                                                                 <td style={{ padding: '8px 10px' }}>
-                                                                                                    {isDocOk ? (
-                                                                                                        <span style={{ padding: '3px 9px', borderRadius: '10px', backgroundColor: '#c8e6c9', color: '#1b5e20', fontWeight: 'bold', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                                                                                            ✅ OK Confirmado
-                                                                                                        </span>
-                                                                                                    ) : isDocCargado ? (
-                                                                                                        <span style={{ padding: '3px 9px', borderRadius: '10px', backgroundColor: '#e3f2fd', color: '#0d47a1', fontWeight: 'bold', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                                                                                            📤 Cargado (Falta dar OK)
-                                                                                                        </span>
-                                                                                                    ) : (
-                                                                                                        <span style={{ padding: '3px 9px', borderRadius: '10px', backgroundColor: '#fff3e0', color: '#e65100', fontWeight: 'bold', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                                                                                            ⏳ Pendiente de Cargue
-                                                                                                        </span>
-                                                                                                    )}
+                                                                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                                                                                        {isDocOk ? (
+                                                                                                            <span style={{ padding: '3px 9px', borderRadius: '10px', backgroundColor: '#BFDBFE', color: '#0C2146', fontWeight: 'bold', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px', width: 'fit-content' }}>
+                                                                                                                {String(doc.onbase_verify_stage || '').includes('MD5') ? '🔐 OK Auditoría (MD5) ✅' : (/Índice|Auditoría|SGDEA/i.test(String(doc.onbase_verify_stage || '')) ? '🤖 OK Auditoría OnBase ✅' : '✅ OK Confirmado')}
+                                                                                                            </span>
+                                                                                                        ) : Number(doc.onbase_verified) === -1 ? (
+                                                                                                            <span style={{ padding: '3px 9px', borderRadius: '10px', backgroundColor: '#ffebee', color: '#c62828', fontWeight: 'bold', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px', width: 'fit-content' }}>
+                                                                                                                ⚠️ Faltante en Índice OnBase
+                                                                                                            </span>
+                                                                                                        ) : isDocCargado ? (
+                                                                                                            <span style={{ padding: '3px 9px', borderRadius: '10px', backgroundColor: '#e3f2fd', color: '#0d47a1', fontWeight: 'bold', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px', width: 'fit-content' }}>
+                                                                                                                📤 Cargado (Sin Auditar Índice)
+                                                                                                            </span>
+                                                                                                        ) : (
+                                                                                                            <span style={{ padding: '3px 9px', borderRadius: '10px', backgroundColor: '#fff3e0', color: '#e65100', fontWeight: 'bold', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px', width: 'fit-content' }}>
+                                                                                                                ⏳ Pendiente de Cargue
+                                                                                                            </span>
+                                                                                                        )}
+                                                                                                        {(doc.onbase_doc_id || doc.file_md5) && (
+                                                                                                            <div style={{ fontSize: '10px', fontFamily: 'monospace', color: '#475569', display: 'flex', gap: '6px', flexWrap: 'wrap' }} title={doc.file_md5 ? `Huella MD5 Local: ${doc.file_md5}` : ''}>
+                                                                                                                {doc.onbase_doc_id && <span style={{ color: '#0C2146', fontWeight: 'bold' }}>ID:{doc.onbase_doc_id}{doc.onbase_orden ? ` (#${doc.onbase_orden})` : ''}</span>}
+                                                                                                                {doc.file_md5 && <span>MD5:{String(doc.file_md5).substring(0, 10)}…</span>}
+                                                                                                            </div>
+                                                                                                        )}
+                                                                                                    </div>
                                                                                                 </td>
                                                                                                 <td style={{ padding: '8px 10px', textAlign: 'center' }}>
                                                                                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', flexWrap: 'wrap' }}>
@@ -3731,9 +4101,9 @@ function CargueAes() {
                                                                                                             })}
                                                                                                             style={{
                                                                                                                 padding: '4px 10px',
-                                                                                                                backgroundColor: isDocOk ? '#c8e6c9' : '#2e7d32',
-                                                                                                                color: isDocOk ? '#1b5e20' : '#fff',
-                                                                                                                border: '1px solid #1b5e20',
+                                                                                                                backgroundColor: isDocOk ? '#BFDBFE' : '#0C2146',
+                                                                                                                color: isDocOk ? '#0C2146' : '#fff',
+                                                                                                                border: '1px solid #0C2146',
                                                                                                                 borderRadius: '5px',
                                                                                                                 fontWeight: 'bold',
                                                                                                                 fontSize: '11px',
@@ -3837,7 +4207,7 @@ function CargueAes() {
                 <div className="mass-creation-container">
                     <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
                         <div style={{ flex: 1, background: '#fff', padding: '20px', borderRadius: '12px', boxShadow: '0 4px 15px rgba(0,0,0,0.05)' }}>
-                            <h2 style={{ color: '#2e7d32', marginTop: 0 }}>Módulo de Creación Masiva</h2>
+                            <h2 style={{ color: '#0C2146', marginTop: 0 }}>Módulo de Creación Masiva</h2>
                             <p style={{ color: '#666', fontSize: '14px' }}>Complete la plantilla de expedientes para el cargue AES.</p>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '15px', marginTop: '20px' }}>
                                 <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -3848,7 +4218,7 @@ function CargueAes() {
                                     <button onClick={handleExportTemplate} className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                         <Download size={18} /> Descargar Plantilla
                                     </button>
-                                    <button onClick={handleSaveToBackend} disabled={massCreationLoading || expedientes.length === 0} className="btn" style={{ background: '#2e7d32', color: '#fff', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <button onClick={handleSaveToBackend} disabled={massCreationLoading || expedientes.length === 0} className="btn" style={{ background: '#0C2146', color: '#fff', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                         <Save size={18} /> {massCreationLoading ? 'Guardando...' : 'Guardar en BD'}
                                     </button>
                                     <label style={{ fontSize: '12px', color: '#666', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', marginLeft: '10px' }}>
@@ -3903,7 +4273,7 @@ function CargueAes() {
                                     {selectedResponsibles.length > 0 && (
                                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', maxWidth: '300px', justifyContent: 'flex-end' }}>
                                             {selectedResponsibles.map(u => (
-                                                <span key={u.id} style={{ backgroundColor: '#e8f5e9', color: '#2e7d32', fontSize: '10px', padding: '2px 8px', borderRadius: '12px', border: '1px solid #a5d6a7', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                                <span key={u.id} style={{ backgroundColor: '#EFF6FF', color: '#0C2146', fontSize: '10px', padding: '2px 8px', borderRadius: '12px', border: '1px solid #93C5FD', display: 'flex', alignItems: 'center', gap: '4px' }}>
                                                     {u.full_name.split(' ')[0]}
                                                     <button type="button" onClick={() => setSelectedResponsibles(prev => prev.filter(x => x.id !== u.id))} style={{ color: '#d32f2f', border: 'none', background: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px', padding: 0 }}>×</button>
                                                 </span>
@@ -3912,7 +4282,7 @@ function CargueAes() {
                                     )}
                                 </div>
                             </div>
-                            {massCreationStatus && <div style={{ marginTop: '10px', padding: '10px', borderRadius: '6px', background: massCreationStatus.includes('Error') ? '#ffebee' : '#e8f5e9', color: massCreationStatus.includes('Error') ? '#c62828' : '#2e7d32' }}>{massCreationStatus}</div>}
+                            {massCreationStatus && <div style={{ marginTop: '10px', padding: '10px', borderRadius: '6px', background: massCreationStatus.includes('Error') ? '#ffebee' : '#EFF6FF', color: massCreationStatus.includes('Error') ? '#c62828' : '#0C2146' }}>{massCreationStatus}</div>}
                         </div>
                     </div>
 
@@ -4010,7 +4380,7 @@ function CargueAes() {
                                     </div>
                                 </div>
 
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
                                     {[1, 2, 3, 4, 5, 6, 7, 8].map(i => (
                                         <div key={i}>
                                             <label style={{ display: 'block', fontSize: '10px', color: '#888' }}>{currentLabels[`meta_${i}`] || `Valor ${i}`}</label>
@@ -4018,7 +4388,7 @@ function CargueAes() {
                                         </div>
                                     ))}
                                 </div>
-                                <button type="submit" className="btn btn-primary" style={{ marginTop: '10px', background: '#2e7d32' }}>Agregar a la Lista</button>
+                                <button type="submit" className="btn btn-primary" style={{ marginTop: '10px', background: '#0C2146' }}>Agregar a la Lista</button>
                             </form>
                         </div>
 
@@ -4084,14 +4454,14 @@ function CargueAes() {
                                         type="text"
                                         value={editingCode[configDoc.id] || ''}
                                         onChange={(e) => updateExpedienteCode(configDoc.id, e.target.value)}
-                                        style={{ flex: 1, padding: '10px', border: '2px solid #39a900', borderRadius: '6px', fontWeight: 'bold', color: '#1b5e20' }}
+                                        style={{ flex: 1, padding: '10px', border: '2px solid #003893', borderRadius: '6px', fontWeight: 'bold', color: '#0C2146' }}
                                         placeholder="2025EX-XXXXXX"
                                     />
                                     <button
                                         onClick={() => saveExpedienteCode(configDoc.id)}
                                         className="btn-save"
                                         title="Guardar código"
-                                        style={{ padding: '10px', background: '#39a900', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                        style={{ padding: '10px', background: '#003893', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                                     >
                                         <Save size={18} />
                                     </button>
@@ -4162,7 +4532,7 @@ function CargueAes() {
                                                 if (editingModal) setModalEditFields(f => ({ ...f, typology_name: val }));
                                             }}
                                             placeholder="Escriba o seleccione la tipología documental..."
-                                            style={{ flex: 1, padding: '10px', border: '2px solid #39a900', borderRadius: '6px', backgroundColor: '#fff', fontWeight: 'bold', color: '#1b5e20' }}
+                                            style={{ flex: 1, padding: '10px', border: '2px solid #003893', borderRadius: '6px', backgroundColor: '#fff', fontWeight: 'bold', color: '#0C2146' }}
                                         />
                                         <button
                                             type="button"
@@ -4174,7 +4544,7 @@ function CargueAes() {
                                             }}
                                             disabled={savingTypologyId === configDoc.id}
                                             title="Guardar cambio de Tipología Documental"
-                                            style={{ padding: '10px 14px', background: '#39a900', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}
+                                            style={{ padding: '10px 14px', background: '#003893', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}
                                         >
                                             <Save size={16} /> {savingTypologyId === configDoc.id ? 'Guardando...' : 'Guardar Tipología'}
                                         </button>
@@ -4182,7 +4552,7 @@ function CargueAes() {
                                     <button
                                         type="button"
                                         onClick={() => setShowModalPreview(prev => !prev)}
-                                        style={{ marginTop: '2px', padding: '8px 12px', background: showModalPreview ? '#1565c0' : '#e8f5e9', color: showModalPreview ? '#fff' : '#2e7d32', border: `1px solid ${showModalPreview ? '#0d47a1' : '#a5d6a7'}`, borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                                        style={{ marginTop: '2px', padding: '8px 12px', background: showModalPreview ? '#1565c0' : '#EFF6FF', color: showModalPreview ? '#fff' : '#0C2146', border: `1px solid ${showModalPreview ? '#0d47a1' : '#93C5FD'}`, borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                                     >
                                         <Eye size={15} /> {showModalPreview ? 'Ocultar Vista Previa del Documento' : `Ver Vista Previa del Documento (${configDoc.filename}) aquí debajo`}
                                     </button>
@@ -4200,7 +4570,7 @@ function CargueAes() {
 
                             <div className="form-group">
                                 <label style={{ display: 'block', fontSize: '11px', fontWeight: 'bold', color: '#666', marginBottom: '5px' }}>ORIGEN</label>
-                                <input type="text" value="ELECTRONICO" readOnly style={{ width: '100%', padding: '10px', border: '1px solid #ddd', borderRadius: '6px', backgroundColor: '#e8f5e9', fontWeight: 'bold', color: '#2e7d32' }} />
+                                <input type="text" value="ELECTRONICO" readOnly style={{ width: '100%', padding: '10px', border: '1px solid #ddd', borderRadius: '6px', backgroundColor: '#EFF6FF', fontWeight: 'bold', color: '#0C2146' }} />
                             </div>
 
                             <div className="form-group">
@@ -4241,7 +4611,7 @@ function CargueAes() {
                             )}
 
                             {/* Mostrar metadatos individuales */}
-                            <div className="form-group" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px' }}>
+                            <div className="form-group" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
                                 {[1, 2, 3, 4, 5, 6, 7, 8].map(i => {
                                     const meta = { ...(configDoc.expediente_metadata || {}), ...(configDoc.document_metadata || {}) };
                                     const val = meta[`valor${i}`] || meta[`Metadato ${i}`] || '';
@@ -4289,7 +4659,7 @@ function CargueAes() {
                                         style={{ flex: 1, padding: '10px', border: editingModal ? '2px solid #e65100' : '1px solid #ddd', borderRadius: '6px', backgroundColor: editingModal ? '#fff3e0' : '#f9f9f9', fontSize: '11px' }}
                                     />
                                     {!editingModal && (
-                                        <a href={`file://${configDoc.path ? configDoc.path.substring(0, Math.max(configDoc.path.lastIndexOf('\\'), configDoc.path.lastIndexOf('/')) + 1) : ''}`} target="_blank" rel="noreferrer" style={{ padding: '10px', background: '#e8f5e9', border: '1px solid #c8e6c9', borderRadius: '6px', color: '#2e7d32', textDecoration: 'none', display: 'flex', alignItems: 'center' }}>
+                                        <a href={`file://${configDoc.path ? configDoc.path.substring(0, Math.max(configDoc.path.lastIndexOf('\\'), configDoc.path.lastIndexOf('/')) + 1) : ''}`} target="_blank" rel="noreferrer" style={{ padding: '10px', background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '6px', color: '#0C2146', textDecoration: 'none', display: 'flex', alignItems: 'center' }}>
                                             <Globe size={16} />
                                         </a>
                                     )}
@@ -4379,7 +4749,7 @@ function CargueAes() {
                                         <button
                                             onClick={() => handleRunAutomation(configDoc.id)}
                                             disabled={automationLoading}
-                                            style={{ width: '100%', padding: '12px', background: '#2e7d32', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                                            style={{ width: '100%', padding: '12px', background: '#0C2146', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
                                         >
                                             {automationLoading ? 'Procesando...' : <><Play size={18} /> Iniciar Cargue de este Documento</>}
                                         </button>
@@ -4403,16 +4773,16 @@ function CargueAes() {
             ══════════════════════════════════════════ */}
             {showPreviewModal && (
                 <div className="fixed inset-0 z-[200]" style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.7)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '15px', backdropFilter: 'blur(4px)' }}>
-                    <div style={{ backgroundColor: '#fff', borderRadius: '16px', display: 'flex', flexDirection: 'column', width: '96vw', height: '94vh', overflow: 'hidden', border: '1px solid #c8e6c9', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)' }}>
+                    <div style={{ backgroundColor: '#fff', borderRadius: '16px', display: 'flex', flexDirection: 'column', width: '96vw', height: '94vh', overflow: 'hidden', border: '1px solid #BFDBFE', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)' }}>
 
                         {/* ── Header ── */}
-                        <div style={{background: 'linear-gradient(135deg, #14532d 0%, #166534 60%, #15803d 100%)', padding: '20px', color: '#fff'}}>
+                        <div style={{background: 'linear-gradient(135deg, #0C2146 0%, #0C2146 60%, #003893 100%)', padding: '20px', color: '#fff'}}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '15px' }}>
                                 <div>
                                     <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                         <FileText size={22}/> Vista Previa — Revisión antes de Cargar
                                     </h2>
-                                    <p style={{ margin: '5px 0 0 0', color: '#a5d6a7', fontSize: '13px' }}>Revise cada fila. Los datos con advertencias se marcan en naranja/rojo. Confirme sólo si todo está correcto.</p>
+                                    <p style={{ margin: '5px 0 0 0', color: '#93C5FD', fontSize: '13px' }}>Revise cada fila. Los datos con advertencias se marcan en naranja/rojo. Confirme sólo si todo está correcto.</p>
                                 </div>
                                 <button
                                     onClick={() => { setShowPreviewModal(false); setPreviewData([]); setPreviewLabels({}); }}
@@ -4425,11 +4795,11 @@ function CargueAes() {
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
                                     <div style={{ background: 'rgba(255,255,255,0.15)', borderRadius: '12px', padding: '10px 20px', textAlign: 'center', minWidth: '90px' }}>
                                         <div style={{ fontSize: '24px', fontWeight: '900' }}>{previewData.length}</div>
-                                        <div style={{ fontSize: '10px', color: '#c8e6c9', textTransform: 'uppercase', tracking: '0.1em', marginTop: '2px' }}>Total</div>
+                                        <div style={{ fontSize: '10px', color: '#BFDBFE', textTransform: 'uppercase', tracking: '0.1em', marginTop: '2px' }}>Total</div>
                                     </div>
                                     <div style={{ background: 'rgba(76,175,80,0.25)', borderRadius: '12px', padding: '10px 20px', textAlign: 'center', minWidth: '90px' }}>
-                                        <div style={{ fontSize: '24px', fontWeight: '900', color: '#a5d6a7' }}>{previewData.filter(e => getRowWarnings(e).length === 0).length}</div>
-                                        <div style={{ fontSize: '10px', color: '#a5d6a7', textTransform: 'uppercase', tracking: '0.1em', marginTop: '2px' }}>Sin errores</div>
+                                        <div style={{ fontSize: '24px', fontWeight: '900', color: '#93C5FD' }}>{previewData.filter(e => getRowWarnings(e).length === 0).length}</div>
+                                        <div style={{ fontSize: '10px', color: '#93C5FD', textTransform: 'uppercase', tracking: '0.1em', marginTop: '2px' }}>Sin errores</div>
                                     </div>
                                     <div style={{ background: 'rgba(255,152,0,0.25)', borderRadius: '12px', padding: '10px 20px', textAlign: 'center', minWidth: '90px' }}>
                                         <div style={{ fontSize: '24px', fontWeight: '900', color: '#ffe082' }}>{previewData.filter(e => getRowWarnings(e).length > 0 && e.subserie).length}</div>
@@ -4443,11 +4813,11 @@ function CargueAes() {
                                 
                                 {/* Asignador masivo en el modal */}
                                 <div style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)', padding: '10px 15px', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                    <div style={{ fontSize: '11px', fontWeight: 'bold', textTransform: 'uppercase', color: '#e8f5e9' }}>
+                                    <div style={{ fontSize: '11px', fontWeight: 'bold', textTransform: 'uppercase', color: '#EFF6FF' }}>
                                         Asignar responsable a todo el lote:
                                     </div>
                                     <select
-                                        style={{ backgroundColor: '#1b5e20', border: '1px solid #2e7d32', borderRadius: '8px', padding: '8px', fontSize: '12px', color: '#fff', outline: 'none', cursor: 'pointer', minWidth: '200px' }}
+                                        style={{ backgroundColor: '#0C2146', border: '1px solid #0C2146', borderRadius: '8px', padding: '8px', fontSize: '12px', color: '#fff', outline: 'none', cursor: 'pointer', minWidth: '200px' }}
                                         value=""
                                         onChange={e => {
                                             const val = e.target.value;
@@ -4504,7 +4874,7 @@ function CargueAes() {
                                         const warns = getRowWarnings(exp);
                                         const trdValid = isValidTRD(exp.subserie);
                                         const isError = !exp.subserie;
-                                        const rowBg = isError ? '#fff7f7' : warns.length > 0 ? '#fffbeb' : (rowIdx % 2 === 0 ? '#ffffff' : '#f0fdf4');
+                                        const rowBg = isError ? '#fff7f7' : warns.length > 0 ? '#fffbeb' : (rowIdx % 2 === 0 ? '#ffffff' : '#F0F5FF');
                                         
                                         const cellInput = {
                                             width: '100%', background: 'transparent', border: 'none',
@@ -4520,7 +4890,7 @@ function CargueAes() {
                                                 {/* Estado */}
                                                 <td style={{ padding: '8px' }}>
                                                     {warns.length === 0 ? (
-                                                        <span style={{ background: '#dcfce7', color: '#15803d', fontSize: '11px', padding: '2px 8px', borderRadius: '999px', fontWeight: 700 }}>✓ OK</span>
+                                                        <span style={{ background: '#DBEAFE', color: '#003893', fontSize: '11px', padding: '2px 8px', borderRadius: '999px', fontWeight: 700 }}>✓ OK</span>
                                                     ) : (
                                                         <span title={warns.join(' | ')} style={{
                                                             background: isError ? '#fee2e2' : '#ffedd5',
@@ -4564,9 +4934,9 @@ function CargueAes() {
                                                             style={{
                                                                 ...cellInput,
                                                                 fontFamily: 'monospace', fontWeight: 700,
-                                                                borderBottomColor: trdValid ? '#16a34a' : (exp.subserie ? '#dc2626' : '#cbd5e1'),
+                                                                borderBottomColor: trdValid ? '#1D4ED8' : (exp.subserie ? '#dc2626' : '#cbd5e1'),
                                                                 borderBottomStyle: 'solid',
-                                                                color: trdValid ? '#15803d' : (exp.subserie ? '#dc2626' : '#6b7280'),
+                                                                color: trdValid ? '#003893' : (exp.subserie ? '#dc2626' : '#6b7280'),
                                                                 minWidth: '130px'
                                                             }}
                                                             value={exp.subserie || ''}
@@ -4575,13 +4945,13 @@ function CargueAes() {
                                                             title={trdValid ? 'Código TRD válido ✓' : (exp.subserie ? 'Código TRD no reconocido – verifíquelo' : 'Ingrese el código TRD')}
                                                         />
                                                         {exp.subserie && (
-                                                            <span style={{ fontSize: '14px', fontWeight: 900, color: trdValid ? '#16a34a' : '#dc2626', flexShrink: 0 }}>
+                                                            <span style={{ fontSize: '14px', fontWeight: 900, color: trdValid ? '#1D4ED8' : '#dc2626', flexShrink: 0 }}>
                                                                 {trdValid ? '✓' : '✗'}
                                                             </span>
                                                         )}
                                                     </div>
                                                     {exp.subserie && trdValid && (
-                                                        <div style={{ fontSize: '9px', color: '#16a34a', marginTop: '1px', paddingLeft: '4px' }}>
+                                                        <div style={{ fontSize: '9px', color: '#1D4ED8', marginTop: '1px', paddingLeft: '4px' }}>
                                                             {allSubseries.find(s => (s.subseries_code || s.concatenated_code) === exp.subserie.trim())?.subseries_name || ''}
                                                         </div>
                                                     )}
@@ -4666,7 +5036,7 @@ function CargueAes() {
                                     </span>
                                 )}
                                 {previewData.filter(e => !e.subserie).length === 0 && (
-                                    <span style={{ color: '#15803d', fontWeight: 500 }}>✓ Todos los registros tienen código TRD asignado.</span>
+                                    <span style={{ color: '#003893', fontWeight: 500 }}>✓ Todos los registros tienen código TRD asignado.</span>
                                 )}
                             </div>
                             <div style={{ display: 'flex', gap: '10px' }}>
@@ -4678,7 +5048,7 @@ function CargueAes() {
                                 </button>
                                 <button
                                     onClick={handleConfirmPreview}
-                                    style={{ padding: '10px 25px', borderRadius: '8px', border: 'none', background: 'linear-gradient(135deg, #2e7d32, #1b5e20)', color: '#fff', cursor: 'pointer', fontWeight: 'bold', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }}
+                                    style={{ padding: '10px 25px', borderRadius: '8px', border: 'none', background: 'linear-gradient(135deg, #0C2146, #0C2146)', color: '#fff', cursor: 'pointer', fontWeight: 'bold', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }}
                                 >
                                     Confirmar y Cargar {previewData.length} Registros →
                                 </button>
@@ -4689,343 +5059,16 @@ function CargueAes() {
                 </div>
             )}
 
-            {/* Modal de Monitoreo Ampliado (Individual o Mosaico 3 Bots) */}
+            {/* Modal de Monitoreo Ampliado (Sala de Control Institucional Azul) */}
             {isMonitorExpanded && (
-                <div style={{
-                    position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    width: '100vw',
-                    height: '100vh',
-                    backgroundColor: 'rgba(0,0,0,0.88)',
-                    zIndex: 9999,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '15px'
-                }}>
-                    <div style={{
-                        position: 'relative',
-                        width: '96%',
-                        maxWidth: mosaicView ? '1550px' : '1250px',
-                        backgroundColor: '#000',
-                        borderRadius: '12px',
-                        overflow: 'hidden',
-                        boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
-                        border: '2px solid #555'
-                    }}>
-                        <div style={{
-                            padding: '12px 20px',
-                            background: '#1e293b',
-                            color: '#fff',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            flexWrap: 'wrap',
-                            gap: '10px',
-                            borderBottom: '1px solid #444'
-                        }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                                <span style={{ fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px' }}>
-                                    <Monitor size={18} color="#39a900" /> Monitoreo OnBase Multi-Bot en Vivo
-                                </span>
-                                {/* Selector de los 4 Bots */}
-                                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                                    {[
-                                        { key: '9224', icon: '🏢', title: 'Bot 1 · Subdirección', color: '#1565c0' },
-                                        { key: '9224.4', icon: '🎓', title: 'Bot 2 · Formación', color: '#2e7d32' },
-                                        { key: '9224.2', icon: '📚', title: 'Bot 3 · Adm. Educativa', color: '#6a1b9a' },
-                                        { key: 'VERIFICADOR', icon: '🔍', title: 'Bot 4 · Verificador SGDEA', color: '#00838f' }
-                                    ].map(b => {
-                                        const st = botsStatus[b.key] || {};
-                                        const active = !mosaicView && activeMonitorBot === b.key;
-                                        return (
-                                            <button
-                                                key={b.key}
-                                                type="button"
-                                                onClick={() => { setActiveMonitorBot(b.key); setMosaicView(false); }}
-                                                style={{
-                                                    padding: '5px 10px',
-                                                    borderRadius: '6px',
-                                                    border: active ? '2px solid #fff' : '1px solid #555',
-                                                    backgroundColor: active ? b.color : '#334155',
-                                                    color: '#fff',
-                                                    fontSize: '12px',
-                                                    fontWeight: 'bold',
-                                                    cursor: 'pointer'
-                                                }}
-                                            >
-                                                {st.running ? '🟢' : (st.completed ? '✅' : '⚪')} {b.icon} {b.title} ({st.onbaseUser || orgUsers[b.key]}) {st.totalDocs > 0 ? `[${st.processedDocs || 0}/${st.totalDocs}]` : ''}
-                                            </button>
-                                        );
-                                    })}
-                                    <button
-                                        type="button"
-                                        onClick={() => setMosaicView(prev => !prev)}
-                                        style={{
-                                            padding: '5px 12px',
-                                            borderRadius: '6px',
-                                            border: mosaicView ? '2px solid #ffeb3b' : '1px solid #90caf9',
-                                            backgroundColor: mosaicView ? '#f57f17' : '#0d47a1',
-                                            color: '#fff',
-                                            fontSize: '12px',
-                                            fontWeight: 'bold',
-                                            cursor: 'pointer'
-                                        }}
-                                    >
-                                        🎛️ {mosaicView ? 'Viendo Mosaico 3 Bots (Clic para Individual)' : 'Vista Mosaico 3 Bots Simultáneos'}
-                                    </button>
-                                </div>
-                            </div>
-                            <button 
-                                onClick={() => setIsMonitorExpanded(false)}
-                                style={{
-                                    background: '#e53935',
-                                    color: '#fff',
-                                    border: 'none',
-                                    borderRadius: '6px',
-                                    padding: '6px 12px',
-                                    cursor: 'pointer',
-                                    fontWeight: 'bold',
-                                    fontSize: '13px',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '4px'
-                                }}
-                            >
-                                <X size={15} /> Cerrar Pantalla
-                            </button>
-                        </div>
-
-                        {mosaicView ? (
-                            <div style={{ padding: '14px', backgroundColor: '#0f172a', display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px', maxHeight: '80vh', overflowY: 'auto' }}>
-                                {[
-                                    { key: '9224', icon: '🏢', title: 'Bot 1 · Subdirección (9224)', color: '#1e88e5' },
-                                    { key: '9224.4', icon: '🎓', title: 'Bot 2 · Formación (9224.4)', color: '#43a047' },
-                                    { key: '9224.2', icon: '📚', title: 'Bot 3 · Adm. Educativa (9224.2)', color: '#8e24aa' },
-                                    { key: 'VERIFICADOR', icon: '🔍', title: 'Bot 4 · Verificador OnBase (SGDEA Expediente)', color: '#00838f' }
-                                ].map(b => {
-                                    const st = botsStatus[b.key] || {};
-                                    const token = localStorage.getItem('token');
-                                    const frameUrl = st.hasFrame ? `/api/automation/frame?bot=${encodeURIComponent(b.key)}&t=${frameTick}&token=${token}` : null;
-                                    const lastLogLine = (st.logs && st.logs.length > 0) ? st.logs[st.logs.length - 1] : 'Sin actividad reciente';
-                                    return (
-                                        <div key={b.key} style={{ backgroundColor: '#1e293b', border: `2px solid ${st.running ? b.color : '#334155'}`, borderRadius: '10px', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-                                            <div style={{ padding: '8px 12px', backgroundColor: b.color, color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', fontWeight: 'bold' }}>
-                                                <span>{b.icon} {b.title} — {st.onbaseUser || orgUsers[b.key]}</span>
-                                                <span>{st.running ? `🟢 ${st.processedDocs || 0}/${st.totalDocs || 0}` : (st.completed ? `✅ ${st.processedDocs || 0}/${st.totalDocs || 0}` : '⚪ Inactivo')}</span>
-                                            </div>
-                                            <div style={{ height: '280px', backgroundColor: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
-                                                {frameUrl ? (
-                                                    <img
-                                                        src={frameUrl}
-                                                        alt={b.title}
-                                                        onClick={() => { setActiveMonitorBot(b.key); setMosaicView(false); }}
-                                                        style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'pointer' }}
-                                                        title="Clic para ampliar y controlar este Bot"
-                                                    />
-                                                ) : (
-                                                    <div style={{ color: '#64748b', fontSize: '12px', textAlign: 'center', padding: '15px' }}>
-                                                        <Monitor size={32} style={{ opacity: 0.4, marginBottom: '6px' }} />
-                                                        <div>{st.running ? 'Iniciando navegador OnBase...' : 'Bot en espera de lote'}</div>
-                                                    </div>
-                                                )}
-                                            </div>
-                                            <div style={{ padding: '8px 10px', fontSize: '11px', color: '#cbd5e1', backgroundColor: '#0f172a', borderTop: '1px solid #334155', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                                <div style={{ color: '#38bdf8', fontWeight: 'bold', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                    Paso: {st.currentStep || 'En espera'}
-                                                </div>
-                                                <div style={{ fontFamily: 'monospace', fontSize: '10px', color: '#4ade80', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                    &gt; {lastLogLine}
-                                                </div>
-                                                <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => { setActiveMonitorBot(b.key); setMosaicView(false); }}
-                                                        style={{ flex: 1, padding: '5px', backgroundColor: '#334155', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
-                                                    >
-                                                        🔍 Controlar este Bot
-                                                    </button>
-                                                    {st.running && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => killAutomation(b.key)}
-                                                            style={{ padding: '5px 8px', backgroundColor: '#dc2626', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
-                                                        >
-                                                            🛑 Detener
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        ) : liveFrame ? (
-                            <div style={{ position: 'relative' }}>
-                                <img 
-                                    src={liveFrame} 
-                                    alt="Live Stream Expanded" 
-                                    onMouseDown={handleImageClick}
-                                    onContextMenu={(e) => e.preventDefault()}
-                                    onDragStart={(e) => e.preventDefault()}
-                                    style={{ 
-                                        width: '100%', 
-                                        maxHeight: '70vh', 
-                                        objectFit: 'contain', 
-                                        display: 'block', 
-                                        cursor: isInteracting ? 'wait' : 'crosshair' 
-                                    }} 
-                                />
-                                {clickPoint && (
-                                    <div style={{
-                                        position: 'absolute',
-                                        left: `${clickPoint.x}px`,
-                                        top: `${clickPoint.y}px`,
-                                        width: '16px',
-                                        height: '16px',
-                                        borderRadius: '50%',
-                                        backgroundColor: 'rgba(255, 0, 0, 0.8)',
-                                        border: '2px solid #fff',
-                                        transform: 'translate(-50%, -50%)',
-                                        pointerEvents: 'none',
-                                        boxShadow: '0 0 10px red',
-                                        zIndex: 10
-                                    }} />
-                                )}
-                                
-                                {/* Panel de control manual */}
-                                <div style={{
-                                    padding: '12px 20px',
-                                    background: '#1a1a1a',
-                                    borderTop: '1px solid #333',
-                                    display: 'flex',
-                                    flexWrap: 'wrap',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    gap: '15px'
-                                }}>
-                                    {/* Control de teclado */}
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1', minWidth: '300px' }}>
-                                        <input 
-                                            type="text" 
-                                            placeholder={`Escribir en ${activeBotState.label || `Bot ${activeMonitorBot}`} (${activeBotState.onbaseUser || ''})...`}
-                                            value={manualText}
-                                            onChange={e => setManualText(e.target.value)}
-                                            onKeyDown={e => { if (e.key === 'Enter') sendManualText(); }}
-                                            disabled={isInteracting}
-                                            style={{
-                                                flex: 1,
-                                                padding: '8px 12px',
-                                                borderRadius: '6px',
-                                                border: '1px solid #444',
-                                                background: '#333',
-                                                color: '#fff',
-                                                outline: 'none',
-                                                fontSize: '13px'
-                                            }}
-                                        />
-                                        <button 
-                                            onClick={sendManualText}
-                                            disabled={isInteracting || !manualText}
-                                            style={{
-                                                background: '#39a900',
-                                                color: '#fff',
-                                                border: 'none',
-                                                borderRadius: '6px',
-                                                padding: '8px 16px',
-                                                fontWeight: 'bold',
-                                                fontSize: '13px',
-                                                cursor: (isInteracting || !manualText) ? 'not-allowed' : 'pointer',
-                                                opacity: (isInteracting || !manualText) ? 0.6 : 1
-                                            }}
-                                        >
-                                            Enviar Texto
-                                        </button>
-                                    </div>
-                                    
-                                    {/* Botones de teclas rápidas */}
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                        {['Enter', 'Tab', 'Escape', 'Backspace'].map(k => (
-                                            <button
-                                                key={k}
-                                                onClick={() => sendManualKey(k)}
-                                                disabled={isInteracting}
-                                                style={{
-                                                    background: '#2a2a2a',
-                                                    color: '#eee',
-                                                    border: '1px solid #444',
-                                                    borderRadius: '6px',
-                                                    padding: '8px 14px',
-                                                    fontSize: '12px',
-                                                    fontWeight: '600',
-                                                    cursor: isInteracting ? 'not-allowed' : 'pointer'
-                                                }}
-                                            >
-                                                {k === 'Backspace' ? 'Borrar' : k === 'Escape' ? 'Esc' : k}
-                                            </button>
-                                        ))}
-                                    </div>
-
-                                    {/* Botones de desbloqueo y cierre forzado de sesión (individual o todos) */}
-                                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                                        <button
-                                            onClick={() => handleUnlockBot(activeMonitorBot)}
-                                            disabled={isInteracting || unlockingBotKey === activeMonitorBot}
-                                            style={{
-                                                background: '#ef6c00',
-                                                color: '#fff',
-                                                border: 'none',
-                                                borderRadius: '6px',
-                                                padding: '8px 14px',
-                                                fontWeight: 'bold',
-                                                fontSize: '12px',
-                                                cursor: isInteracting ? 'not-allowed' : 'pointer'
-                                            }}
-                                        >
-                                            🔓 Destrabar OnBase ({activeMonitorBot})
-                                        </button>
-                                        <button
-                                            onClick={() => killAutomation(activeMonitorBot)}
-                                            disabled={isInteracting}
-                                            style={{
-                                                background: '#d32f2f',
-                                                color: '#fff',
-                                                border: 'none',
-                                                borderRadius: '6px',
-                                                padding: '8px 14px',
-                                                fontWeight: 'bold',
-                                                fontSize: '12px',
-                                                cursor: isInteracting ? 'not-allowed' : 'pointer'
-                                            }}
-                                        >
-                                            🛑 Detener Bot ({activeMonitorBot})
-                                        </button>
-                                        <button
-                                            onClick={() => killAutomation('all')}
-                                            disabled={isInteracting}
-                                            style={{
-                                                background: '#7f1d1d',
-                                                color: '#fff',
-                                                border: '1px solid #ef4444',
-                                                borderRadius: '6px',
-                                                padding: '8px 14px',
-                                                fontWeight: 'bold',
-                                                fontSize: '12px',
-                                                cursor: isInteracting ? 'not-allowed' : 'pointer'
-                                            }}
-                                        >
-                                            🛑 Detener los 3 Bots
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        ) : (
-                            <div style={{ height: '50vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#aaa' }}>
-                                Sin transmisión activa en {activeBotState.label || `Bot ${activeMonitorBot}`}
-                            </div>
-                        )}
+                <div className="ca-modal-backdrop" onClick={() => setIsMonitorExpanded(false)}>
+                    <div className="ca-modal-shell" onClick={(e) => e.stopPropagation()}>
+                        <CargueAesLiveMonitor
+                            mode="studio"
+                            isModal
+                            onCloseModal={() => setIsMonitorExpanded(false)}
+                            {...liveMonitorSharedProps}
+                        />
                     </div>
                 </div>
             )}
@@ -5034,7 +5077,7 @@ function CargueAes() {
             {alertModalOpen && (
                 <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.65)', zIndex: 9998, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
                     <div style={{ backgroundColor: '#fff', borderRadius: '12px', maxWidth: '560px', width: '100%', overflow: 'hidden', boxShadow: '0 15px 35px rgba(0,0,0,0.25)' }}>
-                        <div style={{ background: 'linear-gradient(135deg, #006064 0%, #00838f 100%)', color: '#fff', padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ background: 'linear-gradient(135deg, #0C2146 0%, #003893 100%)', color: '#fff', padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <h3 style={{ margin: 0, fontSize: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                 📱 Alertas a Móvil / PC y Watchdog Anti-Bloqueo OnBase
                             </h3>
@@ -5043,7 +5086,7 @@ function CargueAes() {
                             </button>
                         </div>
                         <form onSubmit={handleSaveAlertSettings} style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '12px' }}>
-                            <div style={{ backgroundColor: '#e0f7fa', border: '1px solid #80deea', borderRadius: '8px', padding: '10px 12px', color: '#006064', lineHeight: 1.4 }}>
+                            <div style={{ backgroundColor: '#e0f7fa', border: '1px solid #80deea', borderRadius: '8px', padding: '10px 12px', color: '#0C2146', lineHeight: 1.4 }}>
                                 <strong>¿Cómo funciona?</strong> Cuando cualquiera de los Bots se quede pensando o bloqueado en OnBase o cuando un expediente complete su verificación al <strong>50% y 100%</strong>, el sistema intentará destrabarlo automáticamente y enviará una notificación instantánea a su celular y correo.
                             </div>
                             <div>
@@ -5055,7 +5098,7 @@ function CargueAes() {
                                     value={alertSettingsForm.onbase_alert_ntfy_topic || ''}
                                     onChange={e => setAlertSettingsForm(f => ({ ...f, onbase_alert_ntfy_topic: e.target.value }))}
                                     placeholder="sena-cimi-onbase-alertas"
-                                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #ccc', fontWeight: 'bold', color: '#006064' }}
+                                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #ccc', fontWeight: 'bold', color: '#0C2146' }}
                                 />
                                 <div style={{ fontSize: '10px', color: '#666', marginTop: '3px' }}>
                                     Descargue la app <strong>ntfy</strong> en su celular y suscríbase al tema: <code>{alertSettingsForm.onbase_alert_ntfy_topic || 'sena-cimi-onbase-alertas'}</code> (o abra <code>https://ntfy.sh/{alertSettingsForm.onbase_alert_ntfy_topic || 'sena-cimi-onbase-alertas'}</code>).
@@ -5073,7 +5116,7 @@ function CargueAes() {
                                     style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #ccc' }}
                                 />
                             </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
                                 <div>
                                     <label style={{ display: 'block', fontWeight: 'bold', color: '#333', marginBottom: '4px' }}>
                                         🤖 Telegram Bot Token (Opcional)
@@ -5119,11 +5162,94 @@ function CargueAes() {
                                     <button
                                         type="submit"
                                         disabled={savingAlertSettings}
-                                        style={{ padding: '9px 16px', borderRadius: '6px', border: 'none', backgroundColor: '#00838f', color: '#fff', fontWeight: 'bold', cursor: 'pointer' }}
+                                        style={{ padding: '9px 16px', borderRadius: '6px', border: 'none', backgroundColor: '#003893', color: '#fff', fontWeight: 'bold', cursor: 'pointer' }}
                                     >
                                         💾 {savingAlertSettings ? 'Guardando...' : 'Guardar Configuración'}
                                     </button>
                                 </div>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {credsModalOpen && (
+                <div style={{
+                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+                    backgroundColor: 'rgba(0,0,0,0.65)', zIndex: 10050,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
+                }}>
+                    <div style={{
+                        backgroundColor: '#fff', borderRadius: '14px', width: '480px', maxWidth: '95vw',
+                        boxShadow: '0 20px 50px rgba(0,0,0,0.35)', overflow: 'hidden', border: '2px solid #003893'
+                    }}>
+                        <div style={{ padding: '14px 18px', backgroundColor: '#003893', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontWeight: 'bold', fontSize: '15px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <Key size={18} /> Credenciales OnBase · Mi Robot (681040)
+                            </span>
+                            <button type="button" onClick={() => setCredsModalOpen(false)} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}>
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <form onSubmit={handleSaveMyCredentials} style={{ padding: '18px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            <div style={{ fontSize: '12.5px', color: '#334155', backgroundColor: '#EFF6FF', border: '1px solid #BFDBFE', padding: '10px 12px', borderRadius: '8px', lineHeight: '1.5' }}>
+                                Estas credenciales son <strong>exclusivas de tu robot independiente (Bot 5)</strong> y del Bot Auditor cuando revisa tus expedientes de <strong>{myCreds.depName}</strong>. No afectan las cuentas de otras dependencias.
+                            </div>
+                            <div>
+                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', color: '#1e293b', marginBottom: '5px' }}>
+                                    Usuario OnBase
+                                </label>
+                                <input
+                                    type="text"
+                                    value={credsForm.onbase_user}
+                                    onChange={e => setCredsForm(f => ({ ...f, onbase_user: e.target.value }))}
+                                    placeholder="Ej. NSACUNAM"
+                                    required
+                                    style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1.5px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                                />
+                            </div>
+                            <div>
+                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', color: '#1e293b', marginBottom: '5px' }}>
+                                    Contraseña OnBase {myCreds.hasPassword ? '(dejar vacía para conservar la actual)' : ''}
+                                </label>
+                                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                                    <input
+                                        type={showCredsPass ? 'text' : 'password'}
+                                        value={credsForm.onbase_pass}
+                                        onChange={e => setCredsForm(f => ({ ...f, onbase_pass: e.target.value }))}
+                                        placeholder={myCreds.hasPassword ? '•••••••• (guardada)' : 'Ingrese su contraseña de OnBase'}
+                                        required={!myCreds.hasPassword}
+                                        style={{ width: '100%', padding: '9px 38px 9px 12px', borderRadius: '8px', border: '1.5px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowCredsPass(p => !p)}
+                                        style={{ position: 'absolute', right: '8px', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+                                    >
+                                        {showCredsPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                                    </button>
+                                </div>
+                            </div>
+                            {credsError && (
+                                <div style={{ padding: '8px 10px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '6px', color: '#b91c1c', fontSize: '12px', fontWeight: '600' }}>
+                                    {credsError}
+                                </div>
+                            )}
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setCredsModalOpen(false)}
+                                    style={{ padding: '9px 14px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', color: '#475569', fontWeight: 'bold', cursor: 'pointer', fontSize: '12px' }}
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={savingCreds}
+                                    style={{ padding: '9px 16px', borderRadius: '8px', border: 'none', backgroundColor: '#003893', color: '#fff', fontWeight: 'bold', cursor: 'pointer', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}
+                                >
+                                    <Save size={15} /> {savingCreds ? 'Guardando...' : 'Guardar Credenciales'}
+                                </button>
                             </div>
                         </form>
                     </div>

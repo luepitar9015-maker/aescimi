@@ -311,6 +311,7 @@ router.get('/subseries/all', (req, res) => {
         SELECT 
             'subseries' as type,
             sub.id, 
+            sub.series_id as parent_series_id,
             sub.subseries_code, 
             sub.subseries_name, 
             sub.metadata_labels, 
@@ -332,6 +333,7 @@ router.get('/subseries/all', (req, res) => {
         SELECT 
             'series' as type,
             s.id, 
+            s.id as parent_series_id,
             s.series_code as subseries_code, 
             s.series_name as subseries_name, 
             s.metadata_labels, 
@@ -357,24 +359,21 @@ router.get('/subseries/all', (req, res) => {
         `;
         db.all(allowedQ, [req.user.id], (err, perms) => {
             if (err) return res.status(500).json({ error: err.message });
-            if (perms.length === 0) return res.json({ data: [] });
+            if (!perms || perms.length === 0) return res.json({ data: [] });
 
-            const seriesIds = perms.map(p => p.series_id).filter(Boolean);
-            const subseriesIds = perms.map(p => p.subseries_id).filter(Boolean);
+            const seriesIds = perms.map(p => Number(p.series_id)).filter(Boolean);
+            const subseriesIds = perms.map(p => Number(p.subseries_id)).filter(Boolean);
+            const paramSeriesIds = seriesIds.length > 0 ? seriesIds : [-1];
+            const paramSubseriesIds = subseriesIds.length > 0 ? subseriesIds : [-1];
 
-            let filter = " WHERE (1=0 ";
-            if (seriesIds.length > 0) filter += ` OR series_id IN (${seriesIds.join(',')})`;
-            if (subseriesIds.length > 0) filter += ` OR id IN (${subseriesIds.join(',')})`;
-            filter += ")";
+            const finalWrapped = `
+                SELECT * FROM (${query}) AS all_trd
+                WHERE (parent_series_id = ANY($1::int[]))
+                   OR (type = 'subseries' AND id = ANY($2::int[]))
+                ORDER BY subseries_code ASC
+            `;
 
-            // We need to apply filter to both parts of UNION if we want to be exact, or wrap the whole things
-            const wrappedQuery = `SELECT * FROM (${query}) AS all_trd WHERE (1=0 `;
-            let filterParts = [];
-            if (seriesIds.length > 0) filterParts.push(`series_id IN (${seriesIds.join(',')})`);
-            if (subseriesIds.length > 0) filterParts.push(`id IN (${subseriesIds.join(',')})`);
-            const finalWrapped = `SELECT * FROM (${query}) AS all_trd WHERE ${filterParts.join(' OR ')} ORDER BY subseries_code ASC`;
-
-            db.all(finalWrapped, [], (err, rows) => {
+            db.all(finalWrapped, [paramSeriesIds, paramSubseriesIds], (err, rows) => {
                 if (err) return res.status(500).json({ error: err.message });
                 handleRows(rows);
             });
@@ -382,7 +381,7 @@ router.get('/subseries/all', (req, res) => {
         return;
     }
 
-    const handleRows = (rows) => {
+    function handleRows(rows) {
         db.all("SELECT series_id, subseries_id, stage FROM trd_typologies WHERE stage IS NOT NULL AND TRIM(stage) != '' ORDER BY id ASC", [], (stageErr, stageRows) => {
             const stagesBySer = {};
             const stagesBySub = {};

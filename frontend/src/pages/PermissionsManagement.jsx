@@ -89,16 +89,24 @@ export default function PermissionsManagement() {
     if (loading) return <div className="p-8 text-center text-gray-500"><RefreshCw className="animate-spin inline mr-2" /> Cargando permisos...</div>;
 
     return (
-        <div className="p-6 max-w-4xl mx-auto">
-            <div className="flex justify-between items-center mb-6">
-                <h1 className="text-2xl font-bold flex items-center gap-2">
-                    <Shield className="text-purple-600" /> Control de Accesos por Rol
-                </h1>
-                {status && (
-                    <div className={`px-4 py-2 rounded text-sm font-medium ${status.includes('Error') ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
-                        {status}
+        <div className="w-full max-w-5xl min-w-0">
+            <div className="module-hero">
+                <div className="module-hero-inner">
+                    <div className="min-w-0">
+                        <h1 className="text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2.5 m-0">
+                            <Shield size={22} className="text-[#93C5FD]" /> Control de Accesos por Rol
+                        </h1>
+                        <p className="text-xs sm:text-[13px] text-slate-200 mt-1 mb-0">
+                            Defina la visibilidad y operación permitida para cada rol del sistema.
+                        </p>
                     </div>
-                )}
+                    {status && (
+                        <div className={`px-3.5 py-1.5 rounded-lg text-xs font-bold ${status.includes('Error') ? 'bg-[#FEE2E2] text-[#B91C1C]' : 'bg-white text-[#0C2146]'}`}>
+                            {status}
+                        </div>
+                    )}
+                </div>
+                <div className="tricolor-bar" />
             </div>
 
             <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
@@ -129,12 +137,12 @@ export default function PermissionsManagement() {
                                                 <button
                                                     onClick={() => togglePermission(role, moduleId, isAllowed ? 1 : 0)}
                                                     disabled={saving}
-                                                    className={`w-12 h-6 rounded-full transition-all relative ${isAllowed ? 'bg-green-500' : 'bg-gray-300'}`}
+                                                    className={`w-12 h-6 rounded-full transition-all relative ${isAllowed ? 'bg-blue-500' : 'bg-gray-300'}`}
                                                 >
                                                     <div className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${isAllowed ? 'left-7' : 'left-1'}`}></div>
                                                 </button>
                                                 <div className="text-[9px] mt-1 uppercase font-bold text-gray-400">
-                                                    {isAllowed ? <span className="text-green-600">Visible</span> : 'Oculto'}
+                                                    {isAllowed ? <span className="text-blue-600">Visible</span> : 'Oculto'}
                                                 </div>
                                             </td>
                                         );

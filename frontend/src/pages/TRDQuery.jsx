@@ -38,22 +38,27 @@ export default function TRDQuery() {
     );
 
     return (
-        <div className="p-6 max-w-5xl mx-auto">
-            <div className="flex justify-between items-center mb-6">
-                <div>
-                    <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
-                        <Database className="text-indigo-600" /> Consulta de Series y Subseries (TRD)
-                    </h1>
-                    <p className="text-gray-500 text-sm">Visualice y busque la estructura documental oficial.</p>
+        <div className="w-full min-w-0">
+            <div className="module-hero">
+                <div className="module-hero-inner">
+                    <div className="min-w-0">
+                        <h1 className="text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2.5 m-0">
+                            <Database size={22} className="text-[#93C5FD]" /> Consulta de Series y Subseries (TRD)
+                        </h1>
+                        <p className="text-slate-200 text-xs sm:text-[13px] mt-1 mb-0">
+                            Visualice y busque la estructura documental oficial vigente.
+                        </p>
+                    </div>
                 </div>
+                <div className="tricolor-bar" />
             </div>
 
-            <div className="mb-6 relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
+            <div className="mb-5 relative">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#003893]" size={18} />
                 <input
                     type="text"
                     placeholder="Buscar por código o nombre de serie/subserie..."
-                    className="w-full pl-10 pr-4 py-3 rounded-xl border border-gray-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all shadow-sm"
+                    className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-[#003893] outline-none transition-all shadow-sm text-sm"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                 />

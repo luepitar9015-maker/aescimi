@@ -954,6 +954,9 @@ router.get('/reports/assigned-without-docs-excel', async (req, res) => {
     }
 });
 
+// Suite Ejecutiva Exclusiva Superadmin (6 pilares estratégicos)
+router.use('/suite', require('./superuserSuite'));
+
 module.exports = router;
 
 

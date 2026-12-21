@@ -11,7 +11,7 @@ const runLinuxDiskAndBrowserGuard = (isExit = false) => {
         if (process.platform !== 'linux') return;
         const fsLocal = require('fs');
         const pathLocal = require('path');
-        const { execSync } = require('child_process');
+        const { exec, execSync } = require('child_process');
 
         if (fsLocal.existsSync('/mnt/almacen')) {
             const safeTmp = '/mnt/almacen/.puppeteer_tmp';
@@ -24,7 +24,11 @@ const runLinuxDiskAndBrowserGuard = (isExit = false) => {
             } catch {}
         }
 
-        execSync('rm -rf /tmp/puppeteer_dev_chrome_profile-* /tmp/puppeteer_aes_bot_* /tmp/.org.chromium.Chromium.* 2>/dev/null || true');
+        if (isExit) {
+            execSync('rm -rf /tmp/puppeteer_dev_chrome_profile-* /tmp/puppeteer_aes_bot_* /tmp/.org.chromium.Chromium.* 2>/dev/null || true');
+        } else {
+            exec('rm -rf /tmp/puppeteer_dev_chrome_profile-* /tmp/.org.chromium.Chromium.* 2>/dev/null || true', () => {});
+        }
 
         if (!isExit) {
             const pm2LogDirs = ['/home/cimi/.pm2/logs', '/root/.pm2/logs'];
@@ -117,7 +121,7 @@ const authLimiter = rateLimit({
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-// Compresión GZIP nativa para respuestas JSON grandes (ej. /api/expedientes de 2.9 MB -> ~200 KB)
+// Compresión GZIP asíncrona para respuestas JSON grandes (sin bloquear el Event Loop)
 const zlib = require('zlib');
 app.use((req, res, next) => {
     const acceptEnc = String(req.headers['accept-encoding'] || '');
@@ -129,12 +133,18 @@ app.use((req, res, next) => {
             if (!payload || payload.length < 2048 || res.headersSent) {
                 return origJson(body);
             }
-            const compressed = zlib.gzipSync(Buffer.from(payload, 'utf8'), { level: 5 });
-            res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            res.setHeader('Content-Encoding', 'gzip');
-            res.setHeader('Vary', 'Accept-Encoding');
-            res.setHeader('Content-Length', compressed.length);
-            return res.send(compressed);
+            zlib.gzip(Buffer.from(payload, 'utf8'), { level: 4 }, (err, compressed) => {
+                if (res.headersSent) return;
+                if (err || !compressed) {
+                    return origJson(body);
+                }
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.setHeader('Content-Encoding', 'gzip');
+                res.setHeader('Vary', 'Accept-Encoding');
+                res.setHeader('Content-Length', compressed.length);
+                res.send(compressed);
+            });
+            return res;
         } catch (_) {
             return origJson(body);
         }
@@ -177,6 +187,10 @@ const ensureSchema = async () => {
     try {
         await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_activity TIMESTAMP');
         await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active INTEGER DEFAULT 1');
+        await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS supervisor_id INTEGER');
+        await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_supervisor INTEGER DEFAULT 0');
+        await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS contract_number TEXT');
+        await pool.query('CREATE INDEX IF NOT EXISTS idx_users_supervisor_id ON users (supervisor_id)').catch(() => {});
         await pool.query('ALTER TABLE trd_typologies ADD COLUMN IF NOT EXISTS stage TEXT');
         await pool.query('ALTER TABLE user_trd_permissions ADD COLUMN IF NOT EXISTS allowed_stages TEXT');
         await pool.query(`
@@ -303,8 +317,28 @@ app.use(enforceLicense);
 // Setup multer for file upload
 const upload = multer({ dest: 'uploads/' });
 
-// Servir archivos subidos (PDFs generados y anexos de deserciones)
+// Bloquear acceso directo a archivos estáticos /uploads para usuarios con rol restringido de solo descarga FUID
+app.use(['/uploads', '/mnt/almacen/deserciones_uploads'], (req, res, next) => {
+    const isCookieFuidOnly = /(?:^|;\s*)sena_fuid_only=1(?:;|$)/.test(String(req.headers.cookie || ''));
+    if (req.user?.role === 'instructor_fuid' || (!req.user && isCookieFuidOnly)) {
+        return res.status(403).json({
+            error: 'Su perfil únicamente está autorizado para descargar el Formato Único de Inventario Documental (FUID). No tiene acceso a los archivos.'
+        });
+    }
+    next();
+});
+
+// Servir archivos subidos (PDFs generados y anexos de deserciones en /uploads y en /mnt/almacen/deserciones_uploads)
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+if (fs.existsSync('/mnt/almacen')) {
+    const almacenDesercionesDir = '/mnt/almacen/deserciones_uploads';
+    try {
+        if (!fs.existsSync(almacenDesercionesDir)) fs.mkdirSync(almacenDesercionesDir, { recursive: true });
+    } catch (_) {}
+    app.use('/mnt/almacen/deserciones_uploads', express.static(almacenDesercionesDir));
+    app.use('/uploads/deserciones', express.static(almacenDesercionesDir));
+    app.use('/uploads/deserciones_pdf', express.static(path.join(almacenDesercionesDir, 'oficios_pdf')));
+}
 
 // Register API Routes
 app.use('/api/auth/login', authLimiter); // Apply rate limiter to login
@@ -327,6 +361,7 @@ app.use('/api/audit', require('./routes/audit')); // Audit Log Routes
 app.use('/api/deserciones', require('./routes/deserciones')); // Módulo de Deserciones (OnBase)
 app.use('/api/aes-confirmations', require('./routes/aes_confirmations')); // Registro Horario de Confirmación Cargue AES
 app.use('/api/historias-academicas', require('./routes/historias_academicas')); // Sincronización Correo y Validación Historias Académicas (68.9224.4-37)
+app.use('/api/sharepoint-import', require('./routes/sharepoint_import')); // Absorción directa desde enlaces SharePoint / OneDrive
 
 // ── RUTA TEMPORAL: Reproductor de video para análisis (SOLO USO LOCAL) ──
 app.get('/video-player', (req, res) => {
@@ -683,11 +718,11 @@ app.use((req, res, next) => {
 // ══════════════════════════════════════════════════════════════
 const http = require('http');
 
-function startServer(targetPort, retries = 5) {
+function startServer(targetPort, retries = 15) {
     const srv = http.createServer(app);
     srv.setTimeout(600000);
-    srv.headersTimeout = 600000;
-    srv.keepAliveTimeout = 600000;
+    srv.keepAliveTimeout = 65000;
+    srv.headersTimeout = 70000;
 
     srv.on('error', (err) => {
         if (err.code === 'EADDRINUSE' && retries > 0) {
@@ -695,6 +730,7 @@ function startServer(targetPort, retries = 5) {
             setTimeout(() => startServer(targetPort, retries - 1), 1000);
         } else {
             console.error(`[SERVER CRITICAL] Error fatal escuchando en puerto ${targetPort}:`, err.message);
+            process.exit(1);
         }
     });
 

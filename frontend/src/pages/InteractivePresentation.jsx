@@ -262,17 +262,17 @@ export default function InteractivePresentation() {
       content: (
         <div className="flex flex-col items-center justify-center h-full text-center p-6 space-y-6 animate-[fadeIn_0.5s_ease-out]">
           <div className="relative">
-            <div className="absolute inset-0 bg-[#39A900] blur-3xl opacity-20 rounded-full w-48 h-48 mx-auto -top-4"></div>
+            <div className="absolute inset-0 bg-[#003893] blur-3xl opacity-20 rounded-full w-48 h-48 mx-auto -top-4"></div>
             <div className="relative bg-slate-900 border border-slate-700/60 p-6 rounded-3xl inline-flex items-center justify-center shadow-2xl">
-              <Zap size={64} className="text-[#39A900] animate-pulse" />
+              <Zap size={64} className="text-[#003893] animate-pulse" />
             </div>
           </div>
           <div className="space-y-3">
-            <span className="text-xs font-bold tracking-[0.2em] text-[#39A900] uppercase">Proyecto de Innovación Digital</span>
+            <span className="text-xs font-bold tracking-[0.2em] text-[#003893] uppercase">Proyecto de Innovación Digital</span>
             <h2 className="text-4xl md:text-5xl font-black text-white tracking-tight leading-tight font-outfit">
               Automatización Inteligente del Archivo Electrónico
             </h2>
-            <p className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-cyan-400 font-bold text-xl md:text-2xl max-w-xl mx-auto font-outfit">
+            <p className="text-transparent bg-clip-text bg-gradient-to-r from-[#0C2146] to-cyan-400 font-bold text-xl md:text-2xl max-w-xl mx-auto font-outfit">
               Agilidad, cumplimiento y preservación
             </p>
             <p className="text-slate-400 text-sm max-w-lg mx-auto font-medium">
@@ -282,7 +282,7 @@ export default function InteractivePresentation() {
           <div className="flex gap-3 justify-center pt-2">
             <span className="bg-slate-900/80 border border-slate-800 text-slate-350 text-[10px] px-3.5 py-1.5 rounded-full font-bold">✨ Gemini 1.5 Flash</span>
             <span className="bg-slate-900/80 border border-slate-800 text-slate-350 text-[10px] px-3.5 py-1.5 rounded-full font-bold">🤖 Robots Puppeteer</span>
-            <span className="bg-slate-900/80 border border-slate-800 text-[#39A900] border-[#39A900]/30 text-[10px] px-3.5 py-1.5 rounded-full font-bold">📂 Cumplimiento TRD</span>
+            <span className="bg-slate-900/80 border border-slate-800 text-[#003893] border-[#003893]/30 text-[10px] px-3.5 py-1.5 rounded-full font-bold">📂 Cumplimiento TRD</span>
           </div>
         </div>
       )
@@ -384,7 +384,7 @@ export default function InteractivePresentation() {
                   <th class="p-3">Paso</th>
                   <th class="p-3">Operación Manual</th>
                   <th class="p-3 text-red-400">Riesgos y Limitantes</th>
-                  <th class="p-3 text-[#39A900]">Solución Automática</th>
+                  <th class="p-3 text-[#003893]">Solución Automática</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-800/60 text-left">
@@ -392,31 +392,31 @@ export default function InteractivePresentation() {
                   <td class="p-3 font-bold text-slate-350">1. Descarga</td>
                   <td class="p-3 text-slate-400">Descargar archivos PDF desde correos o OneDrive locales.</td>
                   <td class="p-3 text-slate-400">Desorden, archivos duplicados.</td>
-                  <td class="p-3 text-[#39A900] font-bold">API Ingesta Directa</td>
+                  <td class="p-3 text-[#003893] font-bold">API Ingesta Directa</td>
                 </tr>
                 <tr>
                   <td class="p-3 font-bold text-slate-350">2. Lectura</td>
                   <td class="p-3 text-slate-400">Leer y deducir la tipología según la TRD.</td>
                   <td class="p-3 text-slate-400">Clasificación subjetiva/errónea.</td>
-                  <td class="p-3 text-[#39A900] font-bold">Modelado Cognitivo IA</td>
+                  <td class="p-3 text-[#003893] font-bold">Modelado Cognitivo IA</td>
                 </tr>
                 <tr>
                   <td class="p-3 font-bold text-slate-350">3. Login</td>
                   <td class="p-3 text-slate-400">Superar Microsoft SSO y alertas de MFA corporativas.</td>
                   <td class="p-3 text-slate-400">Pérdida por sesiones caídas.</td>
-                  <td class="p-3 text-[#39A900] font-bold">Automáta Puppeteer</td>
+                  <td class="p-3 text-[#003893] font-bold">Automáta Puppeteer</td>
                 </tr>
                 <tr>
                   <td class="p-3 font-bold text-slate-350">4. Digitación</td>
                   <td class="p-3 text-slate-400">Digitar nombres, cédulas y fechas del expediente.</td>
                   <td class="p-3 text-slate-400">Errores tipográficos humanos.</td>
-                  <td class="p-3 text-[#39A900] font-bold">OCR por Recorte Dinámico</td>
+                  <td class="p-3 text-[#003893] font-bold">OCR por Recorte Dinámico</td>
                 </tr>
                 <tr>
                   <td class="p-3 font-bold text-slate-350">5. OneDrive</td>
                   <td class="p-3 text-slate-400">Crear carpetas y renombrar PDFs a mano.</td>
                   <td class="p-3 text-slate-400">Inconsistencia en la nomenclatura.</td>
-                  <td class="p-3 text-[#39A900] font-bold">Estructura Simétrica</td>
+                  <td class="p-3 text-[#003893] font-bold">Estructura Simétrica</td>
                 </tr>
               </tbody>
             </table>
@@ -435,12 +435,12 @@ export default function InteractivePresentation() {
             <div>
               <div className="flex justify-between text-xs font-bold text-slate-400 mb-1.5">
                 <span>Documentos diarios a procesar:</span>
-                <span className="text-[#39A900] font-black text-sm bg-slate-950 px-2.5 py-0.5 rounded">{dailyDocs}</span>
+                <span className="text-[#003893] font-black text-sm bg-slate-950 px-2.5 py-0.5 rounded">{dailyDocs}</span>
               </div>
               <input 
                 type="range" min="10" max="1000" step="10"
                 value={dailyDocs} onChange={(e) => setDailyDocs(parseInt(e.target.value))}
-                className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-[#39A900] outline-none"
+                className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-[#003893] outline-none"
               />
             </div>
             
@@ -450,7 +450,7 @@ export default function InteractivePresentation() {
                 <input 
                   type="number" min="1" max="15" 
                   value={manualTime} onChange={(e) => setManualTime(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-slate-950 border border-slate-850 text-xs text-slate-200 p-2 rounded-xl focus:border-[#39A900] outline-none font-bold"
+                  className="w-full bg-slate-950 border border-slate-850 text-xs text-slate-200 p-2 rounded-xl focus:border-[#003893] outline-none font-bold"
                 />
               </div>
               <div>
@@ -458,7 +458,7 @@ export default function InteractivePresentation() {
                 <input 
                   type="number" min="5" max="60" 
                   value={autoTime} onChange={(e) => setAutoTime(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-slate-950 border border-slate-850 text-xs text-slate-200 p-2 rounded-xl focus:border-[#39A900] outline-none font-bold"
+                  className="w-full bg-slate-950 border border-slate-850 text-xs text-slate-200 p-2 rounded-xl focus:border-[#003893] outline-none font-bold"
                 />
               </div>
             </div>
@@ -466,7 +466,7 @@ export default function InteractivePresentation() {
 
           <div className="bg-slate-950/80 border border-slate-850 rounded-3xl p-5 space-y-4">
             <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-[#39A900] animate-ping"></span>
+              <span className="w-2 h-2 rounded-full bg-[#003893] animate-ping"></span>
               Retorno Operativo Estimado
             </h4>
             
@@ -477,11 +477,11 @@ export default function InteractivePresentation() {
               </div>
               <div className="bg-slate-900/40 p-3.5 rounded-2xl border border-slate-850 text-center">
                 <span className="block text-[9px] font-bold text-slate-500 uppercase">Tiempo Robot</span>
-                <span className="text-base font-black text-green-400 block mt-1">{(dailyAutoHours * 60).toFixed(1)} mins</span>
+                <span className="text-base font-black text-blue-400 block mt-1">{(dailyAutoHours * 60).toFixed(1)} mins</span>
               </div>
               <div className="bg-slate-900/40 p-3.5 rounded-2xl border border-slate-850 text-center">
                 <span className="block text-[9px] font-bold text-slate-500 uppercase">Aumento Vel.</span>
-                <span className="text-base font-black text-[#39A900] block mt-1">{relativeSpeed}x</span>
+                <span className="text-base font-black text-[#003893] block mt-1">{relativeSpeed}x</span>
               </div>
             </div>
 
@@ -495,7 +495,7 @@ export default function InteractivePresentation() {
                   <span>{manualTime} mins</span>
                 </div>
                 <div className="w-full bg-slate-900 h-2 rounded-full overflow-hidden border border-slate-800">
-                  <div className="bg-gradient-to-r from-red-500 to-rose-450 h-full rounded-full transition-all duration-300" style={{ width: '100%' }}></div>
+                  <div className="bg-gradient-to-r from-red-500 to-[#003893] h-full rounded-full transition-all duration-300" style={{ width: '100%' }}></div>
                 </div>
               </div>
 
@@ -505,15 +505,15 @@ export default function InteractivePresentation() {
                   <span>{autoTime} secs</span>
                 </div>
                 <div className="w-full bg-slate-900 h-2 rounded-full overflow-hidden border border-slate-800">
-                  <div className="bg-gradient-to-r from-sena-green to-emerald-400 h-full rounded-full transition-all duration-300" style={{ width: `${Math.min((autoTime / (manualTime * 60)) * 100, 100)}%` }}></div>
+                  <div className="bg-gradient-to-r from-sena-green to-[#003893] h-full rounded-full transition-all duration-300" style={{ width: `${Math.min((autoTime / (manualTime * 60)) * 100, 100)}%` }}></div>
                 </div>
               </div>
             </div>
 
-            <div className="bg-[#39A900]/5 border border-[#39A900]/20 p-3.5 rounded-2xl text-center">
+            <div className="bg-[#003893]/5 border border-[#003893]/20 p-3.5 rounded-2xl text-center">
               <p className="text-xs text-slate-350">
-                Liberas <strong className="text-[#39A900] text-sm">{timeSavedHours.toFixed(1)} horas/día</strong> del personal. 
-                <span className="block text-[10px] text-slate-455 mt-1">Ahorras <strong className="text-[#39A900]">{monthlySavedDays.toFixed(1)} días laborales</strong> al mes.</span>
+                Liberas <strong className="text-[#003893] text-sm">{timeSavedHours.toFixed(1)} horas/día</strong> del personal. 
+                <span className="block text-[10px] text-slate-455 mt-1">Ahorras <strong className="text-[#003893]">{monthlySavedDays.toFixed(1)} días laborales</strong> al mes.</span>
               </p>
             </div>
           </div>
@@ -529,13 +529,13 @@ export default function InteractivePresentation() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center w-full max-w-5xl p-2 text-left animate-[fadeIn_0.5s_ease-out]">
           
           {/* Left: IA */}
-          <div className="bg-slate-900/40 border border-slate-800 p-5 rounded-2xl flex flex-col justify-between hover:border-[#39A900]/25 transition-all min-h-[320px] h-auto pb-6">
+          <div className="bg-slate-900/40 border border-slate-800 p-5 rounded-2xl flex flex-col justify-between hover:border-[#003893]/25 transition-all min-h-[320px] h-auto pb-6">
             <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <span className="text-xl">🧠</span>
                 <h4 className="text-sm font-black text-white font-outfit">Cerebro (IA)</h4>
               </div>
-              <span className="inline-block text-[8px] font-bold text-[#39A900] bg-[#39A900]/10 px-2 py-0.5 rounded uppercase font-outfit">Gemini 1.5 Flash</span>
+              <span className="inline-block text-[8px] font-bold text-[#003893] bg-[#003893]/10 px-2 py-0.5 rounded uppercase font-outfit">Gemini 1.5 Flash</span>
               <ul className="text-[10px] text-slate-400 space-y-1.5 list-disc list-inside pt-1 font-medium leading-normal">
                 <li>Lectura cognitiva de PDFs.</li>
                 <li>Deducción de tipología TRD.</li>
@@ -585,7 +585,7 @@ export default function InteractivePresentation() {
             <svg viewBox="0 0 500 240" className="w-full h-full text-white font-sans">
               <defs>
                 <marker id="arrow-react" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#39A900" />
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#003893" />
                 </marker>
                 <marker id="arrow-blue-react" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M 0 0 L 10 5 L 0 10 z" fill="#06b6d4" />
@@ -600,10 +600,10 @@ export default function InteractivePresentation() {
               <rect x="20" y="80" width="100" height="65" rx="8" fill="url(#grad-dark-react)" stroke="rgba(255,255,255,0.08)" strokeWidth="1.5" />
               <text x="70" y="105" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#fff">INTERFAZ (React)</text>
               <text x="70" y="120" textAnchor="middle" fontSize="8" fill="#94a3b8">Frontend & Visor</text>
-              <text x="70" y="132" textAnchor="middle" fontSize="7" fill="#39A900" fontWeight="bold">Control de Recorte</text>
+              <text x="70" y="132" textAnchor="middle" fontSize="7" fill="#003893" fontWeight="bold">Control de Recorte</text>
 
               {/* Arrows from UI to Node Backend */}
-              <path d="M 120 112 L 170 112" fill="none" stroke="#39A900" strokeWidth="2" markerEnd="url(#arrow-react)" />
+              <path d="M 120 112 L 170 112" fill="none" stroke="#003893" strokeWidth="2" markerEnd="url(#arrow-react)" />
               
               {/* Node 2: Node.js Backend */}
               <rect x="180" y="80" width="110" height="65" rx="8" fill="url(#grad-dark-react)" stroke="rgba(255,255,255,0.08)" strokeWidth="1.5" />
@@ -612,12 +612,12 @@ export default function InteractivePresentation() {
               <text x="235" y="132" textAnchor="middle" fontSize="7" fill="#06b6d4" fontWeight="bold">PostgreSQL DB</text>
 
               {/* Paths from Backend to IA & RPA */}
-              <path d="M 290 100 L 350 50" fill="none" stroke="#39A900" strokeWidth="1.5" markerEnd="url(#arrow-react)" />
+              <path d="M 290 100 L 350 50" fill="none" stroke="#003893" strokeWidth="1.5" markerEnd="url(#arrow-react)" />
               <path d="M 290 125 L 350 175" fill="none" stroke="#06b6d4" strokeWidth="1.5" markerEnd="url(#arrow-blue-react)" />
 
               {/* Node 3: Gemini IA */}
               <rect x="360" y="20" width="110" height="55" rx="8" fill="url(#grad-dark-react)" stroke="rgba(57,169,0,0.3)" strokeWidth="1" />
-              <text x="415" y="42" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#39A900">✨ Google Gemini</text>
+              <text x="415" y="42" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#003893">✨ Google Gemini</text>
               <text x="415" y="56" textAnchor="middle" fontSize="8" fill="#94a3b8">Clasificación & OCR</text>
 
               {/* Node 4: Puppeteer RPA */}
@@ -626,7 +626,7 @@ export default function InteractivePresentation() {
               <text x="415" y="186" textAnchor="middle" fontSize="8" fill="#94a3b8">Ingreso a ECM / Cloud</text>
 
               {/* Return path to Backend */}
-              <path d="M 360 45 L 250 45 L 250 80" fill="none" stroke="#39A900" strokeWidth="1" strokeDasharray="3,3" />
+              <path d="M 360 45 L 250 45 L 250 80" fill="none" stroke="#003893" strokeWidth="1" strokeDasharray="3,3" />
               <path d="M 360 180 L 220 180 L 220 145" fill="none" stroke="#06b6d4" strokeWidth="1" strokeDasharray="3,3" />
             </svg>
           </div>
@@ -669,7 +669,7 @@ export default function InteractivePresentation() {
                   disabled={simStep > 0 && simStep < 5}
                   className={`w-full p-2.5 rounded-xl border text-left text-xs transition-all ${
                     selectedDocId === doc.id 
-                      ? 'bg-slate-900 border-[#39A900] text-white shadow-md' 
+                      ? 'bg-slate-900 border-[#003893] text-white shadow-md' 
                       : 'bg-slate-950 border-slate-850 text-slate-400 hover:border-slate-800'
                   }`}
                 >
@@ -683,7 +683,7 @@ export default function InteractivePresentation() {
               {simStep === 0 || simStep === 5 ? (
                 <button
                   onClick={startSimulation}
-                  className="w-full bg-[#39A900] text-white hover:bg-[#329600] font-black text-xs p-2.5 rounded-xl shadow-lg flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+                  className="w-full bg-[#003893] text-white hover:bg-[#329600] font-black text-xs p-2.5 rounded-xl shadow-lg flex items-center justify-center gap-1.5 active:scale-95 transition-all"
                 >
                   <Play size={12} /> Correr Simulación
                 </button>
@@ -711,18 +711,18 @@ export default function InteractivePresentation() {
             {simStep === 1 && (
               <div className="w-full h-full flex flex-col justify-center items-center space-y-3 p-2 relative">
                 <div className="w-32 h-40 bg-slate-900 border border-slate-750 rounded-lg p-3 relative overflow-hidden shadow-2xl flex flex-col justify-between">
-                  <div className="absolute left-0 right-0 h-0.5 bg-green-400 shadow-[0_0_8px_#4ade80] animate-[laser-move_2s_ease-in-out_infinite] top-0"></div>
+                  <div className="absolute left-0 right-0 h-0.5 bg-blue-400 shadow-[0_0_8px_#60A5FA] animate-[laser-move_2s_ease-in-out_infinite] top-0"></div>
                   <div className="space-y-1.5">
                     <div className="h-1.5 w-1/3 bg-slate-700 rounded"></div>
                     <div className="h-1 w-full bg-slate-800 rounded"></div>
                     <div className="h-1 w-5/6 bg-slate-850 rounded"></div>
                   </div>
                   <div className="space-y-1">
-                    <div className="h-2.5 w-full bg-[#39A900]/15 border border-[#39A900]/30 rounded p-0.5 text-[6px] text-[#39A900] font-black truncate flex items-center gap-0.5">✓ {selectedDoc.metadata.solicitante}</div>
+                    <div className="h-2.5 w-full bg-[#003893]/15 border border-[#003893]/30 rounded p-0.5 text-[6px] text-[#003893] font-black truncate flex items-center gap-0.5">✓ {selectedDoc.metadata.solicitante}</div>
                     <div className="h-2.5 w-5/6 bg-blue-500/15 border border-blue-500/30 rounded p-0.5 text-[6px] text-blue-400 font-black truncate flex items-center gap-0.5">✓ {selectedDoc.metadata.cedula}</div>
                   </div>
                 </div>
-                <span className="text-[9px] font-black text-[#39A900] bg-[#39A900]/10 px-2 py-0.5 rounded-full uppercase tracking-wider">IA Leyendo PDF</span>
+                <span className="text-[9px] font-black text-[#003893] bg-[#003893]/10 px-2 py-0.5 rounded-full uppercase tracking-wider">IA Leyendo PDF</span>
               </div>
             )}
 
@@ -732,7 +732,7 @@ export default function InteractivePresentation() {
                   <div className="flex items-center gap-1 border-b border-slate-100 pb-1">
                     <div className="w-1.5 h-1.5 rounded-full bg-red-400"></div>
                     <div className="w-1.5 h-1.5 rounded-full bg-yellow-400"></div>
-                    <div className="w-1.5 h-1.5 rounded-full bg-green-400"></div>
+                    <div className="w-1.5 h-1.5 rounded-full bg-blue-400"></div>
                     <span className="text-[7px] text-slate-400 font-mono truncate">login.microsoftonline.com/auth</span>
                   </div>
                   <div className="text-center font-bold text-slate-700">Inicio de Sesión Corporativo</div>
@@ -768,9 +768,9 @@ export default function InteractivePresentation() {
                         <span className="block font-black text-slate-350">¿Aprobar inicio de sesión?</span>
                       </div>
                       {!mfaApproved ? (
-                        <button onClick={approveMfa} className="bg-green-600 hover:bg-green-700 text-white font-black text-[7px] py-1 px-1.5 rounded cursor-pointer transition-all active:scale-90">✓ APROBAR</button>
+                        <button onClick={approveMfa} className="bg-blue-600 hover:bg-blue-700 text-white font-black text-[7px] py-1 px-1.5 rounded cursor-pointer transition-all active:scale-90">✓ APROBAR</button>
                       ) : (
-                        <div className="bg-green-950/40 border border-green-900 text-green-400 font-black py-0.5 rounded">✓ APROBADO</div>
+                        <div className="bg-blue-950/40 border border-blue-900 text-blue-400 font-black py-0.5 rounded">✓ APROBADO</div>
                       )}
                     </div>
                   </div>
@@ -786,7 +786,7 @@ export default function InteractivePresentation() {
                 <div className="w-full bg-slate-900 border border-slate-750 rounded-xl p-3 shadow-2xl text-[8px] space-y-1.5">
                   <div className="bg-slate-950 border-b border-slate-850 p-1 flex justify-between items-center text-[6px]">
                     <span className="font-bold text-slate-450">GESTOR DOCUMENTAL CORPORATIVO (ECM)</span>
-                    <span className="text-[#39A900] font-black uppercase text-[5px] bg-[#39A900]/10 px-1 rounded animate-pulse">Robot Digitalizando...</span>
+                    <span className="text-[#003893] font-black uppercase text-[5px] bg-[#003893]/10 px-1 rounded animate-pulse">Robot Digitalizando...</span>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 text-left font-mono">
                     <div>
@@ -795,7 +795,7 @@ export default function InteractivePresentation() {
                     </div>
                     <div>
                       <span className="block text-[6px] text-slate-500 font-bold">TIPOLOGÍA:</span>
-                      <div className="bg-slate-950 border border-[#39A900]/30 p-0.5 rounded text-[#39A900]">{selectedDoc.type}</div>
+                      <div className="bg-slate-950 border border-[#003893]/30 p-0.5 rounded text-[#003893]">{selectedDoc.type}</div>
                     </div>
                     <div>
                       <span className="block text-[6px] text-slate-500 font-bold">SOLICITANTE:</span>
@@ -812,7 +812,7 @@ export default function InteractivePresentation() {
                       <span>{uploadProgress}%</span>
                     </div>
                     <div className="w-full bg-slate-950 h-1 rounded-full overflow-hidden">
-                      <div className="bg-[#39A900] h-full transition-all duration-100" style={{ width: `${uploadProgress}%` }}></div>
+                      <div className="bg-[#003893] h-full transition-all duration-100" style={{ width: `${uploadProgress}%` }}></div>
                     </div>
                   </div>
                 </div>
@@ -821,10 +821,10 @@ export default function InteractivePresentation() {
 
             {simStep === 5 && (
               <div className="w-full h-full flex flex-col justify-center items-center space-y-2 p-2">
-                <div className="bg-green-500/10 p-2.5 rounded-full border border-green-500/20 text-green-400"><CheckCircle size={28} /></div>
-                <span className="text-[10px] font-black text-green-400 bg-green-500/10 px-2 py-0.5 rounded-full uppercase tracking-wider">Radicado con Éxito</span>
+                <div className="bg-blue-500/10 p-2.5 rounded-full border border-blue-500/20 text-blue-400"><CheckCircle size={28} /></div>
+                <span className="text-[10px] font-black text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full uppercase tracking-wider">Radicado con Éxito</span>
                 <div className="bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-left w-full text-[8px] space-y-0.5 font-mono">
-                  <span className="text-[#39A900] font-bold block uppercase tracking-wide">Resumen IA (Gemini):</span>
+                  <span className="text-[#003893] font-bold block uppercase tracking-wide">Resumen IA (Gemini):</span>
                   <p className="text-slate-400">"{selectedDoc.metadata.asunto} de {selectedDoc.metadata.solicitante}. Indexación y orden TRD completados al 100%."</p>
                 </div>
               </div>
@@ -840,10 +840,10 @@ export default function InteractivePresentation() {
               ) : (
                 simLogs.map((log, index) => {
                   let colorClass = 'text-slate-400';
-                  if (log.includes('[IA]')) colorClass = 'text-green-400';
+                  if (log.includes('[IA]')) colorClass = 'text-blue-400';
                   else if (log.includes('[RPA]')) colorClass = 'text-cyan-400';
                   else if (log.includes('[SEGURIDAD]')) colorClass = 'text-yellow-400';
-                  else if (log.includes('[SISTEMA]')) colorClass = 'text-emerald-400 font-bold';
+                  else if (log.includes('[SISTEMA]')) colorClass = 'text-blue-400 font-bold';
 
                   return (
                     <div key={index} className={`${colorClass} whitespace-pre-wrap`}>
@@ -884,13 +884,13 @@ export default function InteractivePresentation() {
           <div className="bg-slate-950 border border-slate-850 rounded-2xl p-5 min-h-[300px] h-auto flex flex-col justify-between relative overflow-hidden shadow-2xl pb-6">
             <div className="bg-slate-950 border border-slate-850 p-2 rounded-lg flex justify-between items-center text-[8px] font-bold text-slate-400 font-mono">
               <span>VISOR DE PDF INTEGRADO</span>
-              <span className="text-[#39A900] animate-pulse">● OCR CANAL ALFA</span>
+              <span className="text-[#003893] animate-pulse">● OCR CANAL ALFA</span>
             </div>
             
             <div className="relative w-full h-32 bg-white text-slate-800 rounded-lg p-3 flex flex-col justify-between font-mono text-[8px] border border-slate-200">
-              <div className="absolute left-4 top-6 w-24 h-5 border border-dashed border-[#39A900] bg-[#39A900]/10 flex items-center justify-center font-bold text-[7px] text-[#39A900]">
+              <div className="absolute left-4 top-6 w-24 h-5 border border-dashed border-[#003893] bg-[#003893]/10 flex items-center justify-center font-bold text-[7px] text-[#003893]">
                 RECORTE ACTIVO
-                <div className="absolute top-0 left-0 w-full h-0.5 bg-[#39A900] animate-[laser-move_2.5s_ease-in-out_infinite]"></div>
+                <div className="absolute top-0 left-0 w-full h-0.5 bg-[#003893] animate-[laser-move_2.5s_ease-in-out_infinite]"></div>
               </div>
               <div>
                 <div className="h-1.5 w-12 bg-slate-350 rounded mb-1"></div>
@@ -905,7 +905,7 @@ export default function InteractivePresentation() {
 
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-2 text-[9px] text-left">
               <span className="text-slate-400 font-bold block mb-0.5">Resultado OCR en formulario:</span>
-              <div className="bg-slate-950 border border-[#39A900]/30 p-1.5 rounded text-[#39A900] font-bold">
+              <div className="bg-slate-950 border border-[#003893]/30 p-1.5 rounded text-[#003893] font-bold">
                 Nombre: CARLOS MARIO MENDOZA <span className="animate-pulse font-normal">|</span>
               </div>
             </div>
@@ -921,7 +921,7 @@ export default function InteractivePresentation() {
       content: (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full max-w-4xl text-left items-center animate-[fadeIn_0.5s_ease-out]">
           <div className="bg-slate-950 border border-slate-850 rounded-2xl p-4 font-mono text-[11px] text-slate-300 space-y-1.5 shadow-2xl h-[260px] overflow-y-auto custom-scroll">
-            <div className="flex items-center gap-1.5 text-[#39A900] font-bold">
+            <div className="flex items-center gap-1.5 text-[#003893] font-bold">
               📂 OneDrive Institucional
             </div>
             <div className="pl-3 border-l border-slate-800 ml-1 space-y-1.5 py-0.5">
@@ -929,7 +929,7 @@ export default function InteractivePresentation() {
               <div className="pl-3 border-l border-slate-800 ml-1 space-y-1.5">
                 <div className="text-slate-400 flex items-center gap-1.5">📁 Centro de Formación C.E.E.</div>
                 <div className="pl-3 border-l border-slate-800 ml-1 space-y-1.5">
-                  <div className="text-emerald-400 flex items-center gap-1.5">📁 Serie: 11-02 Comunicaciones</div>
+                  <div className="text-blue-400 flex items-center gap-1.5">📁 Serie: 11-02 Comunicaciones</div>
                   <div className="pl-3 border-l border-slate-800 ml-1 space-y-1.5">
                     <div className="text-cyan-400 flex items-center gap-1.5">📁 Subserie: 11-02-05 Derechos Petición</div>
                     <div className="pl-3 border-l border-slate-800 ml-1 space-y-1.5">
@@ -937,7 +937,7 @@ export default function InteractivePresentation() {
                       <div className="pl-3 border-l border-slate-800 ml-1 text-[10px] text-slate-450 space-y-1">
                         <div>📄 01_DERECHO_DE_PETICION.pdf</div>
                         <div>📄 02_ANEXO_CEDULA.pdf</div>
-                        <div className="text-[#39A900]">📄 Hoja_de_Control_Digital.json</div>
+                        <div className="text-[#003893]">📄 Hoja_de_Control_Digital.json</div>
                       </div>
                     </div>
                   </div>
@@ -973,11 +973,11 @@ export default function InteractivePresentation() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
             
             {/* Radial Circle 1: 95% */}
-            <div className="bg-slate-900/40 border border-slate-800 p-6 rounded-2xl text-center flex flex-col items-center justify-between hover:border-[#39A900]/30 relative overflow-hidden group">
+            <div className="bg-slate-900/40 border border-slate-800 p-6 rounded-2xl text-center flex flex-col items-center justify-between hover:border-[#003893]/30 relative overflow-hidden group">
               <div className="relative w-28 h-28 flex items-center justify-center">
                 <svg className="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
                   <circle cx="50" cy="50" r="40" stroke="rgba(255,255,255,0.03)" strokeWidth="8" fill="transparent" />
-                  <circle cx="50" cy="50" r="40" stroke="#39A900" strokeWidth="8" fill="transparent" 
+                  <circle cx="50" cy="50" r="40" stroke="#003893" strokeWidth="8" fill="transparent" 
                     strokeDasharray="251.2" strokeDashoffset="12.56" className="transition-all duration-1000 ease-out" />
                 </svg>
                 <span className="absolute text-2xl font-black font-outfit text-white">95%</span>
@@ -989,7 +989,7 @@ export default function InteractivePresentation() {
             </div>
             
             {/* Radial Circle 2: 99.8% */}
-            <div className="bg-slate-900/40 border border-slate-800 p-6 rounded-2xl text-center flex flex-col items-center justify-between hover:border-[#39A900]/30 relative overflow-hidden group">
+            <div className="bg-slate-900/40 border border-slate-800 p-6 rounded-2xl text-center flex flex-col items-center justify-between hover:border-[#003893]/30 relative overflow-hidden group">
               <div className="relative w-28 h-28 flex items-center justify-center">
                 <svg className="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
                   <circle cx="50" cy="50" r="40" stroke="rgba(255,255,255,0.03)" strokeWidth="8" fill="transparent" />
@@ -1005,11 +1005,11 @@ export default function InteractivePresentation() {
             </div>
             
             {/* Radial Circle 3: 0% */}
-            <div className="bg-slate-900/40 border border-slate-800 p-6 rounded-2xl text-center flex flex-col items-center justify-between hover:border-[#39A900]/30 relative overflow-hidden group">
+            <div className="bg-slate-900/40 border border-slate-800 p-6 rounded-2xl text-center flex flex-col items-center justify-between hover:border-[#003893]/30 relative overflow-hidden group">
               <div className="relative w-28 h-28 flex items-center justify-center">
                 <svg className="w-full h-full transform -rotate-95" viewBox="0 0 100 100">
                   <circle cx="50" cy="50" r="40" stroke="rgba(255,255,255,0.03)" strokeWidth="8" fill="transparent" />
-                  <circle cx="50" cy="50" r="40" stroke="#10b981" stroke-width="8" fill="transparent" 
+                  <circle cx="50" cy="50" r="40" stroke="#1D4ED8" stroke-width="8" fill="transparent" 
                     strokeDasharray="251.2" strokeDashoffset="251.2" className="transition-all duration-1000 ease-out" />
                 </svg>
                 <span className="absolute text-2xl font-black font-outfit text-white">0%</span>
@@ -1031,8 +1031,8 @@ export default function InteractivePresentation() {
       speakerNotes: 'Describir la línea de tiempo de 7 semanas para la adopción en la organización. Fase 1: Diagnóstico/TRD, Fase 2: Configuración del backend y llaves de Gemini, Fase 3: Capacitación a funcionarios de archivo, y Fase 4: Escalado total.',
       content: (
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 w-full max-w-4xl text-left pt-4 animate-[fadeIn_0.5s_ease-out]">
-          <div className="bg-slate-900/40 border border-slate-850 p-4 rounded-xl border-l-4 border-l-[#39A900]">
-            <span className="text-[8px] font-bold text-[#39A900] bg-[#39A900]/10 px-2 py-0.5 rounded uppercase font-mono">Fase 1</span>
+          <div className="bg-slate-900/40 border border-slate-850 p-4 rounded-xl border-l-4 border-l-[#003893]">
+            <span className="text-[8px] font-bold text-[#003893] bg-[#003893]/10 px-2 py-0.5 rounded uppercase font-mono">Fase 1</span>
             <h4 className="text-xs font-bold text-white font-outfit mt-2 mb-1">Mapeo & TRD</h4>
             <p className="text-[10px] text-slate-400 leading-relaxed font-medium">Diagnóstico de tipologías más comunes y configuración en base de datos. (Semana 1-2)</p>
           </div>
@@ -1047,7 +1047,7 @@ export default function InteractivePresentation() {
             <p className="text-[10px] text-slate-400 leading-relaxed font-medium">Entrenamiento a personal de archivo y puesta en marcha piloto controlada. (Semana 5-6)</p>
           </div>
           <div className="bg-slate-900/40 border border-slate-850 p-4 rounded-xl border-l-4 border-l-emerald-400">
-            <span className="text-[8px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded uppercase font-mono">Fase 4</span>
+            <span className="text-[8px] font-bold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded uppercase font-mono">Fase 4</span>
             <h4 className="text-xs font-bold text-white font-outfit mt-2 mb-1">Escalabilidad</h4>
             <p className="text-[10px] text-slate-400 leading-relaxed font-medium">Habilitación de robots desatendidos para cargas masivas paralelas. (Semana 7+)</p>
           </div>
@@ -1068,7 +1068,7 @@ export default function InteractivePresentation() {
           </div>
           
           <div className="pt-2 flex justify-center">
-            <span className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#39A900] to-emerald-500 text-white font-bold font-outfit text-xs tracking-wider shadow-lg uppercase">
+            <span className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#003893] to-[#003893] text-white font-bold font-outfit text-xs tracking-wider shadow-lg uppercase">
               Muchísimas Gracias
             </span>
           </div>
@@ -1105,14 +1105,14 @@ export default function InteractivePresentation() {
       `}</style>
       
       {/* Background drift animations */}
-      <div className="absolute w-[400px] h-[400px] rounded-full bg-[#39A900]/10 filter blur-[90px] -top-20 -left-20 pointer-events-none animate-pulse"></div>
+      <div className="absolute w-[400px] h-[400px] rounded-full bg-[#003893]/10 filter blur-[90px] -top-20 -left-20 pointer-events-none animate-pulse"></div>
       <div className="absolute w-[300px] h-[300px] rounded-full bg-cyan-600/10 filter blur-[90px] -bottom-20 -right-20 pointer-events-none animate-pulse" style={{ animationDelay: '2s' }}></div>
 
       {/* HEADER CONTROLS */}
       <div className="flex flex-wrap items-center justify-between border-b border-slate-900 pb-4 mb-4 gap-4 z-10">
         <div>
           <h1 className="text-base md:text-lg font-black text-white flex items-center gap-2 uppercase tracking-wide font-outfit">
-            <Zap size={16} className="text-[#39A900]" />
+            <Zap size={16} className="text-[#003893]" />
             Ponencia e Inteligencia Artificial
           </h1>
           <p className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider mt-0.5">
@@ -1149,7 +1149,7 @@ export default function InteractivePresentation() {
             }}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
               isFullscreen 
-                ? 'bg-[#39A900] text-white' 
+                ? 'bg-[#003893] text-white' 
                 : 'bg-slate-950 border border-slate-900 text-slate-450 hover:border-slate-800'
             }`}
             title="Modo Proyector"
@@ -1170,7 +1170,7 @@ export default function InteractivePresentation() {
           {/* Top Info of Slide */}
           <div className="flex justify-between items-start mb-6">
             <div>
-              <span className="text-[9px] font-black tracking-widest text-[#39A900] uppercase bg-[#39A900]/10 px-2.5 py-1 rounded-full">
+              <span className="text-[9px] font-black tracking-widest text-[#003893] uppercase bg-[#003893]/10 px-2.5 py-1 rounded-full">
                 Diapositiva {currentSlide + 1} de {slidesCount}
               </span>
               <h2 className="text-xl md:text-2xl font-black text-white mt-2.5 tracking-tight font-outfit">{slide.title}</h2>
@@ -1211,7 +1211,7 @@ export default function InteractivePresentation() {
                     setCurrentSlide(idx);
                     resetSimulatorState();
                   }}
-                  className={`w-2.5 h-1.5 rounded-full transition-all cursor-pointer ${idx === currentSlide ? 'bg-[#39A900] w-6' : 'bg-slate-850'}`}
+                  className={`w-2.5 h-1.5 rounded-full transition-all cursor-pointer ${idx === currentSlide ? 'bg-[#003893] w-6' : 'bg-slate-850'}`}
                 ></button>
               ))}
             </div>
@@ -1224,7 +1224,7 @@ export default function InteractivePresentation() {
           <div className="lg:col-span-4 bg-slate-900/60 border border-slate-850 rounded-3xl p-5 flex flex-col justify-between shadow-lg text-left">
             <div className="space-y-4">
               <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
-                <Brain size={16} className="text-[#39A900]" />
+                <Brain size={16} className="text-[#003893]" />
                 <h3 className="text-xs font-black text-white uppercase tracking-wider font-outfit">Notas de Apoyo al Expositor</h3>
               </div>
               
@@ -1235,8 +1235,8 @@ export default function InteractivePresentation() {
 
             <div className="border-t border-slate-800 pt-4 mt-4 space-y-2">
               <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest block font-mono">Consejo de Ponencia:</span>
-              <div className="bg-[#39A900]/5 border border-[#39A900]/25 rounded-xl p-3 flex gap-2 text-[10px] text-slate-400 font-medium">
-                <Info size={14} className="text-[#39A900] flex-shrink-0 mt-0.5" />
+              <div className="bg-[#003893]/5 border border-[#003893]/25 rounded-xl p-3 flex gap-2 text-[10px] text-slate-400 font-medium">
+                <Info size={14} className="text-[#003893] flex-shrink-0 mt-0.5" />
                 <p className="leading-snug">
                   Use las flechas del teclado <kbd className="bg-slate-950 px-1 py-0.5 rounded font-mono">←</kbd> y <kbd className="bg-slate-950 px-1 py-0.5 rounded font-mono">→</kbd> para navegar de manera elegante mientras sostiene un pasador de diapositivas.
                 </p>

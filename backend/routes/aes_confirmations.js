@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const xlsx = require('xlsx');
 const { pool } = require('../database_pg');
-const { requireAuth } = require('../middleware/authMiddleware');
+const { requireAuth, requireAdmin } = require('../middleware/authMiddleware');
 
 let nodemailer = null;
 try { nodemailer = require('nodemailer'); } catch (_) {}
@@ -247,6 +247,10 @@ async function recordAesDocConfirmation({
             ficha = String(meta.valor1 || '').trim(); // Contrato SECOP
             titularNombre = String(meta.valor4 || titularNombre).trim();
             titularDoc = String(meta.valor5 || '').trim();
+        } else if (sub.endsWith('-27')) {
+            ficha = String(meta.valor4 || meta.radicado || meta.valor1 || '').trim();
+            titularNombre = String(meta.valor1 || meta.peticionario || meta.valor2 || titularNombre).trim();
+            titularDoc = String(meta.valor3 || '').trim();
         } else {
             ficha = String(meta.radicado || meta.valor1 || '').trim();
             titularNombre = String(meta.peticionario || meta.valor2 || titularNombre).trim();
@@ -257,10 +261,12 @@ async function recordAesDocConfirmation({
         const durationMs = Math.max(0, nowDate.getTime() - startDate.getTime());
 
         const resolvedBotKey = botKey || (
+            sub.includes('681040') || Number(row.organization_id) === 9 ? '681040' :
             sub.includes('9224.4') || row.organization_id === 8 ? '9224.4' :
             sub.includes('9224.2') || row.organization_id === 7 ? '9224.2' : '9224'
         );
         const resolvedOnbaseUser = onbaseUser || (
+            resolvedBotKey === '681040' ? 'REL_CORPORATIVAS' :
             resolvedBotKey === '9224.4' ? 'EDHERNANDEZM' :
             resolvedBotKey === '9224.2' ? 'luepitar' : 'TVILLAMIZARJ'
         );
@@ -386,11 +392,18 @@ async function queryConfirmationData(filters = {}) {
         batch_id,
         only_completed,
         search,
-        limit = 5000
+        limit = 5000,
+        scoped_org_id = null
     } = filters;
 
     const conds = [];
     const params = [];
+
+    if (scoped_org_id) {
+        params.push(Number(scoped_org_id));
+        const pOrg = `$${params.length}`;
+        conds.push(`(EXISTS (SELECT 1 FROM documents d WHERE d.id = c.document_id AND d.organization_id = ${pOrg})${Number(scoped_org_id) === 9 ? " OR c.bot_key = '681040'" : ''})`);
+    }
 
     if (batch_id) {
         params.push(String(batch_id).trim());
@@ -496,7 +509,13 @@ async function queryConfirmationData(filters = {}) {
         };
     });
 
-    // Global KPIs for today (Bogota timezone)
+    // Global/Scoped KPIs for today (Bogota timezone)
+    const kpiParams = [];
+    let kpiWhere = '';
+    if (scoped_org_id) {
+        kpiParams.push(Number(scoped_org_id));
+        kpiWhere = `WHERE (EXISTS (SELECT 1 FROM documents d WHERE d.id = aes_load_confirmations.document_id AND d.organization_id = $1)${Number(scoped_org_id) === 9 ? " OR bot_key = '681040'" : ''})`;
+    }
     const kpiRes = await pool.query(`
         SELECT
             COUNT(*)::int AS total_docs_confirmed,
@@ -510,7 +529,8 @@ async function queryConfirmationData(filters = {}) {
             )::int AS expedientes_today,
             MAX(confirmed_at) AS last_confirmed_at
         FROM aes_load_confirmations
-    `);
+        ${kpiWhere}
+    `, kpiParams);
     const kpiRow = kpiRes.rows?.[0] || {};
 
     return {
@@ -765,18 +785,22 @@ async function sendAesBatchSummaryEmail({
 
 router.get('/', requireAuth, async (req, res) => {
     try {
-        const data = await queryConfirmationData(req.query || {});
-        const logsRes = await pool.query(`
-            SELECT id, batch_id, recipient_email, subject, total_expedientes, total_documents,
-                   delivery_channel, delivery_status, error_message, created_at
-            FROM aes_email_reports_log
-            ORDER BY id DESC
-            LIMIT 15
-        `);
+        const isAdmin = req.user?.role === 'admin' || req.user?.role === 'superadmin';
+        const scopedOrgId = !isAdmin ? (req.user?.organization_id || -1) : null;
+        const data = await queryConfirmationData({ ...(req.query || {}), scoped_org_id: scopedOrgId });
+        const emailLogs = isAdmin
+            ? (await pool.query(`
+                SELECT id, batch_id, recipient_email, subject, total_expedientes, total_documents,
+                       delivery_channel, delivery_status, error_message, created_at
+                FROM aes_email_reports_log
+                ORDER BY id DESC
+                LIMIT 15
+            `)).rows || []
+            : [];
         res.json({
             success: true,
             ...data,
-            email_logs: (logsRes.rows || []).map(l => ({
+            email_logs: emailLogs.map(l => ({
                 ...l,
                 created_at_bogota: formatBogotaDateTime(l.created_at)
             }))
@@ -789,7 +813,9 @@ router.get('/', requireAuth, async (req, res) => {
 
 router.get('/export-excel', requireAuth, async (req, res) => {
     try {
-        const data = await queryConfirmationData({ ...(req.query || {}), limit: 25000 });
+        const isAdmin = req.user?.role === 'admin' || req.user?.role === 'superadmin';
+        const scopedOrgId = !isAdmin ? (req.user?.organization_id || -1) : null;
+        const data = await queryConfirmationData({ ...(req.query || {}), scoped_org_id: scopedOrgId, limit: 25000 });
         const buffer = buildConfirmationExcelBuffer(data);
         const dateStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
         res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -801,7 +827,7 @@ router.get('/export-excel', requireAuth, async (req, res) => {
     }
 });
 
-router.get('/settings', requireAuth, async (req, res) => {
+router.get('/settings', requireAuth, requireAdmin, async (req, res) => {
     try {
         await ensureAesConfirmationsSchema();
         const r = await pool.query(`
@@ -822,7 +848,7 @@ router.get('/settings', requireAuth, async (req, res) => {
     }
 });
 
-router.post('/settings', requireAuth, async (req, res) => {
+router.post('/settings', requireAuth, requireAdmin, async (req, res) => {
     try {
         await ensureAesConfirmationsSchema();
         const {
@@ -859,7 +885,7 @@ router.post('/settings', requireAuth, async (req, res) => {
     }
 });
 
-router.post('/send-email', requireAuth, async (req, res) => {
+router.post('/send-email', requireAuth, requireAdmin, async (req, res) => {
     try {
         const result = await sendAesBatchSummaryEmail({
             batchId: req.body?.batch_id || null,

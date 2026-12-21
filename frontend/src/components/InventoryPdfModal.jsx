@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
-import { FileDown, X, User, FileText, Layers, Search } from 'lucide-react';
+import { FileDown, X, User, FileText, Layers, Search, ShieldCheck } from 'lucide-react';
+import { buildQrSvgDataUri, computeIntegrityCode } from '../utils/qrSvg';
 
 const SENA_SVG = `data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgd2lkdGg9IjEwMCIKICAgaGVpZ2h0PSI5OCIKICAgdmlld0JveD0iMCAwIDc0Ljk5OTk5NyA3My41IgogICB2ZXJzaW9uPSIxLjEiCiAgIGlkPSJzdmcxMiIKICAgc29kaXBvZGk6ZG9jbmFtZT0iU0VOQSBsb2dvLnN2ZyIKICAgaW5rc2NhcGU6dmVyc2lvbj0iMC45Mi40ICg1ZGE2ODljMzEzLCAyMDE5LTAxLTE0KSI+CiAgPHRpdGxlCiAgICAgaWQ9InRpdGxlMjIyIj5TRU5BIENvbG9tYmlhIGxvZ288L3RpdGxlPgogIDxtZXRhZGF0YQogICAgIGlkPSJtZXRhZGF0YTE4Ij4KICAgIDxyZGY6UkRGPgogICAgICA8Y2M6V29yawogICAgICAgICByZGY6YWJvdXQ9IiI+CiAgICAgICAgPGRjOmZvcm1hdD5pbWFnZS9zdmcreG1sPC9kYzpmb3JtYXQ+CiAgICAgICAgPGRjOnR5cGUKICAgICAgICAgICByZGY6cmVzb3VyY2U9Imh0dHA6Ly9wdXJsLm9yZy9kYy9kY21pdHlwZS9TdGlsbEltYWdlIiAvPgogICAgICAgIDxkYzp0aXRsZT5TRU5BIENvbG9tYmlhIGxvZ288L2RjOnRpdGxlPgogICAgICA8L2NjOldvcms+CiAgICA8L3JkZjpSREY+CiAgPC9tZXRhZGF0YT4KICA8ZGVmcwogICAgIGlkPSJkZWZzMTYiPgogICAgPHBhdHRlcm4KICAgICAgIHk9IjAiCiAgICAgICB4PSIwIgogICAgICAgaGVpZ2h0PSI2IgogICAgICAgd2lkdGg9IjYiCiAgICAgICBwYXR0ZXJuVW5pdHM9InVzZXJTcGFjZU9uVXNlIgogICAgICAgaWQ9IkVNRmhiYXNlcGF0dGVybiIgLz4KICAgIDxwYXR0ZXJuCiAgICAgICB5PSIwIgogICAgICAgeD0iMCIKICAgICAgIGhlaWdodD0iNiIKICAgICAgIHdpZHRoPSI2IgogICAgICAgcGF0dGVyblVuaXRzPSJ1c2VyU3BhY2VPblVzZSIKICAgICAgIGlkPSJFTUZoYmFzZXBhdHRlcm4tMCIgLz4KICA8L2RlZnM+CiAgPHNvZGlwb2RpOm5hbWVkdmlldwogICAgIHBhZ2Vjb2xvcj0iI2ZmZmZmZiIKICAgICBib3JkZXJjb2xvcj0iIzY2NjY2NiIKICAgICBib3JkZXJvcGFjaXR5PSIxIgogICAgIG9iamVjdHRvbGVyYW5jZT0iMSIKICAgICBncmlkdG9sZXJhbmNlPSIxIgogICAgIGd1aWRldG9sZXJhbmNlPSIxIgogICAgIGlua3NjYXBlOnBhZ2VvcGFjaXR5PSIwIgogICAgIGlua3NjYXBlOnBhZ2VzaGFkb3c9IjIiCiAgICAgaW5rc2NhcGU6d2luZG93LXdpZHRoPSIxMzY2IgogICAgIGlua3NjYXBlOndpbmRvdy1oZWlnaHQ9IjcwNSIKICAgICBpZD0ibmFtZWR2aWV3MTQiCiAgICAgc2hvd2dyaWQ9ImZhbHNlIgogICAgIHVuaXRzPSJweCIKICAgICBpbmtzY2FwZTpzaG93cGFnZXNoYWRvdz0iZmFsc2UiCiAgICAgaW5rc2NhcGU6em9vbT0iMSIKICAgICBpbmtzY2FwZTpjeD0iOTYuMjY1MTA0IgogICAgIGlua3NjYXBlOmN5PSI1Ni43NDcyOTQiCiAgICAgaW5rc2NhcGU6d2luZG93LXg9Ii04IgogICAgIGlua3NjYXBlOndpbmRvdy15PSItOCIKICAgICBpbmtzY2FwZTp3aW5kb3ctbWF4aW1pemVkPSIxIgogICAgIGlua3NjYXBlOmN1cnJlbnQtbGF5ZXI9InN2ZzEyIj4KICAgIDxpbmtzY2FwZTpncmlkCiAgICAgICB0eXBlPSJ4eWdyaWQiCiAgICAgICBpZD0iZ3JpZDU4IiAvPgogIDwvc29kaXBvZGk6bmFtZWR2aWV3PgogIDxnCiAgICAgaWQ9IiNmZmZmZmZmZiIKICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSgwLC0xMzAuNSkiIC8+CiAgPHBhdGgKICAgICBzdHlsZT0iZmlsbDojMzlBOTAwO2ZpbGwtb3BhY2l0eToxO3N0cm9rZTpub25lO3N0cm9rZS13aWR0aDowLjE1MzU2Njk0cHg7c3Ryb2tlLWxpbmVjYXA6YnV0dDtzdHJva2UtbGluZWpvaW46bWl0ZXI7c3Ryb2tlLW1pdGVybGltaXQ6NDtzdHJva2UtZGFzaGFycmF5Om5vbmU7c3Ryb2tlLW9wYWNpdHk6MSIKICAgICBkPSJNIDM3LjcyOTMxMiwwLjc2NzA5MjExIEEgNy45NjcxMjI1LDcuOTY3MTIyNSAwIDAgMCAyOS43NzMzNzEsOC43NDE1NDUgNy45NjcxMjI1LDcuOTY3MTIyNSAwIDAgMCAzNy43NDQ2MDUsMTYuNzAxMTA3IDcuOTY3MTIyNSw3Ljk2NzEyMjUgMCAwIDAgNDUuNzA3Nzg4LDguNzMzODk4IFYgOC43MTg2MDggQSA3Ljk2NzEyMjUsNy45NjcxMjI1IDAgMCAwIDM3LjcyOTMxMiwwLjc2NzA5MjExIFogTSAxMS40NDY5ODIsMTkuMTY5NTUzIGMgLTEuNDAwMDYyLDAuMDA4NCAtMi44MjM0ODYyLDAuMDg1OTkgLTQuMTU4NDg1NywwLjQyMjYxIC0wLjg3OTU5MDUsMC4yMjI2OTQgLTEuNzMxNTQ0OSwwLjU4OTIzNCAtMi4yODQxMDg2LDEuMTU5NTYyIC0wLjY5Mzk1NzMsMC43MTQ2OSAtMC43ODMwNTE2LDEuNjgzMzc1IC0wLjQ0NDc0NjMsMi41MTA3MDggMC4zMDI3Mzc4LDAuNzI4OTMyIDEuMTE2NDEyLDEuMjc1OTM0IDIuMDIyODkzNiwxLjU4ODYxMiAxLjk1MDAxNzUsMC42NjgwNzkgNC4xMTc0NTUsMC44MDk2MTIgNi4xNjgwOTYsMS4yMzAzOTkgMC4zNzgyMDcsMC4wOTI1NyAwLjc5NjU1NiwwLjE5NDQ5OCAxLjAzMDc2NiwwLjQ1Mjc5NiAwLjI0Mjg4NSwwLjMwNjg1MiAwLjA5ODcxLDAuNzI5OTg2IC0wLjI5OTQ0NiwwLjkyMjkwMSAtMC42NjYyMDQsMC4zMzg1NzIgLTEuNTE3MDY3LDAuMzQxMjg5IC0yLjI5MjU2LDAuMzI5NjM2IC0wLjcwODcwOSwtMC4wMjkxMyAtMS40ODYwMjQ3LC0wLjA4ODc4IC0yLjA0OTg2MzQsLTAuNDQzNTQgLTAuNDE0NjM4MiwtMC4yNTUwNjEgLTAuNDg3MjUzLC0wLjg2OTI3OCAtMC4zOTQ0MzQzLC0xLjA2MjE2MSBsIC00LjU3MTQzNzQsNC4xM2UtNCBjIC0wLjAxMjE0NCwwLjY5NTkxNyAwLjEyMzA1MjgsMS40MjIxNTcgMC42MzMxMTA4LDIuMDE5Njc0IDAuNDI1OTE2OCwwLjUxMDEyNCAxLjExMzg1NjEsMC44Njk0NDMgMS44NTQ2NTUyLDEuMDg2MzEgMS4xODIzMjc0LDAuMzQ3NjM1IDIuNDYzMzM5NywwLjQ1MjQ3IDMuNzI0NjA2MSwwLjQ4NDE5MSAxLjcxMTQ2OCwwLjAyOTEzIDMuNDU2MDg2LC0wLjAyMTcyIDUuMDk5ODk1LC0wLjQxMDEzMyAwLjk3OTM0OSwtMC4yMzgyMzEgMS45NDIzMTEsLTAuNjI0Mjc4IDIuNTY5NDczLC0xLjI1MDkyNyAxLjExMzc5OCwtMS4xMTc5OTggMC44NTE2NDMsLTIuODg4NTk5IC0wLjYyOTA4NiwtMy43NTgwMTEgLTAuNzM3MzI5LC0wLjQyOTIwMyAtMS42MjAzNjIsLTAuNjk1ODA1IC0yLjUyMDc3LC0wLjg2NzM1NyAtMS4zMTY3ODEsLTAuMjczMTg4IC0yLjY1NzcyNCwtMC40NzI5NzcgLTMuOTkxODU1LC0wLjY5MzA4MSAtMC40Njg0MjEsLTAuMDkxMjcgLTAuOTYzNzY0MSwtMC4xNzE4MyAtMS4zNTc1ODY3LC0wLjM5MzIyOSAtMC40MTIwMzQ3LC0wLjIyMTM5OSAtMC40NDUxOTg4LC0wLjc0MjUyMSAtMC4wMjUzNTUsLTAuOTcwMzkzIDAuNTQzMDIwNywtMC4zMDYyMDMgMS4yNjY1MTQ3LC0wLjMwNDAzNSAxLjkxNjIzNzcsLTAuMzA0NjgxIDAuNjg1MjgsMC4wMTE2NSAxLjQzMDQ3NiwwLjA1NDgzIDEuOTk0MzE1LDAuMzc1OTIxIDAuMzE1NzUsMC4xNzY3MyAwLjQ0MjQ4NSwwLjQ3MzQ0MyAwLjQ0NTk1NSwwLjc1ODI4MyBsIDQuMzQ0ODM3LC0wLjAxMDA0IGMgLTAuMDE3MzQsLTAuNTUwOTI1IC0wLjExODczMSwtMS4xMjMxMjMgLTAuNTIxMjI3LC0xLjU5ODI4OSAtMC40NjY2ODYsLTAuNTg1MjE4IC0xLjI4NzQ3NywtMC45NTQwNTIgLTIuMTMyMzcsLTEuMTY5NjI1IC0xLjMyNTQ1NywtMC4zMzUzMzQgLTIuNzQxMDAyLC0wLjQwNDA2MSAtNC4xMzE1MTUsLTAuNDEwNTM1IHogbSA5LjQyNTgxNywwLjMyODgzMSAtMC4wMDE5LDEwLjM4MTMyIDEyLjY3MDI1Niw0LjEyZS00IC0wLjAwMTEsLTIuMjYzMTc4IEggMjUuNTE4MTU3IFYgMjUuNjAxNjkgaCA3LjE1NDU5MiB2IC0yLjIxMjQ2NSBoIC03LjE1NDU5MiBsIC0wLjAwMTYsLTEuNjUyNjA3IDcuNzM0MTY3LC0wLjAwMiAtMC4wMDQ0LC0yLjIzNjIxMyB6IG0gMjAuODc0OTMyLDAuMDAzNiBjIDAsMCAtMy45MTQ5MSwwLjAwMTIgLTUuODcxODY4LDAuMDAxMiBsIC04LjI1ZS00LDEwLjM4MjEyNSA0LjQ0ODI3NCw0LjEyZS00IC0wLjAwMjgsLTYuOTg2MzUxIDYuMDkzMjM1LDYuOTgwNzE2IDYuMTA0OTA1LDAuMDA1NiAtMC4wMDE2LC0xMC4zODI1MjcgLTQuNDUxODk3LDcuOTdlLTQgMC4wMDUyLDYuOTM2NDQzIHogbSAxOC43MDI3MTMsMC4wMTczMSBjIDAsMCAtNC43OTUxMzUsNi45MjU3NTcgLTcuMjA0ODk5LDEwLjM4MzMzMiBsIDQuNjY5MjM5LDQuMTJlLTQgMS4xMjAxMTgsLTEuODczMTY5IGggNy4yMTQ1NiBsIDEuMDQ1MjU2LDEuODczOTc0IDUuMTg2NDM0LC03Ljk2ZS00IC02Ljg3Mjg0OCwtMTAuMzgyMTI1IHogbSAyLjMzMzIxNCwyLjQ3ODEwNSAyLjIxNDA3NCwzLjc2MDgzIC00LjU3NjY2OSwwLjAwNjUgeiBtIC02Mi4yNjgxOTQ4OSwxMC44MTg4MSAwLjA0MDI0NTksNS42NTE3MDcgMjEuMTE4ODM3OTksLTAuMDc1MjcgYyAxLjA3NzA2LDAuMjMxODQxIDEuNzAyNCwwLjkzMjk2NCAxLjQ4MjM1NSwyLjUyNjgwNyBsIC0xMi45ODk0MjcsMjIuNzM4MDcgNC4yMzEzMzUsMy45NTU2MzEgMjAuMTE4NjYyLC0zNC43OTY5MTggeiBtIDQwLjI5OTMwMjg5LDAuMDQ4MyAxOS43ODQxOTYsMzQuNjQ5MjA4IDQuMzcyMjA1LC0zLjkzMDI3NSAtMTMuMTQwMzYsLTIyLjY3ODQ3MiBjIC0wLjIyMDExLC0xLjU5ODc2MyAwLjQwNTQ0NCwtMi4zMDc5NjMgMS40ODI3NTksLTIuNTQwNDkxIGwgMjEuMTIzMjY0LDAuMDc1MjcgLTAuMDA1NiwtNS41NTc5MjggeiBtIC0zLjMzNzgxNCw1LjczMzgxNCAtMTguNTUyOTkyLDMxLjg0NTQ5MSA0LjkyODAzOCwyLjQwMTYzNSAxMi4zODAwNjUsLTIwLjkyNDAzNSBjIDAuNDI2NTIyLC0wLjM0ODkyMyAwLjg1ODQ5NywtMC41MzQ4NDcgMS4yOTA3NzIsLTAuNTUyMjEyIDAuNDU1MzI1LC0wLjAxNzQ0IDAuOTE2NjU1LDAuMTUxMDA0IDEuMzc3NzA5LDAuNTExNTU4IGwgMTIuMzUxNDg3LDIwLjk4ODAzMyA1LjA4MzM5OCwtMi42NTE1OCB6IgogICAgIGlkPSJwYXRoNDctNSIKICAgICBpbmtzY2FwZTpjb25uZWN0b3ItY3VydmF0dXJlPSIwIiAvPgogIDxnCiAgICAgaWQ9IiMwMDAwMDBmZi0yIgogICAgIHRyYW5zZm9ybT0ibWF0cml4KDAuMzE1NzA2MTEsMCwwLDAuMjM1NjA3NzQsLTM5MS40OTY5OCwtMTAuNjAxMTI2KSIKICAgICBzdHlsZT0iZmlsbDojMzlBOTAwO2ZpbGwtb3BhY2l0eToxIiAvPgo8L3N2Zz4K`;
 
@@ -10,6 +11,9 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
     catch { return {}; }
   })();
   const isAdmin = storedUser.role === 'admin' || storedUser.role === 'superadmin';
+  const isFuidOnly = storedUser.role === 'instructor_fuid';
+  const [isSupervisorUser, setIsSupervisorUser] = useState(Boolean(storedUser.is_supervisor));
+  const canSelectUsers = isAdmin || isSupervisorUser;
 
   const [usersList, setUsersList] = useState([]);
   const [selectedUserId, setSelectedUserId] = useState(() => {
@@ -32,7 +36,7 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
   const [sede, setSede] = useState('REGIONAL SANTANDER');
   const [unidadAdministrativa, setUnidadAdministrativa] = useState('CENTRO INDUSTRIAL DE MANTENIMIENTO INTEGRAL');
   const [oficinaProductora, setOficinaProductora] = useState('');
-  const [objeto, setObjeto] = useState('ARCHIVO DE GESTIÓN');
+  const [objeto, setObjeto] = useState('ENTREGA DE CONTRATO');
   const [regAnio, setRegAnio] = useState('');
   const [regMes, setRegMes] = useState('');
   const [regDia, setRegDia] = useState('');
@@ -48,6 +52,12 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
   const [recibidoNombre, setRecibidoNombre] = useState(() => localStorage.getItem('sena_gdf004_recibido_nombre') || '');
   const [recibidoCargo, setRecibidoCargo] = useState(() => localStorage.getItem('sena_gdf004_recibido_cargo') || '');
   const [recibidoFecha, setRecibidoFecha] = useState('');
+  const [customBottomDateEdited, setCustomBottomDateEdited] = useState(false);
+
+  // Al cambiar de usuario se restablece la marca de fecha manual para cargar la del nuevo usuario
+  useEffect(() => {
+    setCustomBottomDateEdited(false);
+  }, [selectedUserId]);
 
   const [previewLoading, setPreviewLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -70,8 +80,10 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
       try {
         const res = await axios.get('/api/documents/inventory-users', { headers: getAuthHeaders() });
         const rows = res.data?.data || [];
+        const supFlag = Boolean(res.data?.isSupervisor);
+        setIsSupervisorUser(supFlag);
         setUsersList(rows);
-        if (!initialUserId && isAdmin && storedUser.id) {
+        if (!initialUserId && (isAdmin || supFlag) && storedUser.id) {
           const me = rows.find(u => String(u.id) === String(storedUser.id));
           if (me && Number(me.docs_uploaded) === 0 && rows[0]?.id) {
             setSelectedUserId(String(rows[0].id));
@@ -147,10 +159,15 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
         if (d.signatureDefaults) {
           setElaboradoNombre(d.signatureDefaults.elaborado_nombre || '');
           setElaboradoCargo(d.signatureDefaults.elaborado_cargo || '');
-          setElaboradoFecha(d.signatureDefaults.elaborado_fecha || '');
           setEntregadoNombre(d.signatureDefaults.entregado_nombre || '');
           setEntregadoCargo(d.signatureDefaults.entregado_cargo || '');
-          setEntregadoFecha(d.signatureDefaults.entregado_fecha || '');
+          setRecibidoNombre(d.signatureDefaults.recibido_nombre || '');
+          setRecibidoCargo(d.signatureDefaults.recibido_cargo || '');
+          if (!customBottomDateEdited) {
+            setElaboradoFecha(d.signatureDefaults.elaborado_fecha || '');
+            setEntregadoFecha(d.signatureDefaults.entregado_fecha || '');
+            setRecibidoFecha(d.signatureDefaults.recibido_fecha || d.signatureDefaults.entregado_fecha || '');
+          }
         }
       } catch (err) {
         setErrorMsg(err.response?.data?.error || 'No se pudo cargar la vista previa del inventario institucional.');
@@ -301,7 +318,7 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            borderBottom: '3px solid #39A900'
+            borderBottom: '3px solid #003893'
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -345,16 +362,16 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
                 padding: '11px 14px',
                 borderRadius: '10px',
                 cursor: 'pointer',
-                border: mode === 'fuid' ? '2px solid #39A900' : '1px solid #cbd5e1',
-                backgroundColor: mode === 'fuid' ? '#f0fdf4' : '#f8fafc'
+                border: mode === 'fuid' ? '2px solid #003893' : '1px solid #cbd5e1',
+                backgroundColor: mode === 'fuid' ? '#F0F5FF' : '#f8fafc'
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span style={{ fontWeight: 800, fontSize: '13px', color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <Layers size={16} color="#39A900" /> Formato Único de Inventario Documental (GD-F-004 · Versión 06)
+                  <Layers size={16} color="#003893" /> Formato Único de Inventario Documental (GD-F-004 · Versión 06)
                 </span>
                 {mode === 'fuid' && (
-                  <span style={{ fontSize: '10px', fontWeight: 800, background: '#39A900', color: '#fff', padding: '2px 8px', borderRadius: '99px' }}>
+                  <span style={{ fontSize: '10px', fontWeight: 800, background: '#003893', color: '#fff', padding: '2px 8px', borderRadius: '99px' }}>
                     SELECCIONADO
                   </span>
                 )}
@@ -364,30 +381,32 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
               </div>
             </div>
 
-            <div
-              onClick={() => setMode('hoja_control')}
-              style={{
-                padding: '11px 14px',
-                borderRadius: '10px',
-                cursor: 'pointer',
-                border: mode === 'hoja_control' ? '2px solid #39A900' : '1px solid #cbd5e1',
-                backgroundColor: mode === 'hoja_control' ? '#f0fdf4' : '#f8fafc'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontWeight: 800, fontSize: '13px', color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <FileText size={16} color="#39A900" /> Hoja de Control por Expediente (GD-F-003 · Versión 04)
-                </span>
-                {mode === 'hoja_control' && (
-                  <span style={{ fontSize: '10px', fontWeight: 800, background: '#39A900', color: '#fff', padding: '2px 8px', borderRadius: '99px' }}>
-                    SELECCIONADO
+            {!isFuidOnly && (
+              <div
+                onClick={() => setMode('hoja_control')}
+                style={{
+                  padding: '11px 14px',
+                  borderRadius: '10px',
+                  cursor: 'pointer',
+                  border: mode === 'hoja_control' ? '2px solid #003893' : '1px solid #cbd5e1',
+                  backgroundColor: mode === 'hoja_control' ? '#F0F5FF' : '#f8fafc'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ fontWeight: 800, fontSize: '13px', color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <FileText size={16} color="#003893" /> Hoja de Control por Expediente (GD-F-003 · Versión 04)
                   </span>
-                )}
+                  {mode === 'hoja_control' && (
+                    <span style={{ fontSize: '10px', fontWeight: 800, background: '#003893', color: '#fff', padding: '2px 8px', borderRadius: '99px' }}>
+                      SELECCIONADO
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '4px' }}>
+                  Formato institucional vertical Tamaño Carta con el detalle documento por documento de cada expediente (Fecha AAAA/MM/DD, Tipo Documental y Folios Del-Al).
+                </div>
               </div>
-              <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '4px' }}>
-                Formato institucional vertical Tamaño Carta con el detalle documento por documento de cada expediente (Fecha AAAA/MM/DD, Tipo Documental y Folios Del-Al).
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Controles de Usuario, Fechas y Objeto */}
@@ -397,13 +416,13 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
                 <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', fontWeight: 700, color: '#1e293b', marginBottom: '4px' }}>
                   <User size={13} /> Usuario Responsable del Cargue
                 </label>
-                {isAdmin ? (
+                {canSelectUsers ? (
                   <select
                     value={selectedUserId}
                     onChange={(e) => setSelectedUserId(e.target.value)}
                     style={{ width: '100%', padding: '7px 10px', borderRadius: '7px', border: '1px solid #94a3b8', fontSize: '12.5px', fontWeight: 600, backgroundColor: '#fff' }}
                   >
-                    <option value="all">📋 Todos los Usuarios (Consolidado)</option>
+                    {isAdmin && <option value="all">📋 Todos los Usuarios (Consolidado)</option>}
                     {usersList.map((u) => (
                       <option key={u.id} value={String(u.id)}>
                         {u.full_name} — {u.docs_uploaded || 0} docs ({u.expedientes_uploaded || 0} exp.)
@@ -413,6 +432,11 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
                 ) : (
                   <div style={{ padding: '7px 10px', borderRadius: '7px', border: '1px solid #cbd5e1', backgroundColor: '#e2e8f0', fontSize: '12.5px', fontWeight: 700 }}>
                     {previewData?.user?.full_name || storedUser.full_name || storedUser.name || 'Mi Usuario'}
+                  </div>
+                )}
+                {recibidoNombre && (
+                  <div style={{ fontSize: '11px', color: '#003893', fontWeight: 700, marginTop: '4px' }}>
+                    👔 Recibido por (Supervisor): {recibidoNombre} {recibidoCargo ? `· ${recibidoCargo}` : ''}
                   </div>
                 )}
               </div>
@@ -427,12 +451,33 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
                     onChange={(e) => setObjeto(e.target.value)}
                     style={{ width: '100%', padding: '7px 10px', borderRadius: '7px', border: '1px solid #94a3b8', fontSize: '12px', fontWeight: 600, backgroundColor: '#fff' }}
                   >
-                    <option value="">(Dejar en blanco)</option>
-                    <option value="TRANSFERENCIA PRIMARIA">TRANSFERENCIA PRIMARIA</option>
-                    <option value="ENTREGA DE CARGO">ENTREGA DE CARGO</option>
                     <option value="ENTREGA DE CONTRATO">ENTREGA DE CONTRATO</option>
+                    <option value="ENTREGA DE CARGO">ENTREGA DE CARGO</option>
+                    <option value="TRANSFERENCIA PRIMARIA">TRANSFERENCIA PRIMARIA</option>
                     <option value="ARCHIVO DE GESTIÓN">ARCHIVO DE GESTIÓN</option>
+                    <option value="">(Dejar en blanco)</option>
                   </select>
+                </div>
+              )}
+
+              {mode === 'fuid' && (
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#1e293b', marginBottom: '4px' }}>
+                    📅 Fecha Inferior de Firmas (GD-F-004)
+                  </label>
+                  <input
+                    type="date"
+                    value={/^\d{4}-\d{2}-\d{2}$/.test(elaboradoFecha) ? elaboradoFecha : ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustomBottomDateEdited(true);
+                      setElaboradoFecha(val);
+                      setEntregadoFecha(val);
+                      setRecibidoFecha(val);
+                    }}
+                    style={{ width: '100%', padding: '6px 10px', borderRadius: '7px', border: '1.5px solid #003893', fontSize: '12px', fontWeight: 700, backgroundColor: '#fff' }}
+                    title="Cambia la fecha inferior de Elaborado, Entregado y Recibido (también puede editarse individualmente abajo en la vista previa)"
+                  />
                 </div>
               )}
 
@@ -490,8 +535,8 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
                       fontSize: '11px',
                       fontWeight: 700,
                       cursor: 'pointer',
-                      border: datePreset === p.id ? '1px solid #39A900' : '1px solid #cbd5e1',
-                      backgroundColor: datePreset === p.id ? '#39A900' : '#fff',
+                      border: datePreset === p.id ? '1px solid #003893' : '1px solid #cbd5e1',
+                      backgroundColor: datePreset === p.id ? '#003893' : '#fff',
                       color: datePreset === p.id ? '#fff' : '#334155'
                     }}
                   >
@@ -617,10 +662,16 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
             </div>
           )}
 
+          {!previewLoading && selectedUserId !== 'all' && Number(kpis.total_documents) === 0 && (
+            <div style={{ padding: '10px 14px', borderRadius: '8px', background: '#eff6ff', border: '1px solid #93c5fd', color: '#1e3a8a', fontSize: '12.5px', fontWeight: 700 }}>
+              ℹ️ Este funcionario aún no ha cargado documentos al sistema. Los expedientes asignados o con permisos de serie TRD solo se reflejan en el Inventario Documental (GD-F-004 / GD-F-003) una vez el usuario realice el cargue de documentos.
+            </div>
+          )}
+
           {Number(kpis.assigned_sin_docs) > 0 && (
             <div style={{ padding: '8px 14px', borderRadius: '8px', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', fontSize: '12px', fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>
-                ⚠️ Novedad: Este funcionario registra <strong>{kpis.assigned_sin_docs}</strong> expediente(s) asignado(s) sin ningún documento cargado (0 PDFs).
+                ⚠️ Nota: Este funcionario tiene <strong>{kpis.assigned_sin_docs}</strong> expediente(s) asignado(s) sin cargue propio de documentos (excluidos del inventario hasta que cargue documentos).
               </span>
               {isAdmin && (
                 <a href="/superuser" style={{ color: '#b45309', textDecoration: 'underline', fontWeight: 800 }}>
@@ -736,11 +787,11 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
                     </tr>
                   </thead>
                   <tbody>
-                    {(fuidRows.length > 0 ? fuidRows.slice(0, 10) : Array.from({ length: 5 }, (_, i) => ({ n: i + 1 }))).map((r, i) => (
-                      <tr key={i}>
-                        <td style={{ ...cellStyle, textAlign: 'center' }}>{r.n ?? (i + 1)}</td>
-                        <td style={{ ...cellStyle, textAlign: 'center' }}>{r.cod || ''}</td>
-                        <td style={cellStyle}>{r.nombre || ''}</td>
+                    {(fuidRows.length > 0 ? fuidRows.slice(0, 12) : Array.from({ length: 5 }, () => ({ n: '' }))).map((r, i) => (
+                      <tr key={i} style={r.isBold ? { fontWeight: 'bold' } : undefined}>
+                        <td style={{ ...cellStyle, textAlign: 'center' }}>{r.n !== undefined && r.n !== null ? r.n : ''}</td>
+                        <td style={{ ...cellStyle, textAlign: 'center', fontWeight: r.isBold ? 'bold' : 'normal' }}>{r.cod || ''}</td>
+                        <td style={{ ...cellStyle, fontWeight: r.isBold ? 'bold' : 'normal' }}>{r.nombre || ''}</td>
                         <td style={{ ...cellStyle, textAlign: 'center', fontSize: '8.5px' }}>{r.ini || ''}</td>
                         <td style={{ ...cellStyle, textAlign: 'center', fontSize: '8.5px' }}>{r.fin || ''}</td>
                         <td style={{ ...cellStyle, textAlign: 'center' }}>{r.caja || ''}</td>
@@ -787,9 +838,36 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
                     </tr>
                     <tr>
                       <td style={{ ...cellStyle, textAlign: 'center', fontWeight: 'bold' }}>FECHA</td>
-                      <td style={{ ...cellStyle, textAlign: 'center' }}>{elaboradoFecha}</td>
-                      <td style={{ ...cellStyle, textAlign: 'center' }}>{entregadoFecha}</td>
-                      <td style={{ ...cellStyle, textAlign: 'center' }}>{recibidoFecha}</td>
+                      <td style={{ ...cellStyle, textAlign: 'center', background: '#fefce8' }}>
+                        <input
+                          type="text"
+                          value={elaboradoFecha}
+                          onChange={(e) => { setCustomBottomDateEdited(true); setElaboradoFecha(e.target.value); }}
+                          placeholder="AAAA-MM-DD"
+                          title="Haga clic para editar la fecha de Elaborado Por"
+                          style={{ width: '100%', border: '1px dashed #94a3b8', borderRadius: 3, background: '#fff', textAlign: 'center', fontSize: '9.5px', fontFamily: 'Arial, sans-serif', padding: '1px 3px', color: '#000' }}
+                        />
+                      </td>
+                      <td style={{ ...cellStyle, textAlign: 'center', background: '#fefce8' }}>
+                        <input
+                          type="text"
+                          value={entregadoFecha}
+                          onChange={(e) => { setCustomBottomDateEdited(true); setEntregadoFecha(e.target.value); }}
+                          placeholder="AAAA-MM-DD"
+                          title="Haga clic para editar la fecha de Entregado Por"
+                          style={{ width: '100%', border: '1px dashed #94a3b8', borderRadius: 3, background: '#fff', textAlign: 'center', fontSize: '9.5px', fontFamily: 'Arial, sans-serif', padding: '1px 3px', color: '#000' }}
+                        />
+                      </td>
+                      <td style={{ ...cellStyle, textAlign: 'center', background: '#fefce8' }}>
+                        <input
+                          type="text"
+                          value={recibidoFecha}
+                          onChange={(e) => { setCustomBottomDateEdited(true); setRecibidoFecha(e.target.value); }}
+                          placeholder="AAAA-MM-DD"
+                          title="Haga clic para editar la fecha de Recibido Por"
+                          style={{ width: '100%', border: '1px dashed #94a3b8', borderRadius: 3, background: '#fff', textAlign: 'center', fontSize: '9.5px', fontFamily: 'Arial, sans-serif', padding: '1px 3px', color: '#000' }}
+                        />
+                      </td>
                     </tr>
                   </tbody>
                 </table>
@@ -887,6 +965,29 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
               </div>
             )}
           </div>
+          {/* Pie de verificación QR + Hash de Integridad */}
+          {(() => {
+            const fmtCode = mode === 'fuid' ? 'GD-F-004-V06' : 'GD-F-003-V04';
+            const respStr = (elaboradoNombre || previewData?.user?.full_name || 'CONSOLIDADO').toUpperCase();
+            const totRec = Number(previewData?.total_rows || kpis.total_expedientes || 0);
+            const dtStr = elaboradoFecha || new Date().toISOString().slice(0, 10);
+            const hashStr = computeIntegrityCode(`${fmtCode}|${respStr}|${recibidoNombre}|${totRec}|${dtStr}|SENA-CIMI-SGD`);
+            const qrUri = buildQrSvgDataUri(`SENA-CIMI|${fmtCode}|REG:${totRec}|${dtStr}|HASH:${hashStr}|${respStr.slice(0, 24)}`);
+            return (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '8px 12px', borderRadius: '9px', background: '#F0F9FF', border: '1px solid #BAE6FD' }}>
+                <img src={qrUri} alt="QR Verificación" style={{ width: '44px', height: '44px', borderRadius: '4px', border: '1px solid #CBD5E1', flexShrink: 0 }} />
+                <div style={{ fontSize: '11px', color: '#0C2146', lineHeight: 1.35 }}>
+                  <div style={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <ShieldCheck size={14} color="#003893" />
+                    Sello Digital de Integridad Archivística incluido en el PDF · Código: <code style={{ fontWeight: 900, color: '#003893' }}>{hashStr}</code>
+                  </div>
+                  <div style={{ color: '#475569' }}>
+                    Cada página descargada lleva impreso el código QR escaneable (ISO-18004) y hash SHA-256 verificable para auditoría de contrato y Gestión Documental.
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Pie de descarga */}
@@ -927,20 +1028,20 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
             <button
               type="button"
               onClick={handleDownloadPdf}
-              disabled={downloading}
+              disabled={downloading || (selectedUserId !== 'all' && Number(kpis.total_documents) === 0)}
               style={{
                 padding: '9px 20px',
                 borderRadius: '8px',
                 border: 'none',
-                backgroundColor: '#39A900',
+                backgroundColor: (selectedUserId !== 'all' && Number(kpis.total_documents) === 0) ? '#94a3b8' : '#003893',
                 color: '#fff',
                 fontSize: '13px',
                 fontWeight: 800,
-                cursor: downloading ? 'wait' : 'pointer',
+                cursor: downloading ? 'wait' : ((selectedUserId !== 'all' && Number(kpis.total_documents) === 0) ? 'not-allowed' : 'pointer'),
                 display: 'flex',
                 alignItems: 'center',
                 gap: '8px',
-                boxShadow: '0 4px 12px rgba(57, 169, 0, 0.28)'
+                boxShadow: '0 4px 12px rgba(0, 56, 147, 0.28)'
               }}
             >
               <FileDown size={17} />

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
+import { buildQrSvgDataUri, computeIntegrityCode } from '../utils/qrSvg';
 
 const SENA_SVG = `data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgd2lkdGg9IjEwMCIKICAgaGVpZ2h0PSI5OCIKICAgdmlld0JveD0iMCAwIDc0Ljk5OTk5NyA3My41IgogICB2ZXJzaW9uPSIxLjEiCiAgIGlkPSJzdmcxMiIKICAgc29kaXBvZGk6ZG9jbmFtZT0iU0VOQSBsb2dvLnN2ZyIKICAgaW5rc2NhcGU6dmVyc2lvbj0iMC45Mi40ICg1ZGE2ODljMzEzLCAyMDE5LTAxLTE0KSI+CiAgPHRpdGxlCiAgICAgaWQ9InRpdGxlMjIyIj5TRU5BIENvbG9tYmlhIGxvZ288L3RpdGxlPgogIDxtZXRhZGF0YQogICAgIGlkPSJtZXRhZGF0YTE4Ij4KICAgIDxyZGY6UkRGPgogICAgICA8Y2M6V29yawogICAgICAgICByZGY6YWJvdXQ9IiI+CiAgICAgICAgPGRjOmZvcm1hdD5pbWFnZS9zdmcreG1sPC9kYzpmb3JtYXQ+CiAgICAgICAgPGRjOnR5cGUKICAgICAgICAgICByZGY6cmVzb3VyY2U9Imh0dHA6Ly9wdXJsLm9yZy9kYy9kY21pdHlwZS9TdGlsbEltYWdlIiAvPgogICAgICAgIDxkYzp0aXRsZT5TRU5BIENvbG9tYmlhIGxvZ288L2RjOnRpdGxlPgogICAgICA8L2NjOldvcms+CiAgICA8L3JkZjpSREY+CiAgPC9tZXRhZGF0YT4KICA8ZGVmcwogICAgIGlkPSJkZWZzMTYiPgogICAgPHBhdHRlcm4KICAgICAgIHk9IjAiCiAgICAgICB4PSIwIgogICAgICAgaGVpZ2h0PSI2IgogICAgICAgd2lkdGg9IjYiCiAgICAgICBwYXR0ZXJuVW5pdHM9InVzZXJTcGFjZU9uVXNlIgogICAgICAgaWQ9IkVNRmhiYXNlcGF0dGVybiIgLz4KICAgIDxwYXR0ZXJuCiAgICAgICB5PSIwIgogICAgICAgeD0iMCIKICAgICAgIGhlaWdodD0iNiIKICAgICAgIHdpZHRoPSI2IgogICAgICAgcGF0dGVyblVuaXRzPSJ1c2VyU3BhY2VPblVzZSIKICAgICAgIGlkPSJFTUZoYmFzZXBhdHRlcm4tMCIgLz4KICA8L2RlZnM+CiAgPHNvZGlwb2RpOm5hbWVkdmlldwogICAgIHBhZ2Vjb2xvcj0iI2ZmZmZmZiIKICAgICBib3JkZXJjb2xvcj0iIzY2NjY2NiIKICAgICBib3JkZXJvcGFjaXR5PSIxIgogICAgIG9iamVjdHRvbGVyYW5jZT0iMSIKICAgICBncmlkdG9sZXJhbmNlPSIxIgogICAgIGd1aWRldG9sZXJhbmNlPSIxIgogICAgIGlua3NjYXBlOnBhZ2VvcGFjaXR5PSIwIgogICAgIGlua3NjYXBlOnBhZ2VzaGFkb3c9IjIiCiAgICAgaW5rc2NhcGU6d2luZG93LXdpZHRoPSIxMzY2IgogICAgIGlua3NjYXBlOndpbmRvdy1oZWlnaHQ9IjcwNSIKICAgICBpZD0ibmFtZWR2aWV3MTQiCiAgICAgc2hvd2dyaWQ9ImZhbHNlIgogICAgIHVuaXRzPSJweCIKICAgICBpbmtzY2FwZTpzaG93cGFnZXNoYWRvdz0iZmFsc2UiCiAgICAgaW5rc2NhcGU6em9vbT0iMSIKICAgICBpbmtzY2FwZTpjeD0iOTYuMjY1MTA0IgogICAgIGlua3NjYXBlOmN5PSI1Ni43NDcyOTQiCiAgICAgaW5rc2NhcGU6d2luZG93LXg9Ii04IgogICAgIGlua3NjYXBlOndpbmRvdy15PSItOCIKICAgICBpbmtzY2FwZTp3aW5kb3ctbWF4aW1pemVkPSIxIgogICAgIGlua3NjYXBlOmN1cnJlbnQtbGF5ZXI9InN2ZzEyIj4KICAgIDxpbmtzY2FwZTpncmlkCiAgICAgICB0eXBlPSJ4eWdyaWQiCiAgICAgICBpZD0iZ3JpZDU4IiAvPgogIDwvc29kaXBvZGk6bmFtZWR2aWV3PgogIDxnCiAgICAgaWQ9IiNmZmZmZmZmZiIKICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSgwLC0xMzAuNSkiIC8+CiAgPHBhdGgKICAgICBzdHlsZT0iZmlsbDojMzlBOTAwO2ZpbGwtb3BhY2l0eToxO3N0cm9rZTpub25lO3N0cm9rZS13aWR0aDowLjE1MzU2Njk0cHg7c3Ryb2tlLWxpbmVjYXA6YnV0dDtzdHJva2UtbGluZWpvaW46bWl0ZXI7c3Ryb2tlLW1pdGVybGltaXQ6NDtzdHJva2UtZGFzaGFycmF5Om5vbmU7c3Ryb2tlLW9wYWNpdHk6MSIKICAgICBkPSJNIDM3LjcyOTMxMiwwLjc2NzA5MjExIEEgNy45NjcxMjI1LDcuOTY3MTIyNSAwIDAgMCAyOS43NzMzNzEsOC43NDE1NDUgNy45NjcxMjI1LDcuOTY3MTIyNSAwIDAgMCAzNy43NDQ2MDUsMTYuNzAxMTA3IDcuOTY3MTIyNSw3Ljk2NzEyMjUgMCAwIDAgNDUuNzA3Nzg4LDguNzMzODk4IFYgOC43MTg2MDggQSA3Ljk2NzEyMjUsNy45NjcxMjI1IDAgMCAwIDM3LjcyOTMxMiwwLjc2NzA5MjExIFogTSAxMS40NDY5ODIsMTkuMTY5NTUzIGMgLTEuNDAwMDYyLDAuMDA4NCAtMi44MjM0ODYyLDAuMDg1OTkgLTQuMTU4NDg1NywwLjQyMjYxIC0wLjg3OTU5MDUsMC4yMjI2OTQgLTEuNzMxNTQ0OSwwLjU4OTIzNCAtMi4yODQxMDg2LDEuMTU5NTYyIC0wLjY5Mzk1NzMsMC43MTQ2OSAtMC43ODMwNTE2LDEuNjgzMzc1IC0wLjQ0NDc0NjMsMi41MTA3MDggMC4zMDI3Mzc4LDAuNzI4OTMyIDEuMTE2NDEyLDEuMjc1OTM0IDIuMDIyODkzNiwxLjU4ODYxMiAxLjk1MDAxNzUsMC42NjgwNzkgNC4xMTc0NTUsMC44MDk2MTIgNi4xNjgwOTYsMS4yMzAzOTkgMC4zNzgyMDcsMC4wOTI1NyAwLjc5NjU1NiwwLjE5NDQ5OCAxLjAzMDc2NiwwLjQ1Mjc5NiAwLjI0Mjg4NSwwLjMwNjg1MiAwLjA5ODcxLDAuNzI5OTg2IC0wLjI5OTQ0NiwwLjkyMjkwMSAtMC42NjYyMDQsMC4zMzg1NzIgLTEuNTE3MDY3LDAuMzQxMjg5IC0yLjI5MjU2LDAuMzI5NjM2IC0wLjcwODcwOSwtMC4wMjkxMyAtMS40ODYwMjQ3LC0wLjA4ODc4IC0yLjA0OTg2MzQsLTAuNDQzNTQgLTAuNDE0NjM4MiwtMC4yNTUwNjEgLTAuNDg3MjUzLC0wLjg2OTI3OCAtMC4zOTQ0MzQzLC0xLjA2MjE2MSBsIC00LjU3MTQzNzQsNC4xM2UtNCBjIC0wLjAxMjE0NCwwLjY5NTkxNyAwLjEyMzA1MjgsMS40MjIxNTcgMC42MzMxMTA4LDIuMDE5Njc0IDAuNDI1OTE2OCwwLjUxMDEyNCAxLjExMzg1NjEsMC44Njk0NDMgMS44NTQ2NTUyLDEuMDg2MzEgMS4xODIzMjc0LDAuMzQ3NjM1IDIuNDYzMzM5NywwLjQ1MjQ3IDMuNzI0NjA2MSwwLjQ4NDE5MSAxLjcxMTQ2OCwwLjAyOTEzIDMuNDU2MDg2LC0wLjAyMTcyIDUuMDk5ODk1LC0wLjQxMDEzMyAwLjk3OTM0OSwtMC4yMzgyMzEgMS45NDIzMTEsLTAuNjI0Mjc4IDIuNTY5NDczLC0xLjI1MDkyNyAxLjExMzc5OCwtMS4xMTc5OTggMC44NTE2NDMsLTIuODg4NTk5IC0wLjYyOTA4NiwtMy43NTgwMTEgLTAuNzM3MzI5LC0wLjQyOTIwMyAtMS42MjAzNjIsLTAuNjk1ODA1IC0yLjUyMDc3LC0wLjg2NzM1NyAtMS4zMTY3ODEsLTAuMjczMTg4IC0yLjY1NzcyNCwtMC40NzI5NzcgLTMuOTkxODU1LC0wLjY5MzA4MSAtMC40Njg0MjEsLTAuMDkxMjcgLTAuOTYzNzY0MSwtMC4xNzE4MyAtMS4zNTc1ODY3LC0wLjM5MzIyOSAtMC40MTIwMzQ3LC0wLjIyMTM5OSAtMC40NDUxOTg4LC0wLjc0MjUyMSAtMC4wMjUzNTUsLTAuOTcwMzkzIDAuNTQzMDIwNywtMC4zMDYyMDMgMS4yNjY1MTQ3LC0wLjMwNDAzNSAxLjkxNjIzNzcsLTAuMzA0NjgxIDAuNjg1MjgsMC4wMTE2NSAxLjQzMDQ3NiwwLjA1NDgzIDEuOTk0MzE1LDAuMzc1OTIxIDAuMzE1NzUsMC4xNzY3MyAwLjQ0MjQ4NSwwLjQ3MzQ0MyAwLjQ0NTk1NSwwLjc1ODI4MyBsIDQuMzQ0ODM3LC0wLjAxMDA0IGMgLTAuMDE3MzQsLTAuNTUwOTI1IC0wLjExODczMSwtMS4xMjMxMjMgLTAuNTIxMjI3LC0xLjU5ODI4OSAtMC40NjY2ODYsLTAuNTg1MjE4IC0xLjI4NzQ3NywtMC45NTQwNTIgLTIuMTMyMzcsLTEuMTY5NjI1IC0xLjMyNTQ1NywtMC4zMzUzMzQgLTIuNzQxMDAyLC0wLjQwNDA2MSAtNC4xMzE1MTUsLTAuNDEwNTM1IHogbSA5LjQyNTgxNywwLjMyODgzMSAtMC4wMDE5LDEwLjM4MTMyIDEyLjY3MDI1Niw0LjEyZS00IC0wLjAwMTEsLTIuMjYzMTc4IEggMjUuNTE4MTU3IFYgMjUuNjAxNjkgaCA3LjE1NDU5MiB2IC0yLjIxMjQ2NSBoIC03LjE1NDU5MiBsIC0wLjAwMTYsLTEuNjUyNjA3IDcuNzM0MTY3LC0wLjAwMiAtMC4wMDQ0LC0yLjIzNjIxMyB6IG0gMjAuODc0OTMyLDAuMDAzNiBjIDAsMCAtMy45MTQ5MSwwLjAwMTIgLTUuODcxODY4LDAuMDAxMiBsIC04LjI1ZS00LDEwLjM4MjEyNSA0LjQ0ODI3NCw0LjEyZS00IC0wLjAwMjgsLTYuOTg2MzUxIDYuMDkzMjM1LDYuOTgwNzE2IDYuMTA0OTA1LDAuMDA1NiAtMC4wMDE2LC0xMC4zODI1MjcgLTQuNDUxODk3LDcuOTdlLTQgMC4wMDUyLDYuOTM2NDQzIHogbSAxOC43MDI3MTMsMC4wMTczMSBjIDAsMCAtNC43OTUxMzUsNi45MjU3NTcgLTcuMjA0ODk5LDEwLjM4MzMzMiBsIDQuNjY5MjM5LDQuMTJlLTQgMS4xMjAxMTgsLTEuODczMTY5IGggNy4yMTQ1NiBsIDEuMDQ1MjU2LDEuODczOTc0IDUuMTg2NDM0LC03Ljk2ZS00IC02Ljg3Mjg0OCwtMTAuMzgyMTI1IHogbSAyLjMzMzIxNCwyLjQ3ODEwNSAyLjIxNDA3NCwzLjc2MDgzIC00LjU3NjY2OSwwLjAwNjUgeiBtIC02Mi4yNjgxOTQ4OSwxMC44MTg4MSAwLjA0MDI0NTksNS42NTE3MDcgMjEuMTE4ODM3OTksLTAuMDc1MjcgYyAxLjA3NzA2LDAuMjMxODQxIDEuNzAyNCwwLjkzMjk2NCAxLjQ4MjM1NSwyLjUyNjgwNyBsIC0xMi45ODk0MjcsMjIuNzM4MDcgNC4yMzEzMzUsMy45NTU2MzEgMjAuMTE4NjYyLC0zNC43OTY5MTggeiBtIDQwLjI5OTMwMjg5LDAuMDQ4MyAxOS43ODQxOTYsMzQuNjQ5MjA4IDQuMzcyMjA1LC0zLjkzMDI3NSAtMTMuMTQwMzYsLTIyLjY3ODQ3MiBjIC0wLjIyMDExLC0xLjU5ODc2MyAwLjQwNTQ0NCwtMi4zMDc5NjMgMS40ODI3NTksLTIuNTQwNDkxIGwgMjEuMTIzMjY0LDAuMDc1MjcgLTAuMDA1NiwtNS41NTc5MjggeiBtIC0zLjMzNzgxNCw1LjczMzgxNCAtMTguNTUyOTkyLDMxLjg0NTQ5MSA0LjkyODAzOCwyLjQwMTYzNSAxMi4zODAwNjUsLTIwLjkyNDAzNSBjIDAuNDI2NTIyLC0wLjM0ODkyMyAwLjg1ODQ5NywtMC41MzQ4NDcgMS4yOTA3NzIsLTAuNTUyMjEyIDAuNDU1MzI1LC0wLjAxNzQ0IDAuOTE2NjU1LDAuMTUxMDA0IDEuMzc3NzA5LDAuNTExNTU4IGwgMTIuMzUxNDg3LDIwLjk4ODAzMyA1LjA4MzM5OCwtMi42NTE1OCB6IgogICAgIGlkPSJwYXRoNDctNSIKICAgICBpbmtzY2FwZTpjb25uZWN0b3ItY3VydmF0dXJlPSIwIiAvPgogIDxnCiAgICAgaWQ9IiMwMDAwMDBmZi0yIgogICAgIHRyYW5zZm9ybT0ibWF0cml4KDAuMzE1NzA2MTEsMCwwLDAuMjM1NjA3NzQsLTM5MS40OTY5OCwtMTAuNjAxMTI2KSIKICAgICBzdHlsZT0iZmlsbDojMzlBOTAwO2ZpbGwtb3BhY2l0eToxIiAvPgo8L3N2Zz4K`;
 
@@ -31,8 +32,8 @@ const estilos = `
   }
 `;
 
-function filaVacia(n) {
-    return { n, cod:'', nombre:'', ini:'', fin:'', caja:'', carp:'', tomo:'', otro:'', del:'', al:'', sop:'', frec:'', notas:'' };
+function filaVacia(n = '') {
+    return { n, cod:'', nombre:'', ini:'', fin:'', caja:'', carp:'', tomo:'', otro:'', del:'', al:'', sop:'', frec:'', notas:'', isBold: false, rowType: 'empty', oficina_productora: '' };
 }
 
 export default function InventarioDocumental() {
@@ -41,6 +42,9 @@ export default function InventarioDocumental() {
         catch { return {}; }
     })();
     const isAdmin = storedUser.role === 'admin' || storedUser.role === 'superadmin';
+    const isFuidOnly = storedUser.role === 'instructor_fuid';
+    const [isSupervisorUser, setIsSupervisorUser] = useState(Boolean(storedUser.is_supervisor));
+    const canSelectUsers = isAdmin || isSupervisorUser;
 
     const [generando, setGenerando] = useState(false);
     const [cargandoDatos, setCargandoDatos] = useState(false);
@@ -64,7 +68,7 @@ export default function InventarioDocumental() {
     const [regMes, setRegMes] = useState('');
     const [regDia, setRegDia] = useState('');
     const [nut, setNut] = useState('');
-    const [objeto, setObjeto] = useState('ARCHIVO DE GESTIÓN');
+    const [objeto, setObjeto] = useState('ENTREGA DE CONTRATO');
 
     // Tabla 3 (14 columnas exactas GD-F-004)
     const [filas, setFilas] = useState(() => Array.from({ length: 8 }, (_, i) => filaVacia(i + 1)));
@@ -79,6 +83,11 @@ export default function InventarioDocumental() {
     const [recibidoNombre, setRecibidoNombre] = useState('');
     const [recibidoCargo, setRecibidoCargo] = useState('');
     const [recibidoFecha, setRecibidoFecha] = useState('');
+    const [customBottomDateEdited, setCustomBottomDateEdited] = useState(false);
+
+    useEffect(() => {
+        setCustomBottomDateEdited(false);
+    }, [selectedUserId]);
 
     const getAuthHeaders = () => {
         const token = localStorage.getItem('token');
@@ -96,11 +105,18 @@ export default function InventarioDocumental() {
             try {
                 const res = await axios.get('/api/documents/inventory-users', { headers: getAuthHeaders() });
                 const list = res.data?.data || [];
+                const supFlag = Boolean(res.data?.isSupervisor);
+                setIsSupervisorUser(supFlag);
                 setUsersList(list);
                 if (isAdmin && storedUser.id) {
                     const me = list.find(u => String(u.id) === String(storedUser.id));
                     if (me && Number(me.docs_uploaded) === 0) {
                         setSelectedUserId('all');
+                    }
+                } else if (supFlag && storedUser.id) {
+                    const me = list.find(u => String(u.id) === String(storedUser.id));
+                    if (me && Number(me.docs_uploaded) === 0 && list[0]?.id) {
+                        setSelectedUserId(String(list[0].id));
                     }
                 }
             } catch (err) {
@@ -134,16 +150,21 @@ export default function InventarioDocumental() {
             if (d.signatureDefaults) {
                 setElaboradoNombre(d.signatureDefaults.elaborado_nombre || '');
                 setElaboradoCargo(d.signatureDefaults.elaborado_cargo || '');
-                setElaboradoFecha(d.signatureDefaults.elaborado_fecha || '');
                 setEntregadoNombre(d.signatureDefaults.entregado_nombre || '');
                 setEntregadoCargo(d.signatureDefaults.entregado_cargo || '');
-                setEntregadoFecha(d.signatureDefaults.entregado_fecha || '');
+                setRecibidoNombre(d.signatureDefaults.recibido_nombre || '');
+                setRecibidoCargo(d.signatureDefaults.recibido_cargo || '');
+                if (!customBottomDateEdited) {
+                    setElaboradoFecha(d.signatureDefaults.elaborado_fecha || '');
+                    setEntregadoFecha(d.signatureDefaults.entregado_fecha || '');
+                    setRecibidoFecha(d.signatureDefaults.recibido_fecha || d.signatureDefaults.entregado_fecha || '');
+                }
             }
             setKpis(d.kpis || { total_expedientes: 0, total_documents: 0, total_folios: 0 });
             setTotalDbRows(Number(d.total_rows || 0));
 
-            const mapped = (d.rows || []).map((r, idx) => ({
-                n: r.n ?? (idx + 1),
+            const mapped = (d.rows || []).map((r) => ({
+                n: r.n !== undefined && r.n !== null ? r.n : '',
                 cod: r.cod || '',
                 nombre: r.nombre || '',
                 ini: r.ini || '',
@@ -155,11 +176,14 @@ export default function InventarioDocumental() {
                 del: r.del || '',
                 al: r.al || '',
                 sop: r.sop || '',
-                frec: r.frec || 'ALTA',
-                notas: r.notas || ''
+                frec: r.isBold ? (r.frec || '') : (r.frec || 'ALTA'),
+                notas: r.notas || '',
+                isBold: Boolean(r.isBold),
+                rowType: r.rowType || 'expediente',
+                oficina_productora: r.oficina_productora || ''
             }));
             while (mapped.length < 8) {
-                mapped.push(filaVacia(mapped.length + 1));
+                mapped.push(filaVacia(''));
             }
             setFilas(mapped);
         } catch (err) {
@@ -269,7 +293,7 @@ export default function InventarioDocumental() {
         }
     };
 
-    const toastColor = toast?.tipo === 'exito' ? '#39A900' : toast?.tipo === 'error' ? '#d32f2f' : '#00324D';
+    const toastColor = toast?.tipo === 'exito' ? '#003893' : toast?.tipo === 'error' ? '#d32f2f' : '#0C2146';
     const estimatedPages = Math.max(1, Math.ceil((totalDbRows > 500 ? totalDbRows : filas.length) / 22));
 
     return (
@@ -301,13 +325,13 @@ export default function InventarioDocumental() {
                         <label style={{ display: 'block', fontSize: 11, fontWeight: 'bold', color: '#1e293b', marginBottom: 4 }}>
                             👤 Inventario realizado por Usuario:
                         </label>
-                        {isAdmin ? (
+                        {canSelectUsers ? (
                             <select
                                 value={selectedUserId}
                                 onChange={(e) => setSelectedUserId(e.target.value)}
                                 style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid #94a3b8', fontSize: 12.5, fontWeight: 600, background: '#fff' }}
                             >
-                                <option value="all">📋 Todos los Usuarios (Consolidado)</option>
+                                {isAdmin && <option value="all">📋 Todos los Usuarios (Consolidado)</option>}
                                 {usersList.map(u => (
                                     <option key={u.id} value={String(u.id)}>
                                         {u.full_name} — {u.docs_uploaded || 0} docs ({u.expedientes_uploaded || 0} exp.)
@@ -359,6 +383,25 @@ export default function InventarioDocumental() {
                             <option value="Pendiente">Solo Pendientes de Cargue AES</option>
                         </select>
                     </div>
+
+                    <div>
+                        <label style={{ display: 'block', fontSize: 11, fontWeight: 'bold', color: '#1e293b', marginBottom: 4 }}>
+                            ✍️ Fecha Inferior Firmas (GD-F-004):
+                        </label>
+                        <input
+                            type="date"
+                            value={/^\d{4}-\d{2}-\d{2}$/.test(elaboradoFecha) ? elaboradoFecha : ''}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                setCustomBottomDateEdited(true);
+                                setElaboradoFecha(val);
+                                setEntregadoFecha(val);
+                                setRecibidoFecha(val);
+                            }}
+                            title="Actualiza la fecha inferior de Elaborado, Entregado y Recibido (también puede editarse individualmente abajo en la tabla)"
+                            style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1.5px solid #003893', fontSize: 12.5, fontWeight: 700, background: '#fff' }}
+                        />
+                    </div>
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingTop: 6, borderTop: '1px solid #e2e8f0' }}>
@@ -386,27 +429,29 @@ export default function InventarioDocumental() {
                         <button
                             type="button"
                             onClick={() => exportarPDF('fuid')}
-                            disabled={generando}
+                            disabled={generando || (selectedUserId !== 'all' && Number(kpis.total_documents) === 0)}
                             style={{
                                 padding: '9px 18px', fontWeight: 'bold', fontSize: 13, cursor: 'pointer',
-                                background: '#39A900', color: '#fff', border: 'none', borderRadius: 6,
+                                background: '#003893', color: '#fff', border: 'none', borderRadius: 6,
                                 boxShadow: '0 2px 6px rgba(0,0,0,.18)'
                             }}
                         >
                             {generando ? '⏳ Generando...' : '⬇️ Descargar PDF GD-F-004 (Tamaño Carta)'}
                         </button>
-                        <button
-                            type="button"
-                            onClick={() => exportarPDF('hoja_control')}
-                            disabled={generando}
-                            style={{
-                                padding: '9px 16px', fontWeight: 'bold', fontSize: 12.5, cursor: 'pointer',
-                                background: '#00324D', color: '#fff', border: 'none', borderRadius: 6
-                            }}
-                            title="Descargar Hojas de Control oficiales GD-F-003 de los expedientes del usuario"
-                        >
-                            📋 Descargar Hojas de Control GD-F-003
-                        </button>
+                        {!isFuidOnly && (
+                            <button
+                                type="button"
+                                onClick={() => exportarPDF('hoja_control')}
+                                disabled={generando}
+                                style={{
+                                    padding: '9px 16px', fontWeight: 'bold', fontSize: 12.5, cursor: 'pointer',
+                                    background: '#0C2146', color: '#fff', border: 'none', borderRadius: 6
+                                }}
+                                title="Descargar Hojas de Control oficiales GD-F-003 de los expedientes del usuario"
+                            >
+                                📋 Descargar Hojas de Control GD-F-003
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={agregarFila}
@@ -481,11 +526,11 @@ export default function InventarioDocumental() {
                                     <td style={{ fontWeight: 'bold' }}>OBJETO:</td>
                                     <td colSpan={4}>
                                         <select className="inv-select" value={objeto} onChange={e => setObjeto(e.target.value)}>
-                                            <option value="">Seleccione el objeto...</option>
-                                            <option value="TRANSFERENCIA PRIMARIA">TRANSFERENCIA PRIMARIA</option>
-                                            <option value="ENTREGA DE CARGO">ENTREGA DE CARGO</option>
                                             <option value="ENTREGA DE CONTRATO">ENTREGA DE CONTRATO</option>
+                                            <option value="ENTREGA DE CARGO">ENTREGA DE CARGO</option>
+                                            <option value="TRANSFERENCIA PRIMARIA">TRANSFERENCIA PRIMARIA</option>
                                             <option value="ARCHIVO DE GESTIÓN">ARCHIVO DE GESTIÓN</option>
+                                            <option value="">Seleccione el objeto...</option>
                                         </select>
                                     </td>
                                     <td style={{ textAlign: 'right', fontWeight: 'bold', fontSize: 11, paddingRight: 16 }}>
@@ -529,10 +574,11 @@ export default function InventarioDocumental() {
                                 {filas.map((f, i) => (
                                     <tr key={i}>
                                         <td><input className="inv-inp inv-inp-center" value={f.n} onChange={e => upd(i, 'n', e.target.value)} /></td>
-                                        <td><input className="inv-inp inv-inp-center" value={f.cod} onChange={e => upd(i, 'cod', e.target.value)} /></td>
+                                        <td><input className="inv-inp inv-inp-center" style={f.isBold ? { fontWeight: 'bold' } : undefined} value={f.cod} onChange={e => upd(i, 'cod', e.target.value)} /></td>
                                         <td>
                                             <textarea
                                                 className="inv-inp inv-area"
+                                                style={f.isBold ? { fontWeight: 'bold' } : undefined}
                                                 rows={Math.max(1, Math.ceil(String(f.nombre || '').length / 36))}
                                                 value={f.nombre}
                                                 onChange={e => upd(i, 'nombre', e.target.value)}
@@ -592,14 +638,53 @@ export default function InventarioDocumental() {
                                 </tr>
                                 <tr style={{ fontWeight: 'bold' }}>
                                     <td style={{ textAlign: 'center' }}>FECHA</td>
-                                    <td><input className="inv-inp inv-inp-center" value={elaboradoFecha} onChange={e => setElaboradoFecha(e.target.value)} /></td>
-                                    <td><input className="inv-inp inv-inp-center" value={entregadoFecha} onChange={e => setEntregadoFecha(e.target.value)} /></td>
-                                    <td><input className="inv-inp inv-inp-center" value={recibidoFecha} onChange={e => setRecibidoFecha(e.target.value)} /></td>
+                                    <td style={{ background: '#fefce8' }}>
+                                        <input
+                                            className="inv-inp inv-inp-center"
+                                            placeholder="AAAA-MM-DD"
+                                            title="Editar fecha de Elaborado Por"
+                                            value={elaboradoFecha}
+                                            onChange={e => { setCustomBottomDateEdited(true); setElaboradoFecha(e.target.value); }}
+                                        />
+                                    </td>
+                                    <td style={{ background: '#fefce8' }}>
+                                        <input
+                                            className="inv-inp inv-inp-center"
+                                            placeholder="AAAA-MM-DD"
+                                            title="Editar fecha de Entregado Por"
+                                            value={entregadoFecha}
+                                            onChange={e => { setCustomBottomDateEdited(true); setEntregadoFecha(e.target.value); }}
+                                        />
+                                    </td>
+                                    <td style={{ background: '#fefce8' }}>
+                                        <input
+                                            className="inv-inp inv-inp-center"
+                                            placeholder="AAAA-MM-DD"
+                                            title="Editar fecha de Recibido Por"
+                                            value={recibidoFecha}
+                                            onChange={e => { setCustomBottomDateEdited(true); setRecibidoFecha(e.target.value); }}
+                                        />
+                                    </td>
                                 </tr>
                             </tbody>
                         </table>
 
                     </div>
+                    {(() => {
+                        const respStr = (elaboradoNombre || 'CONSOLIDADO').toUpperCase();
+                        const dtStr = elaboradoFecha || new Date().toISOString().slice(0, 10);
+                        const hashStr = computeIntegrityCode(`GD-F-004-V06|${respStr}|${recibidoNombre}|${kpis.total_expedientes}|${dtStr}|SENA-CIMI-SGD`);
+                        const qrUri = buildQrSvgDataUri(`SENA-CIMI|GD-F-004-V06|REG:${kpis.total_expedientes}|${dtStr}|HASH:${hashStr}|${respStr.slice(0, 24)}`);
+                        return (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, paddingTop: 4 }}>
+                                <img src={qrUri} alt="QR SENA SGD" style={{ width: 34, height: 34, border: '1px solid #cbd5e1' }} />
+                                <div style={{ fontSize: 8.5, fontFamily: 'Arial, sans-serif', color: '#0C2146', lineHeight: 1.35 }}>
+                                    <strong>SELLO DIGITAL DE INTEGRIDAD ARCHIVÍSTICA SENA-SGD · FORMATO GD-F-004 v06 · CÓDIGO: {hashStr}</strong><br />
+                                    <span style={{ color: '#475569' }}>Emitido: {dtStr} · Responsable: {respStr} · Expedientes: {kpis.total_expedientes} · Folios: {kpis.total_folios} · Verificable por código QR</span>
+                                </div>
+                            </div>
+                        );
+                    })()}
                 </div>
             </div>
         </>

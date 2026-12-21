@@ -265,24 +265,37 @@ function Automation() {
 
     return (
         <div className="automation-container">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-                <h2>Módulo de Automatización</h2>
-                <div style={{ display: 'flex', gap: '5px', background: '#eee', padding: '4px', borderRadius: '8px' }}>
-                    <button 
-                        onClick={() => setActiveTab('web')}
-                        className={`btn ${activeTab === 'web' ? 'btn-primary' : ''}`}
-                        style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', display: 'flex', alignItems: 'center', gap: '8px' }}
-                    >
-                        <Globe size={16} /> Web Client
-                    </button>
-                    <button 
-                        onClick={() => setActiveTab('unity')}
-                        className={`btn ${activeTab === 'unity' ? 'btn-primary' : ''}`}
-                        style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', display: 'flex', alignItems: 'center', gap: '8px' }}
-                    >
-                        <Monitor size={16} /> Unity Desktop
-                    </button>
+            <div className="module-hero">
+                <div className="module-hero-inner">
+                    <div style={{ minWidth: 0 }}>
+                        <h1 style={{ margin: 0, color: '#FFFFFF', fontSize: '22px', fontWeight: 800 }}>
+                            Módulo de Automatización
+                        </h1>
+                        <p style={{ margin: '4px 0 0', color: 'rgba(226, 232, 240, 0.88)', fontSize: '12.5px' }}>
+                            Ejecución de flujos automáticos en Web Client y Unity Desktop.
+                        </p>
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', background: 'rgba(255,255,255,0.12)', padding: '4px', borderRadius: '9px', border: '1px solid rgba(255,255,255,0.2)' }}>
+                        <button 
+                            type="button"
+                            onClick={() => setActiveTab('web')}
+                            style={{ padding: '7px 14px', borderRadius: '7px', border: 'none', display: 'flex', alignItems: 'center', gap: '7px', cursor: 'pointer', fontSize: '12px', fontWeight: 700, background: activeTab === 'web' ? '#FFFFFF' : 'transparent', color: activeTab === 'web' ? '#0C2146' : '#FFFFFF' }}
+                        >
+                            <Globe size={14} /> Web Client
+                        </button>
+                        <button 
+                            type="button"
+                            onClick={() => setActiveTab('unity')}
+                            style={{ padding: '7px 14px', borderRadius: '7px', border: 'none', display: 'flex', alignItems: 'center', gap: '7px', cursor: 'pointer', fontSize: '12px', fontWeight: 700, background: activeTab === 'unity' ? '#FFFFFF' : 'transparent', color: activeTab === 'unity' ? '#0C2146' : '#FFFFFF' }}
+                        >
+                            <Monitor size={14} /> Unity Desktop
+                        </button>
+                    </div>
                 </div>
+                <div className="tricolor-bar" />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginBottom: '14px' }}>
                 
                 <div style={{ display: 'flex', gap: '5px', border: '1px solid #ddd', padding: '3px', borderRadius: '8px' }}>
                     <button 
@@ -436,7 +449,7 @@ function Automation() {
                                                 disabled={isInteracting}
                                                 style={{ flex: 1, padding: '6px 10px', borderRadius: '4px', border: '1px solid #444', background: '#333', color: '#fff', fontSize: '12px' }}
                                             />
-                                            <button onClick={sendManualText} disabled={isInteracting || !manualText} style={{ background: '#39a900', color: '#fff', border: 'none', borderRadius: '4px', padding: '6px 12px', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer' }}>Enviar</button>
+                                            <button onClick={sendManualText} disabled={isInteracting || !manualText} style={{ background: '#003893', color: '#fff', border: 'none', borderRadius: '4px', padding: '6px 12px', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer' }}>Enviar</button>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
                                             <div style={{ display: 'flex', gap: '4px' }}>

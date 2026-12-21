@@ -30,11 +30,26 @@ import {
   Terminal,
   Square
 } from 'lucide-react';
+import './DesercionesModule.css';
+
+const fixMojibakeText = (str) => {
+  const s = String(str || '');
+  if (!s || !/[ÃÂ]/.test(s)) return s;
+  try {
+    const chars = Array.from(s);
+    if (chars.some((ch) => ch.charCodeAt(0) > 255)) return s;
+    const bytes = new Uint8Array(chars.map((ch) => ch.charCodeAt(0)));
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return decoded || s;
+  } catch {
+    return s;
+  }
+};
 
 const OnBaseLiveFrame = memo(function OnBaseLiveFrame({ liveFrame, onExpand, selectedUser, automationLoading }) {
   if (liveFrame) {
     return (
-      <div style={{ border: '2px solid #00324d', borderRadius: '10px', overflow: 'hidden', background: '#000', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
+      <div style={{ border: '2px solid #0C2146', borderRadius: '10px', overflow: 'hidden', background: '#000', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
         <img 
           src={liveFrame} 
           alt="Live Console OnBase Web" 
@@ -42,9 +57,9 @@ const OnBaseLiveFrame = memo(function OnBaseLiveFrame({ liveFrame, onExpand, sel
           style={{ width: '100%', display: 'block', maxHeight: '340px', objectFit: 'contain', cursor: 'pointer' }}
           title="Haz clic para ampliar pantalla"
         />
-        <div style={{ background: '#00324d', color: '#fff', fontSize: '11px', padding: '6px 12px', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ background: '#0C2146', color: '#fff', fontSize: '11px', padding: '6px 12px', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span style={{ width: '8px', height: '8px', background: '#22c55e', borderRadius: '50%', display: 'inline-block' }}></span>
+            <span style={{ width: '8px', height: '8px', background: '#2563EB', borderRadius: '50%', display: 'inline-block' }}></span>
             🔴 TRANSMISIÓN EN VIVO — OnBase Web
           </div>
           <span style={{ opacity: 0.8 }}>Usuario: {selectedUser}</span>
@@ -409,17 +424,23 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
     return localStorage.getItem('sena_deserciones_notif_aprendiz_desc_ti_v2') || 'Notificación al Aprendiz (Menor de Edad TI) – Proceso de Deserción – Ficha {{FICHA}}';
   });
 
-  // Parámetros rápidos del Comité (se inyectan automáticamente en {{FECHA_COMITE}}, {{HORA_COMITE}}, {{LUGAR_COMITE}})
+  // Parámetros rápidos del Comité y de Resolución (se inyectan automáticamente en {{FECHA_COMITE}}, {{HORA_COMITE}}, {{LUGAR_COMITE}}, {{RESOLUCION}}, {{FECHA RESOLUCIÓN}})
   const [comiteDefaults, setComiteDefaults] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('sena_deserciones_comite_defaults_v2') || 'null');
-      if (saved && saved.fecha_comite) return saved;
+      if (saved && saved.fecha_comite) return {
+        resolucion: '',
+        fecha_resolucion: '',
+        ...saved
+      };
     } catch (e) {}
     return {
       fecha_comite: 'Dentro de los cinco (5) días hábiles siguientes al envío de la presente citación',
       hora_comite: '8:00 a.m. a 12:00 m. / 2:00 p.m. a 4:00 p.m.',
       lugar_comite: 'Coordinación Académica - Edificio D, Centro Industrial de Mantenimiento Integral CIMI (Km 7 vía Palenque - Rincón de Girón) o al correo deserciones9224@sena.edu.co',
-      causal_desercion: 'POR INASISTENCIAS'
+      causal_desercion: 'POR INASISTENCIAS',
+      resolucion: '',
+      fecha_resolucion: ''
     };
   });
 
@@ -444,17 +465,17 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
 
   // OnBase User & Password Credential States con Persistencia en localStorage & system_settings
   const [onbaseUserCredential, setOnbaseUserCredential] = useState(() => {
-    return localStorage.getItem('sena_deserciones_onbase_user') || 'luepitar';
+    return localStorage.getItem('sena_deserciones_default_onbase_user') || localStorage.getItem('sena_deserciones_onbase_user') || 'EDHERNANDEZM';
   });
   const [onbasePasswordCredential, setOnbasePasswordCredential] = useState(() => {
-    return localStorage.getItem('sena_deserciones_onbase_pass') || 'Automatizador2026*';
+    return localStorage.getItem('sena_deserciones_onbase_pass') || '••••••••••••';
   });
   const [showOnbasePassword, setShowOnbasePassword] = useState(false);
   const [savingCredentials, setSavingCredentials] = useState(false);
 
   const [onbaseUsers, setOnbaseUsers] = useState([]);
   const [selectedOnbaseUser, setSelectedOnbaseUser] = useState(() => {
-    return localStorage.getItem('sena_deserciones_default_onbase_user') || 'luepitar';
+    return localStorage.getItem('sena_deserciones_default_onbase_user') || 'EDHERNANDEZM';
   });
   const frequentCimiContacts = [
     { name: 'Manuel Valencia', email: 'mevalencia@sena.edu.co', roleLabel: 'Coordinador Académico' },
@@ -481,8 +502,21 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
       { name: 'Luis Ernesto Parada Moreno', email: 'leparadam@sena.edu.co' }
     ];
   });
+  const [savedCcDirectory, setSavedCcDirectory] = useState(() => {
+    try {
+      const savedDir = JSON.parse(localStorage.getItem('sena_deserciones_cc_directory') || 'null');
+      if (Array.isArray(savedDir) && savedDir.length > 0) return savedDir;
+    } catch (_) {}
+    return [
+      { name: 'Manuel Valencia', email: 'mevalencia@sena.edu.co', roleLabel: 'Coordinador Académico' },
+      { name: 'Monica Gomez', email: 'mlgomez@sena.edu.co', roleLabel: 'Contratista Deserciones' },
+      { name: 'Luis Ernesto Parada Moreno', email: 'leparadam@sena.edu.co', roleLabel: 'Apoyo Gestión Documental' },
+      { name: 'Buzón Deserciones CIMI', email: 'deserciones9224@sena.edu.co', roleLabel: 'Canal Oficial Recursos' }
+    ];
+  });
   const [newCcName, setNewCcName] = useState('');
   const [newCcEmail, setNewCcEmail] = useState('');
+  const [savingCcConfig, setSavingCcConfig] = useState(false);
 
   // Estados de Consola en Vivo y Robot Independiente de Deserciones (aislado de Cargue AES)
   const [liveFrame, setLiveFrame] = useState(null);
@@ -603,6 +637,13 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
   const [editAcudienteDocTipo, setEditAcudienteDocTipo] = useState('TI');
   const [savingAcudienteId, setSavingAcudienteId] = useState(null);
 
+  // Edición rápida en Histórico de No. Resolución, Fecha de Resolución y Anexo PDF de Resolución
+  const [editingResolucionCasoId, setEditingResolucionCasoId] = useState(null);
+  const [editResolucionNum, setEditResolucionNum] = useState('');
+  const [editResolucionFecha, setEditResolucionFecha] = useState('');
+  const [savingResolucionId, setSavingResolucionId] = useState(null);
+  const [uploadingHistoricoAnexoId, setUploadingHistoricoAnexoId] = useState(null);
+
   // Historico, Lotes Masivos & Sincronización de Radicados por Correo State
   const [historico, setHistorico] = useState([]);
   const [lotes, setLotes] = useState([]);
@@ -611,6 +652,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
   const [historicoDocTypeFilter, setHistoricoDocTypeFilter] = useState('Todos'); // 'Todos' | 'TI' | 'MAYORES' | 'TI_SIN_ACUDIENTE'
   const [excelDocTypeFilter, setExcelDocTypeFilter] = useState('Todos'); // 'Todos' | 'TI' | 'MAYORES' | 'TI_SIN_ACUDIENTE'
   const [excelSearch, setExcelSearch] = useState('');
+  const [expandedAcudienteRows, setExpandedAcudienteRows] = useState({});
   const [selectedHistoricoRows, setSelectedHistoricoRows] = useState({}); // { [casoId]: boolean }
   const [loadingHistorico, setLoadingHistorico] = useState(false);
   const [processingSave, setProcessingSave] = useState(false);
@@ -678,19 +720,43 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
     {
       id: 'EDHERNANDEZM',
       username: 'EDHERNANDEZM',
-      full_name: 'EDHERNANDEZM — Formación Profesional Integral (9224.4)'
-    },
-    {
-      id: 'luepitar',
-      username: 'luepitar',
-      full_name: 'luepitar — Administración Educativa (9224.2)'
+      depCode: '9224.4',
+      person_name: 'Elkin',
+      short_label: 'Elkin (EDHERNANDEZM)',
+      full_name: 'EDHERNANDEZM — Elkin · Formación Profesional Integral (9224.4)',
+      is_primary: true
     },
     {
       id: 'TVILLAMIZARJ',
       username: 'TVILLAMIZARJ',
-      full_name: 'TVILLAMIZARJ — Subdirección de Centro (9224)'
+      depCode: '9224',
+      person_name: 'Tatiana',
+      short_label: 'Tatiana (TVILLAMIZARJ)',
+      full_name: 'TVILLAMIZARJ — Tatiana · Subdirección de Centro (9224)',
+      is_primary: true
+    },
+    {
+      id: 'luepitar',
+      username: 'luepitar',
+      depCode: '9224.2',
+      person_name: 'Adm. Educativa',
+      short_label: 'Adm. Educativa (luepitar)',
+      full_name: 'luepitar — Administración Educativa (9224.2)',
+      is_primary: false
     }
   ];
+
+  const getOnbaseUserBadgeLabel = (username) => {
+    const u = String(username || '').trim();
+    if (!u) return 'Elkin (EDHERNANDEZM)';
+    const found = (onbaseUsers.length > 0 ? onbaseUsers : defaultOnbaseUserOptions).find(
+      (a) => String(a.username || '').toUpperCase() === u.toUpperCase()
+    );
+    if (found?.short_label) return found.short_label;
+    if (u.toUpperCase() === 'EDHERNANDEZM') return 'Elkin (EDHERNANDEZM)';
+    if (u.toUpperCase() === 'TVILLAMIZARJ') return 'Tatiana (TVILLAMIZARJ)';
+    return u;
+  };
 
   const getAuthHeaders = () => {
     const token = localStorage.getItem('token');
@@ -836,21 +902,48 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
     const rawInasHasta = row.hasta || row.raw_row?.['HASTA'] || '';
     const fechasInas = row.fechas_inasistencia || (rawInasDesde && rawInasHasta ? `${rawInasDesde} — ${rawInasHasta}` : (rawInasDesde || rawInasHasta || 'Según reporte adjunto del instructor'));
 
+    const resVal = String(
+      row.resolucion ||
+      row.raw_row?.['RESOLUCION'] ||
+      row.raw_row?.['RESOLUCIÓN'] ||
+      row.raw_row?.['NO. RESOLUCION'] ||
+      row.raw_row?.['NO. RESOLUCIÓN'] ||
+      row.raw_row?.['NUMERO RESOLUCION'] ||
+      comiteDefaults.resolucion ||
+      ''
+    ).trim();
+    const fechaResVal = String(
+      row.fecha_resolucion ||
+      row.raw_row?.['FECHA RESOLUCIÓN'] ||
+      row.raw_row?.['FECHA RESOLUCION'] ||
+      row.raw_row?.['FECHA_RESOLUCION'] ||
+      row.raw_row?.['FECHA DE RESOLUCION'] ||
+      row.raw_row?.['FECHA DE RESOLUCIÓN'] ||
+      comiteDefaults.fecha_resolucion ||
+      ''
+    ).trim();
+
     const map = {
-      'NOMBRE': row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || row.aprendiz_nombre || '',
-      'NOMBRES': row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || row.aprendiz_nombre || '',
-      'APELLIDOS': row.aprendiz_apellidos || row.raw_row?.['APELLIDOS'] || '',
+      'NOMBRE': row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || row.raw_row?.['Nombre'] || row.aprendiz_nombre || '',
+      'NOMBRES': row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || row.raw_row?.['Nombres'] || row.aprendiz_nombre || '',
+      'APELLIDOS': row.aprendiz_apellidos || row.raw_row?.['APELLIDOS'] || row.raw_row?.['Apellido'] || row.raw_row?.['Apellidos'] || '',
+      'APELLIDO': row.aprendiz_apellidos || row.raw_row?.['APELLIDOS'] || row.raw_row?.['Apellido'] || row.raw_row?.['Apellidos'] || '',
       'APRENDIZ_NOMBRE': row.aprendiz_nombre || '',
-      'TIPO': row.aprendiz_doc_tipo || row.raw_row?.['TIPO'] || 'CC',
+      'TIPO': row.aprendiz_doc_tipo || row.raw_row?.['TIPO'] || row.raw_row?.['Tipo'] || 'CC',
       'APRENDIZ_DOC_TIPO': row.aprendiz_doc_tipo || row.raw_row?.['TIPO'] || 'CC',
-      'DOCUMENTO': row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || '',
+      'DOCUMENTO': row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || row.raw_row?.['Número'] || row.raw_row?.['Numero'] || '',
+      'NUMERO': row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || row.raw_row?.['Número'] || row.raw_row?.['Numero'] || '',
+      'NÚMERO': row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || row.raw_row?.['Número'] || row.raw_row?.['Numero'] || '',
       'APRENDIZ_DOC_NUMERO': row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || '',
-      'FICHA': row.ficha || row.raw_row?.['FICHA'] || '',
+      'FICHA': row.ficha || row.raw_row?.['FICHA'] || row.raw_row?.['Ficha'] || row.raw_row?.['Ficha '] || '',
       'NIVEL': row.nivel || row.raw_row?.['NIVEL'] || 'FORMACIÓN TITULADA',
-      'PROGRAMA': row.programa || row.raw_row?.['PROGRAMA'] || '',
+      'PROGRAMA': row.programa || row.raw_row?.['PROGRAMA'] || row.raw_row?.['Programa de Formación'] || row.raw_row?.['Programa de Formacion '] || '',
+      'PROGRAMA DE FORMACION': row.programa || row.raw_row?.['PROGRAMA'] || row.raw_row?.['Programa de Formación'] || row.raw_row?.['Programa de Formacion '] || '',
+      'PROGRAMA DE FORMACIÓN': row.programa || row.raw_row?.['PROGRAMA'] || row.raw_row?.['Programa de Formación'] || row.raw_row?.['Programa de Formacion '] || '',
       'TIPO FORMACION': row.tipo_formacion || row.raw_row?.['TIPO FORMACION'] || 'PRESENCIAL',
-      'CORREO REGISTRADO EN SOFÍA': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || '',
-      'CORREO REGISTRADO EN SOFIA': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || '',
+      'CORREO': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || row.raw_row?.['Correo'] || row.raw_row?.['Correo '] || '',
+      'CORREO REGISTRADO EN SOFÍA': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || row.raw_row?.['Correo'] || row.raw_row?.['Correo '] || '',
+      'CORREO REGISTRADO EN SOFIA': row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || row.raw_row?.['Correo'] || row.raw_row?.['Correo '] || '',
       'APRENDIZ_CORREO': row.aprendiz_correo || '',
       'ACUDIENTE': row.acudiente_nombre || row.raw_row?.['NOMBRE ACUDIENTE'] || row.raw_row?.['ACUDIENTE'] || 'Representante Legal / Padre de Familia o Acudiente',
       'NOMBRE_ACUDIENTE': row.acudiente_nombre || row.raw_row?.['NOMBRE ACUDIENTE'] || row.raw_row?.['ACUDIENTE'] || 'Representante Legal / Padre de Familia o Acudiente',
@@ -867,24 +960,44 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
       'FECHA_COMITE': row.fecha_comite || comiteDefaults.fecha_comite || '',
       'HORA_COMITE': row.hora_comite || comiteDefaults.hora_comite || '',
       'LUGAR_COMITE': row.lugar_comite || comiteDefaults.lugar_comite || '',
-      'RESOLUCION': row.resolucion || row.raw_row?.['RESOLUCION'] || row.raw_row?.['RESOLUCIÓN'] || '',
-      'RESOLUCIÓN': row.resolucion || row.raw_row?.['RESOLUCION'] || row.raw_row?.['RESOLUCIÓN'] || '',
+      'RESOLUCION': resVal,
+      'RESOLUCIÓN': resVal,
+      'NO. RESOLUCION': resVal,
+      'NUMERO RESOLUCION': resVal,
+      'FECHA RESOLUCIÓN': fechaResVal,
+      'FECHA RESOLUCION': fechaResVal,
+      'FECHA_RESOLUCION': fechaResVal,
+      'FECHA DE RESOLUCION': fechaResVal,
+      'FECHA DE RESOLUCIÓN': fechaResVal,
       'FECHA_ACTUAL': new Date().toLocaleDateString('es-CO', { year: 'numeric', month: 'long', day: 'numeric' })
     };
     if (row.raw_row && typeof row.raw_row === 'object') {
       Object.keys(row.raw_row).forEach(k => {
-        if (map[k.toUpperCase()] === undefined) {
-          map[k.toUpperCase()] = String(row.raw_row[k] ?? '');
+        const valStr = String(row.raw_row[k] ?? '');
+        if (!map[k.toUpperCase()] && valStr !== '') {
+          map[k.toUpperCase()] = valStr;
         }
       });
     }
     const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
     const normMap = {};
-    Object.keys(map).forEach(k => { normMap[norm(k)] = map[k]; });
+    Object.keys(map).forEach(k => {
+      const nk = norm(k);
+      if (map[k] !== '' || !Object.prototype.hasOwnProperty.call(normMap, nk)) {
+        normMap[nk] = map[k];
+      }
+    });
 
     out = out.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (full, tok) => {
       const nk = norm(tok);
-      return Object.prototype.hasOwnProperty.call(normMap, nk) ? normMap[nk] : full;
+      if (Object.prototype.hasOwnProperty.call(normMap, nk)) {
+        // Si es RESOLUCION o FECHA RESOLUCION y aún está vacío, mostrar etiqueta visual clara en la vista previa para que el usuario vea dónde va el número/fecha
+        if ((nk === 'RESOLUCION' || nk === 'FECHA RESOLUCION') && !normMap[nk]) {
+          return full;
+        }
+        return normMap[nk];
+      }
+      return full;
     });
     return out;
   };
@@ -910,60 +1023,152 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
   const fetchCcEmails = async () => {
     try {
       const res = await axios.get('/api/deserciones/cc-emails', { headers: getAuthHeaders() });
-      if (res.data && Array.isArray(res.data.cc_emails) && res.data.cc_emails.length > 0) {
+      if (res.data && Array.isArray(res.data.cc_emails)) {
         setCcEmails(res.data.cc_emails);
         localStorage.setItem('sena_deserciones_cc_emails', JSON.stringify(res.data.cc_emails));
+      }
+      if (res.data && Array.isArray(res.data.saved_directory) && res.data.saved_directory.length > 0) {
+        setSavedCcDirectory(res.data.saved_directory);
+        localStorage.setItem('sena_deserciones_cc_directory', JSON.stringify(res.data.saved_directory));
       }
     } catch (err) {
       console.warn('[DESERCIONES] Usando correos CC en localStorage o por defecto:', err.message);
     }
   };
 
-  const persistCcEmails = async (updatedCcList) => {
+  const persistCcEmails = async (updatedCcList, customDir = null, applyToPending = false) => {
     setCcEmails(updatedCcList);
     localStorage.setItem('sena_deserciones_cc_emails', JSON.stringify(updatedCcList));
+
+    const baseDir = Array.isArray(customDir) ? customDir : savedCcDirectory;
+    const mergedDir = [...frequentCimiContacts];
+    for (const item of [...baseDir, ...updatedCcList]) {
+      if (!item || !item.email || !String(item.email).includes('@')) continue;
+      const emLow = String(item.email).trim().toLowerCase();
+      if (!mergedDir.some(d => String(d.email).trim().toLowerCase() === emLow)) {
+        mergedDir.push({
+          name: String(item.name || emLow.split('@')[0]).trim(),
+          email: emLow
+        });
+      }
+    }
+    setSavedCcDirectory(mergedDir);
+    localStorage.setItem('sena_deserciones_cc_directory', JSON.stringify(mergedDir));
+
     try {
-      await axios.post('/api/deserciones/cc-emails', { cc_emails: updatedCcList }, { headers: getAuthHeaders() });
+      const res = await axios.post('/api/deserciones/cc-emails', {
+        cc_emails: updatedCcList,
+        saved_directory: mergedDir,
+        apply_to_pending: applyToPending
+      }, { headers: getAuthHeaders() });
+      if (res.data?.saved_directory) {
+        setSavedCcDirectory(res.data.saved_directory);
+        localStorage.setItem('sena_deserciones_cc_directory', JSON.stringify(res.data.saved_directory));
+      }
+      if (applyToPending) {
+        fetchHistorico();
+      }
+      return res.data;
     } catch (err) {
       console.error('[DESERCIONES] Error persistiendo correos CC en la base de datos:', err.message);
+      return null;
     }
+  };
+
+  // Botón explícito para Almacenar y Guardar Correos en Copia (CC) en el servidor y aplicarlos a los pendientes
+  const handleExplicitSaveCcConfiguration = async (applyToPending = true) => {
+    setSavingCcConfig(true);
+    try {
+      let updated = [...ccEmails];
+      let updatedDir = [...savedCcDirectory];
+
+      // Si el usuario escribió un correo en las casillas y dio clic directo en "Guardar Correos en Copia (CC)", agregarlo de una vez
+      if (newCcEmail.trim() && newCcEmail.includes('@')) {
+        const rawParts = newCcEmail.split(/[;,]+/).map(s => s.trim()).filter(Boolean);
+        for (const part of rawParts) {
+          const cleanEmail = part.toLowerCase();
+          if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) continue;
+          const known = [...frequentCimiContacts, ...updatedDir].find(c => c.email.toLowerCase() === cleanEmail);
+          const cleanName = newCcName.trim() || known?.name || cleanEmail.split('@')[0].replace(/[._-]+/g, ' ');
+          if (!updated.some(item => item.email.toLowerCase() === cleanEmail)) {
+            updated.push({ name: cleanName, email: cleanEmail });
+          }
+          if (!updatedDir.some(item => item.email.toLowerCase() === cleanEmail)) {
+            updatedDir.push({ name: cleanName, email: cleanEmail });
+          }
+        }
+        setNewCcName('');
+        setNewCcEmail('');
+      }
+
+      const data = await persistCcEmails(updated, updatedDir, applyToPending);
+      setStatusMessage({
+        type: 'success',
+        text: data?.message || `✅ ${updated.length} correo(s) en copia (CC) almacenados y guardados permanentemente en el servidor.`
+      });
+    } finally {
+      setSavingCcConfig(false);
+    }
+  };
+
+  const handleDeleteFromCcDirectory = async (emailToRemove) => {
+    const cleanTarget = String(emailToRemove || '').trim().toLowerCase();
+    const updatedActive = ccEmails.filter(c => String(c.email || '').toLowerCase() !== cleanTarget);
+    const updatedDir = savedCcDirectory.filter(c => String(c.email || '').toLowerCase() !== cleanTarget);
+    await persistCcEmails(updatedActive, updatedDir, false);
+    setStatusMessage({ type: 'info', text: `Correo ${cleanTarget} eliminado de la lista de copias.` });
   };
 
   const fetchUsers = async () => {
     let baseOptions = defaultOnbaseUserOptions;
+    let serverDefault = '';
     try {
       const res = await axios.get('/api/deserciones/onbase-accounts', { headers: getAuthHeaders() });
       if (res.data?.accounts?.length > 0) {
         baseOptions = res.data.accounts;
       }
+      if (res.data?.default_account) {
+        serverDefault = String(res.data.default_account).trim();
+      }
     } catch (e) {}
 
     setOnbaseUsers(baseOptions);
 
-    let savedUser = localStorage.getItem('sena_deserciones_default_onbase_user') || 'EDHERNANDEZM';
+    let savedUser = serverDefault || localStorage.getItem('sena_deserciones_default_onbase_user') || 'EDHERNANDEZM';
     if (savedUser.toUpperCase() === 'JRROZO') {
       const subAcc = baseOptions.find(a => a.depCode === '9224');
       if (subAcc) savedUser = subAcc.username;
     }
 
+    localStorage.setItem('sena_deserciones_default_onbase_user', savedUser);
+    localStorage.setItem('sena_deserciones_onbase_user', savedUser);
     setSelectedOnbaseUser(savedUser);
     setOnbaseUserCredential(savedUser);
     setUseCustomPassword(false);
     setOnbasePasswordCredential('••••••••••••');
   };
 
-  // Guardado de usuario OnBase por defecto (usa la credencial oficial de Configuración AES salvo que el usuario guarde una clave personalizada)
-  const handleSelectOnbaseUser = (userValue) => {
-    setSelectedOnbaseUser(userValue);
-    setOnbaseUserCredential(userValue);
+  // Guardado de usuario OnBase por defecto (Elkin / Tatiana) sincronizado con Configuración AES y persistido en BD
+  const handleSelectOnbaseUser = async (userValue) => {
+    const cleanVal = String(userValue || '').trim();
+    if (!cleanVal) return;
+
+    setSelectedOnbaseUser(cleanVal);
+    setOnbaseUserCredential(cleanVal);
     setUseCustomPassword(false);
     setOnbasePasswordCredential('••••••••••••');
 
-    localStorage.setItem('sena_deserciones_default_onbase_user', userValue);
-    localStorage.setItem('sena_deserciones_onbase_user', userValue);
+    localStorage.setItem('sena_deserciones_default_onbase_user', cleanVal);
+    localStorage.setItem('sena_deserciones_onbase_user', cleanVal);
+
+    try {
+      await axios.post('/api/deserciones/onbase-account', { username: cleanVal }, { headers: getAuthHeaders() });
+    } catch (_) {}
+
+    const friendly = getOnbaseUserBadgeLabel(cleanVal);
     setStatusMessage({
       type: 'success',
-      text: `Cuenta oficial de OnBase '${userValue}' seleccionada (credenciales sincronizadas con Configuración AES).`
+      text: `Cuenta OnBase '${friendly}' seleccionada para enviar notificaciones de Deserciones.`
     });
   };
 
@@ -1078,10 +1283,10 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
     setAutomationError(false);
     setLiveFrame(null);
     setCurrentStepIndex(0);
-    const activeUser = onbaseUserCredential.trim() || selectedOnbaseUser || 'EDHERNANDEZM';
+    const activeUser = (useCustomPassword ? onbaseUserCredential.trim() : selectedOnbaseUser) || selectedOnbaseUser || 'EDHERNANDEZM';
     setLogs([
       `[BOT DESERCIONES] 🚀 Conectando al motor independiente de Deserciones (aislado de Cargue AES)...`,
-      `[CONFIG] Cuenta OnBase seleccionada: ${activeUser}`,
+      `[CONFIG] Cuenta OnBase seleccionada: ${getOnbaseUserBadgeLabel(activeUser)}`,
       `[PASO 1] Iniciando navegador dedicado y autenticación en OnBase Web...`
     ]);
 
@@ -1368,7 +1573,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
     }
   };
 
-  // 2. Manejo de Subida de Anexo Explícito por Fila
+  // 2. Manejo de Subida de Anexo Explícito por Fila (con validación de almacenaje en servidor y auto-extracción de No. Resolución y Fecha desde el PDF)
   const handleRowAttachmentUpload = async (rowId, file) => {
     if (!file) return;
     setUploadingAttachmentId(rowId);
@@ -1381,15 +1586,49 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
         headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' }
       });
 
+      const extractedRes = String(res.data?.resolucion || '').trim();
+      const extractedFecha = String(res.data?.fecha_resolucion || '').trim();
+
       setRowAttachments(prev => ({
         ...prev,
         [rowId]: {
           name: res.data.originalName,
-          path: res.data.path
+          path: res.data.path,
+          verifiedOnDisk: Boolean(res.data.verifiedOnDisk),
+          sizeBytes: res.data.sizeBytes || 0,
+          resolucion: extractedRes,
+          fecha_resolucion: extractedFecha
         }
       }));
 
-      setStatusMessage({ type: 'success', text: `Anexo explícito asignado a la comunicación (${res.data.originalName}).` });
+      // Si el PDF traía Número de Resolución o Fecha de Resolución y la fila aún no los tenía, asignarlos automáticamente a la notificación
+      if (extractedRes || extractedFecha) {
+        setExcelData(prev => prev.map(r => {
+          if (r.id_temp !== rowId) return r;
+          const nextRes = r.resolucion || extractedRes;
+          const nextFecha = r.fecha_resolucion || extractedFecha;
+          const updatedRaw = { ...(r.raw_row || {}) };
+          if (nextRes) updatedRaw['RESOLUCION'] = nextRes;
+          if (nextFecha) {
+            updatedRaw['FECHA RESOLUCIÓN'] = nextFecha;
+            updatedRaw['FECHA RESOLUCION'] = nextFecha;
+          }
+          return {
+            ...r,
+            resolucion: nextRes,
+            fecha_resolucion: nextFecha,
+            raw_row: updatedRaw
+          };
+        }));
+      }
+
+      const extraInfo = (extractedRes || extractedFecha)
+        ? ` | Detectado en PDF: Resolución No. 68-${extractedRes || 'S/N'} del ${extractedFecha || 'S/F'}`
+        : '';
+      setStatusMessage({
+        type: 'success',
+        text: `✅ Resolución PDF almacenada y validada en servidor para OnBase (${res.data.originalName})${extraInfo}.`
+      });
     } catch (err) {
       console.error('Error subiendo anexo:', err);
       alert('Error al subir el anexo explícito.');
@@ -1398,7 +1637,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
     }
   };
 
-  // 2.1 Manejo de Carga Masiva de Paquete de Anexos con Auto-reconocimiento por documento/aprendiz
+  // 2.1 Manejo de Carga Masiva de Paquete de Anexos con Auto-reconocimiento por documento/aprendiz y auto-extracción de No. Resolución y Fecha desde cada PDF
   const handleBatchAttachmentsUpload = async (e) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
@@ -1409,7 +1648,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
     }
 
     setUploadingBatchAttachments(true);
-    setStatusMessage({ type: 'info', text: `Subiendo paquete masivo de ${files.length} anexos...` });
+    setStatusMessage({ type: 'info', text: `Subiendo y validando paquete masivo de ${files.length} resoluciones PDF en el servidor...` });
 
     const formData = new FormData();
     files.forEach(f => formData.append('anexos', f));
@@ -1421,6 +1660,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
 
       const uploadedFiles = res.data.files || [];
       const newAttachments = { ...rowAttachments };
+      const rowResUpdates = {}; // { [id_temp]: { resolucion, fecha_resolucion } }
       let matchedCount = 0;
       const unmatchedFiles = [];
       const ambiguousFiles = [];
@@ -1430,7 +1670,6 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
         const cleanTok = String(token || '').trim();
         if (!cleanTok) return false;
         const escaped = cleanTok.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-        // Si es numérico (documento o número de resolución), exigir bordes no numéricos (que '387' NO coincida con '3875' ni '2026' con otro)
         if (/^\d+$/.test(cleanTok)) {
           const withoutLeadingZeros = cleanTok.replace(/^0+/, '');
           const rx = new RegExp(`(?:^|\\D)0*${withoutLeadingZeros || cleanTok}(?:\\D|$)`, 'i');
@@ -1439,26 +1678,38 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
         return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`, 'i').test(fileBase);
       };
 
+      const assignFileToRow = (targetRow, file) => {
+        newAttachments[targetRow.id_temp] = {
+          name: file.originalName,
+          path: file.path,
+          verifiedOnDisk: Boolean(file.verifiedOnDisk),
+          sizeBytes: file.sizeBytes || 0,
+          resolucion: file.resolucion || '',
+          fecha_resolucion: file.fecha_resolucion || ''
+        };
+        if (file.resolucion || file.fecha_resolucion) {
+          rowResUpdates[targetRow.id_temp] = {
+            resolucion: file.resolucion || '',
+            fecha_resolucion: file.fecha_resolucion || ''
+          };
+        }
+      };
+
       uploadedFiles.forEach(file => {
         const originalFileName = (file.originalName || '').trim();
         const lastDot = originalFileName.lastIndexOf('.');
         const baseFileName = lastDot > 0 ? originalFileName.substring(0, lastDot) : originalFileName;
+        const detectedDocInPdf = String(file.documento_detectado || '').replace(/\D/g, '');
 
-        // Prioridad 1: Coincidencia exacta por Número de Documento del Aprendiz (>= 5 dígitos)
+        // Prioridad 1: Coincidencia exacta por Número de Documento del Aprendiz (en el nombre del archivo o extraído dentro del PDF)
         const docMatches = excelData.filter(row => {
-          const doc = String(row.aprendiz_doc_numero || '').replace(/\D/g, '');
-          return doc.length >= 5 && hasExactToken(baseFileName, doc);
+          const doc = String(row.aprendiz_doc_numero || row.raw_row?.['Número'] || row.raw_row?.['DOCUMENTO'] || '').replace(/\D/g, '');
+          if (doc.length < 5) return false;
+          return hasExactToken(baseFileName, doc) || (detectedDocInPdf && detectedDocInPdf === doc);
         });
 
-        if (docMatches.length === 1) {
-          newAttachments[docMatches[0].id_temp] = { name: file.originalName, path: file.path };
-          matchedCount++;
-          return;
-        }
-        if (docMatches.length > 1) {
-          docMatches.forEach(r => {
-            newAttachments[r.id_temp] = { name: file.originalName, path: file.path };
-          });
+        if (docMatches.length >= 1) {
+          docMatches.forEach(r => assignFileToRow(r, file));
           matchedCount++;
           return;
         }
@@ -1467,11 +1718,11 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
         const resMatches = excelData.filter(row => {
           const resVal = String(row.resolucion || '').trim();
           if (!resVal || resVal.length < 3 || /^20\d{2}$/.test(resVal)) return false;
-          return hasExactToken(baseFileName, resVal);
+          return hasExactToken(baseFileName, resVal) || (file.resolucion && String(file.resolucion).replace(/^0+/, '') === resVal.replace(/^0+/, ''));
         });
 
         if (resMatches.length === 1) {
-          newAttachments[resMatches[0].id_temp] = { name: file.originalName, path: file.path };
+          assignFileToRow(resMatches[0], file);
           matchedCount++;
           return;
         }
@@ -1484,6 +1735,30 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
       });
 
       setRowAttachments(newAttachments);
+
+      // Actualizar Número de Resolución y Fecha de Resolución extraídos de cada PDF en las filas emparejadas
+      if (Object.keys(rowResUpdates).length > 0) {
+        setExcelData(prev => prev.map(r => {
+          const upd = rowResUpdates[r.id_temp];
+          if (!upd) return r;
+          const nextRes = r.resolucion || upd.resolucion;
+          const nextFecha = r.fecha_resolucion || upd.fecha_resolucion;
+          const updatedRaw = { ...(r.raw_row || {}) };
+          if (nextRes) updatedRaw['RESOLUCION'] = nextRes;
+          if (nextFecha) {
+            updatedRaw['FECHA RESOLUCIÓN'] = nextFecha;
+            updatedRaw['FECHA RESOLUCION'] = nextFecha;
+          }
+          return {
+            ...r,
+            resolucion: nextRes,
+            fecha_resolucion: nextFecha,
+            raw_row: updatedRaw
+          };
+        }));
+      }
+
+      const verifiedDiskCount = uploadedFiles.filter(f => f.verifiedOnDisk).length;
       const extraWarn = [
         unmatchedFiles.length > 0 ? `Sin coincidencia (${unmatchedFiles.length}): ${unmatchedFiles.slice(0, 5).join(', ')}${unmatchedFiles.length > 5 ? '...' : ''}` : '',
         ambiguousFiles.length > 0 ? `Ambiguos por resolución repetida (${ambiguousFiles.length}): ${ambiguousFiles.slice(0, 4).join(', ')}` : ''
@@ -1491,7 +1766,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
 
       setStatusMessage({
         type: unmatchedFiles.length > 0 || ambiguousFiles.length > 0 ? 'warning' : 'success',
-        text: `Carga masiva completada: ${matchedCount} de ${uploadedFiles.length} PDF(s) emparejados exactamente por Documento/Resolución.${extraWarn ? ' ⚠️ ' + extraWarn : ''}`
+        text: `✅ Almacenaje validado (${verifiedDiskCount}/${uploadedFiles.length} PDFs en disco): ${matchedCount} resolución(es) emparejadas con su No. de Resolución y Fecha.${extraWarn ? ' ⚠️ ' + extraWarn : ''}`
       });
     } catch (err) {
       console.error('Error en carga masiva de anexos:', err);
@@ -1629,21 +1904,31 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
 
   const handleAddCcEmail = async () => {
     if (!newCcEmail.trim()) {
-      setStatusMessage({ type: 'warning', text: 'Por favor ingrese un correo electrónico para la copia CC.' });
+      setStatusMessage({ type: 'warning', text: 'Por favor ingrese un correo electrónico para almacenar y copiar en CC.' });
       return;
     }
     const rawParts = newCcEmail.split(/[;,]+/).map(s => s.trim()).filter(Boolean);
     let updated = [...ccEmails];
+    let updatedDir = [...savedCcDirectory];
     let addedCount = 0;
 
     for (const part of rawParts) {
       const cleanEmail = part.toLowerCase();
       if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) continue;
-      if (updated.some(item => item.email.toLowerCase() === cleanEmail)) continue;
-      const known = frequentCimiContacts.find(c => c.email.toLowerCase() === cleanEmail);
+      const known = [...frequentCimiContacts, ...updatedDir].find(c => c.email.toLowerCase() === cleanEmail);
       const cleanName = newCcName.trim() || known?.name || cleanEmail.split('@')[0].replace(/[._-]+/g, ' ');
-      updated.push({ name: cleanName, email: cleanEmail });
-      addedCount++;
+      if (!updated.some(item => item.email.toLowerCase() === cleanEmail)) {
+        updated.push({ name: cleanName, email: cleanEmail });
+        addedCount++;
+      } else if (newCcName.trim()) {
+        updated = updated.map(item => item.email.toLowerCase() === cleanEmail ? { ...item, name: cleanName } : item);
+        addedCount++;
+      }
+      if (!updatedDir.some(item => item.email.toLowerCase() === cleanEmail)) {
+        updatedDir.push({ name: cleanName, email: cleanEmail });
+      } else if (newCcName.trim()) {
+        updatedDir = updatedDir.map(item => item.email.toLowerCase() === cleanEmail ? { ...item, name: cleanName } : item);
+      }
     }
 
     if (addedCount === 0) {
@@ -1651,10 +1936,10 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
       return;
     }
 
-    await persistCcEmails(updated);
+    await persistCcEmails(updated, updatedDir, true);
     setNewCcName('');
     setNewCcEmail('');
-    setStatusMessage({ type: 'success', text: `✅ ${addedCount} correo(s) en copia (CC) guardado(s) en el sistema.` });
+    setStatusMessage({ type: 'success', text: `✅ ${addedCount} correo(s) en copia (CC) almacenado(s) y guardado(s) permanentemente en el sistema.` });
   };
 
   const handleRemoveCcEmail = async (idx) => {
@@ -1723,7 +2008,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
     }
   };
 
-  // Actualizar en línea datos de Acudiente o Tipo Doc (CC/TI) en la tabla previa del Excel
+  // Actualizar en línea datos de Acudiente, Tipo Doc (CC/TI), No. Resolución o Fecha de Resolución en la tabla previa del Excel
   const handleUpdateExcelRowField = (rowIdTemp, field, value) => {
     setExcelData(prev => prev.map(r => {
       if (r.id_temp !== rowIdTemp) return r;
@@ -1731,6 +2016,11 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
       if (field === 'acudiente_nombre') updatedRaw['NOMBRE ACUDIENTE'] = value;
       if (field === 'acudiente_correo') updatedRaw['CORREO ACUDIENTE'] = value;
       if (field === 'aprendiz_doc_tipo') updatedRaw['TIPO'] = value;
+      if (field === 'resolucion') updatedRaw['RESOLUCION'] = value;
+      if (field === 'fecha_resolucion') {
+        updatedRaw['FECHA RESOLUCIÓN'] = value;
+        updatedRaw['FECHA RESOLUCION'] = value;
+      }
       return {
         ...r,
         [field]: value,
@@ -1738,6 +2028,110 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
         raw_row: updatedRaw
       };
     }));
+  };
+
+  // Aplicar Número y/o Fecha de Resolución en lote a todos los aprendices seleccionados en la tabla
+  const handleApplyBatchResolutionData = (mode = 'all') => {
+    const baseRes = String(comiteDefaults.resolucion || '').trim();
+    const baseFecha = String(comiteDefaults.fecha_resolucion || '').trim();
+    if (!baseRes && !baseFecha) {
+      setStatusMessage({ type: 'warning', text: 'Ingrese un Número de Resolución o una Fecha de Resolución para aplicar a las notificaciones.' });
+      return;
+    }
+
+    const baseNumInt = /^\d+$/.test(baseRes) ? parseInt(baseRes, 10) : null;
+    const padLen = /^\d+$/.test(baseRes) ? baseRes.length : 0;
+    let seqOffset = 0;
+
+    setExcelData(prev => prev.map(r => {
+      const isTarget = Object.keys(selectedRows).some(k => selectedRows[k]) ? Boolean(selectedRows[r.id_temp]) : true;
+      if (!isTarget) return r;
+
+      let nextRes = r.resolucion || '';
+      if (baseRes) {
+        if (mode === 'sequential' && baseNumInt !== null) {
+          nextRes = String(baseNumInt + seqOffset).padStart(padLen, '0');
+          seqOffset++;
+        } else {
+          nextRes = baseRes;
+        }
+      }
+      const nextFecha = baseFecha ? baseFecha : (r.fecha_resolucion || '');
+      const updatedRaw = { ...(r.raw_row || {}) };
+      if (nextRes) updatedRaw['RESOLUCION'] = nextRes;
+      if (nextFecha) {
+        updatedRaw['FECHA RESOLUCIÓN'] = nextFecha;
+        updatedRaw['FECHA RESOLUCION'] = nextFecha;
+      }
+      return {
+        ...r,
+        resolucion: nextRes,
+        fecha_resolucion: nextFecha,
+        raw_row: updatedRaw
+      };
+    }));
+
+    setStatusMessage({
+      type: 'success',
+      text: mode === 'sequential'
+        ? `✅ Numeración consecutiva de Resolución (desde No. 68-${baseRes}) y Fecha (${baseFecha || 'actual'}) aplicada a cada notificación.`
+        : `✅ Resolución ${baseRes ? `No. 68-${baseRes}` : ''} ${baseFecha ? `del ${baseFecha}` : ''} aplicada a las notificaciones seleccionadas.`
+    });
+  };
+
+  // Guardar Resolución y Fecha de Resolución en un caso existente del Histórico (recombina Descripción del Asunto y Carta)
+  const handleSaveCasoResolucion = async (casoId, customAnexoPath = undefined) => {
+    setSavingResolucionId(casoId);
+    try {
+      const res = await axios.put(`/api/deserciones/casos/${casoId}/resolucion`, {
+        resolucion: editResolucionNum,
+        fecha_resolucion: editResolucionFecha,
+        anexo_path: customAnexoPath
+      }, { headers: getAuthHeaders() });
+      if (res.data?.caso) {
+        setHistorico(prev => prev.map(c => c.id === casoId ? res.data.caso : c));
+      }
+      setStatusMessage({
+        type: 'success',
+        text: res.data?.message || 'Resolución y Fecha actualizadas y combinadas en el Asunto.'
+      });
+      setEditingResolucionCasoId(null);
+    } catch (err) {
+      alert(err.response?.data?.error || 'Error al actualizar la resolución del caso.');
+    } finally {
+      setSavingResolucionId(null);
+    }
+  };
+
+  // Subir y almacenar PDF de Resolución directamente en un caso del Histórico
+  const handleUploadHistoricoAnexo = async (caso, file) => {
+    if (!file || !caso) return;
+    setUploadingHistoricoAnexoId(caso.id);
+    const formData = new FormData();
+    formData.append('anexo', file);
+    try {
+      const upRes = await axios.post('/api/deserciones/upload-anexo', formData, {
+        headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' }
+      });
+      const nextRes = upRes.data?.resolucion || caso.resolucion || '';
+      const nextFecha = upRes.data?.fecha_resolucion || caso.fecha_resolucion || '';
+      const updRes = await axios.put(`/api/deserciones/casos/${caso.id}/resolucion`, {
+        resolucion: nextRes,
+        fecha_resolucion: nextFecha,
+        anexo_path: upRes.data?.path || ''
+      }, { headers: getAuthHeaders() });
+      if (updRes.data?.caso) {
+        setHistorico(prev => prev.map(c => c.id === caso.id ? updRes.data.caso : c));
+      }
+      setStatusMessage({
+        type: 'success',
+        text: `✅ PDF de Resolución (${upRes.data?.originalName}) almacenado y validado en servidor para ${caso.aprendiz_nombre}${nextRes ? ` | Resolución No. 68-${nextRes} del ${nextFecha}` : ''}.`
+      });
+    } catch (err) {
+      alert(err.response?.data?.error || 'Error al subir y almacenar el PDF de Resolución.');
+    } finally {
+      setUploadingHistoricoAnexoId(null);
+    }
   };
 
   // Guardar Acudiente (y copia independiente en OnBase) en un caso ya existente del Histórico
@@ -1788,12 +2182,24 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
       }
     }
 
-    // Validación Pre-Vuelo 2: En Notificación de Resolución es obligatorio el PDF adjunto de la resolución
+    // Validación Pre-Vuelo 2: En Notificación de Resolución validar No. de Resolución, Fecha de Resolución y Almacenaje del PDF adjunto
     if (etapaCheck === 'NOTIFICACION_RESOLUCION') {
+      const missingResOrDateRows = rowsToProcess.filter(r => {
+        const effRes = String(r.resolucion || r.raw_row?.['RESOLUCION'] || r.raw_row?.['RESOLUCIÓN'] || comiteDefaults.resolucion || '').trim();
+        const effFecha = String(r.fecha_resolucion || r.raw_row?.['FECHA RESOLUCIÓN'] || r.raw_row?.['FECHA RESOLUCION'] || comiteDefaults.fecha_resolucion || '').trim();
+        return !effRes || !effFecha;
+      });
+      if (missingResOrDateRows.length > 0) {
+        const sampleResMissing = missingResOrDateRows.slice(0, 4).map(r => `${r.aprendiz_nombre} (Res: ${r.resolucion || comiteDefaults.resolucion || 'FALTA'}, Fecha: ${r.fecha_resolucion || comiteDefaults.fecha_resolucion || 'FALTA'})`).join('\n');
+        if (!window.confirm(`⚠️ Atención: ${missingResOrDateRows.length} de ${rowsToProcess.length} notificación(es) aún no tienen Número de Resolución ({{RESOLUCION}}) o Fecha de Resolución ({{FECHA RESOLUCIÓN}}):\n\n${sampleResMissing}${missingResOrDateRows.length > 4 ? '\n...' : ''}\n\nPuede diligenciarlos en la barra rápida de Resolución o en cada fila de la tabla para que salgan completos en la Descripción del Asunto. ¿Desea guardarlos de todas formas?`)) {
+          return;
+        }
+      }
+
       const missingPdfRows = rowsToProcess.filter(r => !rowAttachments[r.id_temp]?.path);
       if (missingPdfRows.length > 0) {
         const sampleMissing = missingPdfRows.slice(0, 4).map(r => `${r.aprendiz_nombre} (${r.aprendiz_doc_numero})`).join(', ');
-        if (!window.confirm(`⚠️ Atención: ${missingPdfRows.length} de ${rowsToProcess.length} aprendiz(ces) en Notificación de Resolución NO tienen PDF de Resolución adjunto:\n${sampleMissing}${missingPdfRows.length > 4 ? '...' : ''}\n\nEl Robot de Deserciones bloqueará el envío de notificaciones sin PDF adjunto. ¿Desea continuar?`)) {
+        if (!window.confirm(`⚠️ Atención: ${missingPdfRows.length} de ${rowsToProcess.length} aprendiz(ces) en Notificación de Resolución NO tienen PDF de Resolución adjunto y almacenado:\n${sampleMissing}${missingPdfRows.length > 4 ? '...' : ''}\n\nEl Robot de Deserciones validará el almacenaje del PDF antes de enviar por OnBase. ¿Desea continuar?`)) {
           return;
         }
       }
@@ -1993,50 +2399,40 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
   };
 
   return (
-    <div style={{ padding: '24px', maxWidth: '1400px', margin: '0 auto', fontFamily: 'system-ui, sans-serif' }}>
+    <div className="des-page">
       
       {/* Header del Módulo */}
-      <div style={{ 
-        display: 'flex', 
-        alignItems: 'center', 
-        justifyContent: 'space-between', 
-        background: 'linear-gradient(135deg, #00324d 0%, #39a900 100%)', 
-        color: 'white', 
-        padding: '24px 32px', 
-        borderRadius: '16px', 
-        marginBottom: '24px',
-        boxShadow: '0 10px 25px -5px rgba(0,0,0,0.2)'
-      }}>
-        <div>
+      <div className="des-header">
+        <div className="des-header-title-wrap">
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <FileSpreadsheet size={32} color="#fff" />
-            <h1 style={{ margin: 0, fontSize: '26px', fontWeight: '700', letterSpacing: '-0.5px' }}>
+            <FileSpreadsheet size={30} color="#fff" style={{ flexShrink: 0 }} />
+            <h1 style={{ margin: 0, fontSize: '23px', fontWeight: '700', letterSpacing: '-0.3px', lineHeight: 1.2 }}>
               Módulo de Deserciones y Comunicaciones (OnBase Web)
             </h1>
           </div>
-          <p style={{ margin: '8px 0 0 44px', opacity: 0.9, fontSize: '14px' }}>
+          <p style={{ margin: '6px 0 0 42px', opacity: 0.9, fontSize: '13.5px', lineHeight: 1.35 }}>
             Gestión masiva de Citaciones a Comité y Notificación de Resoluciones con correspondencia combinada y envío de anexos a OnBase.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="des-header-actions">
           <button
             onClick={() => setShowEmailSyncModal(true)}
             style={{
               background: '#fff',
-              border: '2px solid #86efac',
-              color: '#00324d',
-              padding: '10px 18px',
+              border: 'none',
+              color: '#0C2146',
+              padding: '9px 16px',
               borderRadius: '8px',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
               gap: '8px',
-              fontWeight: '800',
-              fontSize: '13.5px',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.18)'
+              fontWeight: '700',
+              fontSize: '12.5px',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.16)'
             }}
           >
-            <Mail size={17} color="#39a900" />
+            <Mail size={17} color="#003893" />
             Abrir Correo SENA / Extraer Radicados (Producidas)
           </button>
           <button 
@@ -2070,17 +2466,92 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
           alignItems: 'center', 
           gap: '12px',
           fontWeight: '500',
-          background: statusMessage.type === 'success' ? '#dcfce7' : statusMessage.type === 'error' ? '#fee2e2' : '#e0f2fe',
-          color: statusMessage.type === 'success' ? '#166534' : statusMessage.type === 'error' ? '#991b1b' : '#075985',
-          border: `1px solid ${statusMessage.type === 'success' ? '#86efac' : statusMessage.type === 'error' ? '#fca5a5' : '#7dd3fc'}`
+          background: statusMessage.type === 'success' ? '#DBEAFE' : statusMessage.type === 'error' ? '#fee2e2' : '#e0f2fe',
+          color: statusMessage.type === 'success' ? '#0C2146' : statusMessage.type === 'error' ? '#991b1b' : '#075985',
+          border: `1px solid ${statusMessage.type === 'success' ? '#93C5FD' : statusMessage.type === 'error' ? '#fca5a5' : '#7dd3fc'}`
         }}>
           {statusMessage.type === 'success' ? <CheckCircle2 size={20} /> : <AlertCircle size={20} />}
           <span>{statusMessage.text}</span>
         </div>
       )}
 
+      {/* Selector Rápido Global de Cuenta OnBase para Envío de Notificaciones (Elkin vs Tatiana) */}
+      <div className="des-account-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <UserCheck size={20} color="#0C2146" />
+          <div>
+            <div style={{ fontSize: '12.5px', fontWeight: '800', color: '#0f172a' }}>
+              Cuenta OnBase para enviar notificaciones de deserciones:
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#64748b' }}>
+              Elija si el robot radica y envía con el usuario de <strong>Elkin</strong> o de <strong>Tatiana</strong> (sincronizado con Configuración AES).
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {(onbaseUsers.length > 0 ? onbaseUsers : defaultOnbaseUserOptions)
+            .filter(u => u.is_primary !== false && (u.username === 'EDHERNANDEZM' || u.username === 'TVILLAMIZARJ' || u.person_name === 'Elkin' || u.person_name === 'Tatiana'))
+            .map((u) => {
+              const isSelected = String(selectedOnbaseUser || '').toUpperCase() === String(u.username || '').toUpperCase();
+              return (
+                <button
+                  key={u.username}
+                  type="button"
+                  onClick={() => handleSelectOnbaseUser(u.username)}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: '8px',
+                    border: isSelected ? '2px solid #003893' : '1px solid #cbd5e1',
+                    background: isSelected ? '#0C2146' : '#f8fafc',
+                    color: isSelected ? '#ffffff' : '#334155',
+                    fontSize: '12.5px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    boxShadow: isSelected ? '0 2px 6px rgba(0,50,77,0.22)' : 'none',
+                    transition: 'all 0.15s'
+                  }}
+                  title={u.full_name}
+                >
+                  <span>👤 {u.short_label || getOnbaseUserBadgeLabel(u.username)}</span>
+                  {isSelected && <span style={{ color: '#93C5FD', fontSize: '12px' }}>✓</span>}
+                </button>
+              );
+            })}
+
+          <select
+            value={selectedOnbaseUser}
+            onChange={(e) => handleSelectOnbaseUser(e.target.value)}
+            style={{
+              padding: '8px 10px',
+              borderRadius: '8px',
+              border: '1px solid #cbd5e1',
+              fontSize: '12px',
+              fontWeight: '700',
+              color: '#0C2146',
+              background: '#f8fafc',
+              cursor: 'pointer'
+            }}
+            title="Seleccionar otra cuenta OnBase"
+          >
+            {(onbaseUsers.length > 0 ? onbaseUsers : defaultOnbaseUserOptions).map((u, i) => (
+              <option key={u.id || u.username || i} value={u.username || u.id}>
+                {u.full_name}
+              </option>
+            ))}
+          </select>
+
+          <span style={{ fontSize: '11px', background: '#DBEAFE', color: '#003893', padding: '5px 10px', borderRadius: '999px', fontWeight: '700', border: '1px solid #93C5FD' }}>
+            Activo: {getOnbaseUserBadgeLabel(selectedOnbaseUser)}
+          </span>
+        </div>
+      </div>
+
       {/* Tabs Switcher */}
-      <div style={{ display: 'flex', gap: '8px', marginBottom: '24px', borderBottom: '2px solid #e2e8f0', paddingBottom: '2px', flexWrap: 'wrap' }}>
+      <div className="des-tabs">
         <button 
           onClick={() => setActiveTab('citacion')}
           style={{
@@ -2093,8 +2564,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             display: 'flex',
             alignItems: 'center',
             gap: '10px',
-            background: activeTab === 'citacion' ? '#39a900' : '#f1f5f9',
-            color: activeTab === 'citacion' ? '#fff' : '#64748b',
+            background: activeTab === 'citacion' ? '#003893' : '#f1f5f9',
+            color: activeTab === 'citacion' ? '#fff' : '#475569',
             transition: 'all 0.2s'
           }}
         >
@@ -2112,8 +2583,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             display: 'flex',
             alignItems: 'center',
             gap: '10px',
-            background: activeTab === 'resolucion' ? '#39a900' : '#f1f5f9',
-            color: activeTab === 'resolucion' ? '#fff' : '#64748b',
+            background: activeTab === 'resolucion' ? '#003893' : '#f1f5f9',
+            color: activeTab === 'resolucion' ? '#fff' : '#475569',
             transition: 'all 0.2s'
           }}
         >
@@ -2131,9 +2602,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             display: 'flex',
             alignItems: 'center',
             gap: '10px',
-            background: activeTab === 'notificacion_aprendiz' ? '#39a900' : '#f0fdf4',
-            color: activeTab === 'notificacion_aprendiz' ? '#fff' : '#15803d',
-            borderTop: activeTab === 'notificacion_aprendiz' ? 'none' : '2px solid #86efac',
+            background: activeTab === 'notificacion_aprendiz' ? '#003893' : '#f1f5f9',
+            color: activeTab === 'notificacion_aprendiz' ? '#fff' : '#475569',
+            borderTop: activeTab === 'notificacion_aprendiz' ? 'none' : '2px solid #cbd5e1',
             transition: 'all 0.2s'
           }}
         >
@@ -2151,8 +2622,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             display: 'flex',
             alignItems: 'center',
             gap: '10px',
-            background: activeTab === 'historico' ? '#00324d' : '#f1f5f9',
-            color: activeTab === 'historico' ? '#fff' : '#64748b',
+            background: activeTab === 'historico' ? '#0C2146' : '#f1f5f9',
+            color: activeTab === 'historico' ? '#fff' : '#475569',
             transition: 'all 0.2s'
           }}
         >
@@ -2162,25 +2633,26 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
 
       {/* PESTAÑA 1, 2 Y 3: VISTA PRINCIPAL DE TRÁMITE */}
       {(activeTab === 'citacion' || activeTab === 'resolucion' || activeTab === 'notificacion_aprendiz') && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 380px', gap: '24px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', width: '100%', minWidth: 0 }}>
+        <div className="des-main-grid">
           
           {/* Panel Izquierdo: Excel, Editor y Tabla */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+          <div className="des-left-col">
             
             {/* Box 1: Carga de Excel con Detección Automática CC vs TI */}
-            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+            <div className="des-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
                 <h3 style={{ margin: 0, color: '#0f172a', fontSize: '17px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Upload size={20} color="#39a900" />
+                  <Upload size={20} color="#003893" />
                   1. Cargar Base de Datos desde Excel (.xlsx / .xls)
                 </h3>
                 <button
                   type="button"
                   onClick={() => handleLoadLatestExcel(false)}
                   style={{
-                    background: '#f0fdf4',
-                    color: '#15803d',
-                    border: '1px solid #86efac',
+                    background: '#F0F5FF',
+                    color: '#003893',
+                    border: '1px solid #93C5FD',
                     padding: '6px 12px',
                     borderRadius: '8px',
                     fontSize: '12px',
@@ -2221,21 +2693,23 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     fontWeight: '600'
                   }}
                 >
-                  <FileSpreadsheet size={24} color="#00324d" />
-                  {excelFile ? excelFile.name : 'Haz clic aquí para examinar y cargar tu archivo Excel'}
+                  <FileSpreadsheet size={24} color="#0C2146" style={{ flexShrink: 0 }} />
+                  <span style={{ wordBreak: 'break-word' }}>
+                    {excelFile ? fixMojibakeText(excelFile.name) : 'Haz clic aquí para examinar y cargar tu archivo Excel'}
+                  </span>
                 </label>
                 {excelData.length > 0 && (() => {
                   const tiCount = excelData.filter(r => String(r.aprendiz_doc_tipo || r.raw_row?.['TIPO'] || 'CC').trim().toUpperCase() === 'TI').length;
                   const mayorCount = excelData.length - tiCount;
                   return (
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                      <div style={{ background: '#ecfdf5', color: '#047857', padding: '10px 14px', borderRadius: '8px', fontWeight: '700', fontSize: '13px', border: '1px solid #a7f3d0' }}>
+                      <div style={{ background: '#EFF6FF', color: '#003893', padding: '10px 14px', borderRadius: '8px', fontWeight: '700', fontSize: '13px', border: '1px solid #93C5FD' }}>
                         ✓ {excelData.length} Aprendices
                       </div>
                       <div style={{ background: '#eff6ff', color: '#1d4ed8', padding: '10px 12px', borderRadius: '8px', fontWeight: '700', fontSize: '12px', border: '1px solid #bfdbfe' }}>
                         🧑 {mayorCount} Mayores (CC/PPT)
                       </div>
-                      <div style={{ background: '#f5f3ff', color: '#6d28d9', padding: '10px 12px', borderRadius: '8px', fontWeight: '700', fontSize: '12px', border: '1px solid #ddd6fe' }}>
+                      <div style={{ background: '#EFF6FF', color: '#0C2146', padding: '10px 12px', borderRadius: '8px', fontWeight: '700', fontSize: '12px', border: '1px solid #BFDBFE' }}>
                         👦 {tiCount} Menores T.I. (TI)
                       </div>
                     </div>
@@ -2245,10 +2719,10 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             </div>
 
             {/* Box 2: Editor Inteligente de Plantillas (Mayor de Edad CC vs Menor de Edad / Tarjeta de Identidad TI) */}
-            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+            <div className="des-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
                 <h3 style={{ margin: 0, color: '#0f172a', fontSize: '17px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FileText size={20} color="#39a900" />
+                  <FileText size={20} color="#003893" />
                   2. Plantillas Oficiales Pre-Combinadas (Mayor de Edad CC y Menor de Edad / Tarjeta de Identidad TI)
                 </h3>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -2277,7 +2751,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     onClick={() => handleSaveTemplatesToServer(false)}
                     disabled={savingTemplates}
                     style={{
-                      background: '#39a900',
+                      background: '#003893',
                       color: '#fff',
                       border: 'none',
                       padding: '6px 14px',
@@ -2288,7 +2762,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '5px',
-                      boxShadow: '0 2px 6px rgba(57,169,0,0.25)'
+                      boxShadow: '0 2px 6px rgba(0, 56, 147,0.25)'
                     }}
                   >
                     <CheckCircle2 size={14} /> {savingTemplates ? 'Guardando...' : '💾 Guardar Plantillas en el Sistema'}
@@ -2346,8 +2820,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
 
               {activeTab === 'notificacion_aprendiz' && (
                 <div style={{
-                  background: '#ecfdf5',
-                  border: '1px solid #86efac',
+                  background: '#EFF6FF',
+                  border: '1px solid #93C5FD',
                   borderRadius: '10px',
                   padding: '10px 14px',
                   marginBottom: '12px',
@@ -2357,24 +2831,24 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                   flexWrap: 'wrap',
                   gap: '10px'
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#166534', fontWeight: '700' }}>
-                    <CheckCircle2 size={16} color="#15803d" />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#0C2146', fontWeight: '700' }}>
+                    <CheckCircle2 size={16} color="#003893" />
                     <span>
                       <strong>Notificación Aprendiz (Envíos de Deserción):</strong> Cualquier carta que pegue o edite aquí se guarda <strong>automáticamente como predeterminada</strong> en el servidor.
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '700', color: '#0f172a', cursor: 'pointer', background: '#fff', padding: '5px 10px', borderRadius: '6px', border: '1px solid #86efac' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '700', color: '#0f172a', cursor: 'pointer', background: '#fff', padding: '5px 10px', borderRadius: '6px', border: '1px solid #93C5FD' }}>
                       <input
                         type="checkbox"
                         checked={syncNotifAprendizUnicaCarta}
                         onChange={(e) => setSyncNotifAprendizUnicaCarta(e.target.checked)}
-                        style={{ accentColor: '#39a900', width: '15px', height: '15px' }}
+                        style={{ accentColor: '#003893', width: '15px', height: '15px' }}
                       />
                       <span>Usar la misma carta pegada para todos (CC y TI)</span>
                     </label>
                     {autoSaveBadge && (
-                      <span style={{ fontSize: '11.5px', fontWeight: '800', color: '#15803d', background: '#dcfce7', padding: '4px 10px', borderRadius: '999px', border: '1px solid #86efac' }}>
+                      <span style={{ fontSize: '11.5px', fontWeight: '800', color: '#003893', background: '#DBEAFE', padding: '4px 10px', borderRadius: '999px', border: '1px solid #93C5FD' }}>
                         {autoSaveBadge}
                       </span>
                     )}
@@ -2384,7 +2858,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
 
               {/* Selector de Variante: Mayor de Edad (CC) vs Menor de Edad / Tarjeta de Identidad (TI) + Switch Automático */}
               <div style={{
-                background: 'linear-gradient(90deg, #f0fdf4 0%, #f5f3ff 100%)',
+                background: 'linear-gradient(90deg, #F0F5FF 0%, #EFF6FF 100%)',
                 border: '1px solid #cbd5e1',
                 borderRadius: '10px',
                 padding: '12px 14px',
@@ -2406,8 +2880,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     style={{
                       padding: '8px 16px',
                       borderRadius: '8px',
-                      border: plantillaVariante === 'mayor' ? '2px solid #00324d' : '1px solid #cbd5e1',
-                      background: plantillaVariante === 'mayor' ? '#00324d' : '#fff',
+                      border: plantillaVariante === 'mayor' ? '2px solid #0C2146' : '1px solid #cbd5e1',
+                      background: plantillaVariante === 'mayor' ? '#0C2146' : '#fff',
                       color: plantillaVariante === 'mayor' ? '#fff' : '#334155',
                       fontWeight: '700',
                       fontSize: '13px',
@@ -2430,8 +2904,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     style={{
                       padding: '8px 16px',
                       borderRadius: '8px',
-                      border: plantillaVariante === 'menor_ti' ? '2px solid #6d28d9' : '1px solid #cbd5e1',
-                      background: plantillaVariante === 'menor_ti' ? '#6d28d9' : '#fff',
+                      border: plantillaVariante === 'menor_ti' ? '2px solid #0C2146' : '1px solid #cbd5e1',
+                      background: plantillaVariante === 'menor_ti' ? '#0C2146' : '#fff',
                       color: plantillaVariante === 'menor_ti' ? '#fff' : '#334155',
                       fontWeight: '700',
                       fontSize: '13px',
@@ -2450,20 +2924,136 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     type="checkbox"
                     checked={autoTiTemplate}
                     onChange={(e) => setAutoTiTemplate(e.target.checked)}
-                    style={{ width: '16px', height: '16px', accentColor: '#39a900' }}
+                    style={{ width: '16px', height: '16px', accentColor: '#003893' }}
                   />
                   <span>⚡ Aplicar automáticamente según <strong>TIPO</strong> del Excel (<strong>CC</strong> → Mayor | <strong>TI</strong> → Menor de Edad)</span>
                 </label>
               </div>
 
+              {/* Parámetros Rápidos de Notificación de Resolución (Número y Fecha de Resolución para Descripción del Asunto + Estado de Almacenaje de Resoluciones PDF) */}
+              {activeTab === 'resolucion' && (
+                <div style={{ background: '#F0F5FF', border: '1.5px solid #93C5FD', borderRadius: '10px', padding: '12px 14px', marginBottom: '14px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                    <div style={{ fontSize: '12.5px', fontWeight: '800', color: '#0C2146', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <FileText size={16} color="#003893" />
+                      Datos de Resolución para "Descripción del Asunto" y Carta (Por Notificación o en Lote):
+                    </div>
+                    {(() => {
+                      const totalRows = excelData.length;
+                      const attachedCount = excelData.filter(r => Boolean(rowAttachments[r.id_temp]?.path)).length;
+                      const verifiedDiskCount = excelData.filter(r => Boolean(rowAttachments[r.id_temp]?.verifiedOnDisk || rowAttachments[r.id_temp]?.path)).length;
+                      const withResDataCount = excelData.filter(r => {
+                        const rNum = r.resolucion || r.raw_row?.['RESOLUCION'] || comiteDefaults.resolucion;
+                        const rFec = r.fecha_resolucion || r.raw_row?.['FECHA RESOLUCIÓN'] || r.raw_row?.['FECHA RESOLUCION'] || comiteDefaults.fecha_resolucion;
+                        return Boolean(rNum && rFec);
+                      }).length;
+                      return (
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                          <span style={{
+                            fontSize: '11px',
+                            fontWeight: '800',
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            background: withResDataCount === totalRows && totalRows > 0 ? '#DBEAFE' : '#fef3c7',
+                            color: withResDataCount === totalRows && totalRows > 0 ? '#0C2146' : '#92400e',
+                            border: `1px solid ${withResDataCount === totalRows && totalRows > 0 ? '#93C5FD' : '#fde68a'}`
+                          }}>
+                            📌 No. y Fecha Resolución en Asunto: {withResDataCount}/{totalRows} listos
+                          </span>
+                          <span style={{
+                            fontSize: '11px',
+                            fontWeight: '800',
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            background: attachedCount > 0 ? '#e0f2fe' : '#fee2e2',
+                            color: attachedCount > 0 ? '#0369a1' : '#991b1b',
+                            border: `1px solid ${attachedCount > 0 ? '#7dd3fc' : '#fca5a5'}`
+                          }}>
+                            🗄️ Resoluciones PDF Almacenadas para OnBase: {verifiedDiskCount}/{totalRows} validadas
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="des-res-grid">
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: '#1e293b', marginBottom: '3px' }}>
+                        No. de Resolución ({'{{RESOLUCION}}'}) — Ej: 03875:
+                      </label>
+                      <input
+                        type="text"
+                        value={comiteDefaults.resolucion || ''}
+                        onChange={(e) => setComiteDefaults(prev => ({ ...prev, resolucion: e.target.value }))}
+                        placeholder="Ej. 03875 (también se extrae al subir el PDF o en la tabla)"
+                        style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #93C5FD', fontSize: '12.5px', fontWeight: '700', color: '#0C2146', background: '#fff', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: '#1e293b', marginBottom: '3px' }}>
+                        Fecha de la Resolución ({'{{FECHA RESOLUCIÓN}}'}) — Ej: 20 de noviembre de 2026:
+                      </label>
+                      <input
+                        type="text"
+                        value={comiteDefaults.fecha_resolucion || ''}
+                        onChange={(e) => setComiteDefaults(prev => ({ ...prev, fecha_resolucion: e.target.value }))}
+                        placeholder="Ej. 20 de noviembre de 2026 o 20/11/2026"
+                        style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #93C5FD', fontSize: '12.5px', fontWeight: '700', color: '#0C2146', background: '#fff', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <div className="des-res-actions">
+                      <button
+                        type="button"
+                        onClick={() => handleApplyBatchResolutionData('all')}
+                        style={{
+                          background: '#0C2146',
+                          color: '#fff',
+                          border: 'none',
+                          padding: '8px 12px',
+                          borderRadius: '6px',
+                          fontSize: '11.5px',
+                          fontWeight: '700',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap'
+                        }}
+                        title="Aplica esta Fecha y/o Número de Resolución a todas las filas seleccionadas en la tabla"
+                      >
+                        ✓ Aplicar a Seleccionados
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleApplyBatchResolutionData('sequential')}
+                        style={{
+                          background: '#003893',
+                          color: '#fff',
+                          border: 'none',
+                          padding: '8px 12px',
+                          borderRadius: '6px',
+                          fontSize: '11.5px',
+                          fontWeight: '700',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap'
+                        }}
+                        title="Numera consecutivamente cada notificación a partir del No. de Resolución ingresado y aplica la Fecha"
+                      >
+                        🔢 Numerar Consecutivo (1 a N)
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#0C2146', marginTop: '6px', fontWeight: '600' }}>
+                    💡 <strong>Automático:</strong> Al adjuntar cada PDF de Resolución (individual o paquete masivo), el sistema extrae del PDF el <strong>No. de Resolución</strong> y la <strong>Fecha de Resolución</strong>, valida su almacenaje en <code>/mnt/almacen/deserciones_uploads/resoluciones</code> y también puede editarlos individualmente por aprendiz en la tabla inferior.
+                  </div>
+                </div>
+              )}
+
               {/* Parámetros Rápidos de Citación a Comité / Notificación Aprendiz (Sin tener que buscar dentro del texto largo) */}
               {(activeTab === 'citacion' || activeTab === 'notificacion_aprendiz') && (
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
-                  <div style={{ fontSize: '12px', fontWeight: '700', color: '#00324d', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Calendar size={14} color="#39a900" />
+                  <div style={{ fontSize: '12px', fontWeight: '700', color: '#0C2146', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Calendar size={14} color="#003893" />
                     Datos Rápidos de la Citación a Comité (Se combinan solos en todas las cartas si el Excel no trae estas columnas):
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.4fr', gap: '10px' }}>
+                  <div className="des-comite-grid">
                     <div>
                       <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: '#475569', marginBottom: '3px' }}>
                         Fecha de Comité / Plazo ({'{{FECHA_COMITE}}'}):
@@ -2502,7 +3092,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
               )}
 
               {/* Casillas de Asunto y Descripción del Asunto (Campos de OnBase Web) */}
-              <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: '14px', marginBottom: '12px', background: '#f8fafc', padding: '12px 14px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+              <div className="des-asunto-grid">
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: '#0f172a', marginBottom: '4px' }}>
                     Asunto OnBase: <span style={{ color: '#ef4444' }}>*</span>
@@ -2512,7 +3102,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     value={getActiveAsunto()}
                     onChange={(e) => setActiveAsunto(e.target.value)}
                     placeholder="NOVEDADES DE ALUMNOS"
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: '600', color: '#00324d', background: '#fff', boxSizing: 'border-box' }}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: '600', color: '#0C2146', background: '#fff', boxSizing: 'border-box' }}
                   />
                 </div>
 
@@ -2527,7 +3117,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     onFocus={() => setActiveInputTarget('descripcion_asunto')}
                     onChange={(e) => setActiveDescAsunto(e.target.value)}
                     placeholder="Citación a Comité de Evaluación y Seguimiento"
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: '600', color: '#00324d', background: '#fff', boxSizing: 'border-box' }}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: '600', color: '#0C2146', background: '#fff', boxSizing: 'border-box' }}
                   />
                 </div>
               </div>
@@ -2548,7 +3138,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                   <span style={{ fontSize: '12px', fontWeight: '700', color: '#0369a1' }}>
                     📌 Insertar Variable en {activeInputTarget === 'descripcion_asunto' ? '"Descripción del Asunto"' : 'el Cuerpo de la Carta'} (No mueve la pantalla):
                   </span>
-                  <span style={{ fontSize: '11px', color: '#047857', fontWeight: '600' }}>
+                  <span style={{ fontSize: '11px', color: '#003893', fontWeight: '600' }}>
                     ✓ Las variables ya vienen combinadas en la plantilla oficial
                   </span>
                 </div>
@@ -2581,9 +3171,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
               </div>
 
               {/* Área Principal: Editor de Plantilla (Izquierda) + Vista Previa Combinada en Vivo (Derecha) */}
-              <div style={{ display: 'grid', gridTemplateColumns: showLiveSplitPreview ? '1fr 1fr' : '1fr', gap: '14px', alignItems: ' stretch' }}>
-                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                  <div style={{ fontSize: '12px', fontWeight: '700', color: plantillaVariante === 'menor_ti' ? '#6d28d9' : '#00324d', marginBottom: '6px', display: 'flex', justifyContent: 'space-between' }}>
+              <div className={showLiveSplitPreview ? 'des-editor-split' : 'des-editor-single'}>
+                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                  <div style={{ fontSize: '12px', fontWeight: '700', color: plantillaVariante === 'menor_ti' ? '#0C2146' : '#0C2146', marginBottom: '6px', display: 'flex', justifyContent: 'space-between' }}>
                     <span>
                       ✏️ Editando Plantilla: {plantillaVariante === 'menor_ti' ? '👦 MENOR DE EDAD / TARJETA DE IDENTIDAD (TI)' : '🧑 MAYOR DE EDAD (CC / CE / PPT)'}
                     </span>
@@ -2599,7 +3189,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                       width: '100%',
                       padding: '14px',
                       borderRadius: '8px',
-                      border: plantillaVariante === 'menor_ti' ? '2px solid #c4b5fd' : '2px solid #cbd5e1',
+                      border: plantillaVariante === 'menor_ti' ? '2px solid #93C5FD' : '2px solid #cbd5e1',
                       fontSize: '13px',
                       lineHeight: '1.55',
                       fontFamily: 'inherit',
@@ -2612,9 +3202,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                 </div>
 
                 {showLiveSplitPreview && (
-                  <div style={{ display: 'flex', flexDirection: 'column', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '12px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '12px', fontWeight: '700', color: '#15803d' }}>
+                      <span style={{ fontSize: '12px', fontWeight: '700', color: '#003893' }}>
                         👁️ Vista Previa Combinada en Vivo:
                       </span>
                       {excelData.length > 0 && (
@@ -2652,6 +3242,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                       lineHeight: '1.55',
                       color: '#1e293b',
                       whiteSpace: 'pre-wrap',
+                      overflowWrap: 'anywhere',
+                      wordBreak: 'break-word',
+                      overflowX: 'hidden',
                       overflowY: 'auto',
                       maxHeight: '390px'
                     }}>
@@ -2675,7 +3268,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                         };
                         const mergedDesc = computeClientLiveMerge(getActiveDescAsunto(), sampleRow);
                         const mergedBody = computeClientLiveMerge(getActiveBodyText(), sampleRow);
-                        return `📌 Descripción Asunto OnBase:\n${mergedDesc}\n${'─'.repeat(48)}\n\n${mergedBody}`;
+                        return `📌 Descripción Asunto OnBase:\n${mergedDesc}\n${'─'.repeat(28)}\n\n${mergedBody}`;
                       })()}
                     </div>
                   </div>
@@ -2683,610 +3276,151 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
               </div>
             </div>
 
-            {/* Box 3: Tabla de Aprendices y Anexos Explícitos / Masivos */}
-            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
-                <h3 style={{ margin: 0, color: '#0f172a', fontSize: '17px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Paperclip size={20} color="#39a900" />
-                  3. Tabla Combinada y Anexo Explícito por Aprendiz ({activeTab === 'citacion' ? 'Anexo del Comité' : activeTab === 'notificacion_aprendiz' ? 'Notificación Aprendiz' : 'Anexo de Resolución'})
-                </h3>
-
-                {/* Botón de Cargue Masivo de Paquete de Anexos */}
-                {excelData.length > 0 && (
-                  <label style={{
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    background: '#00324d',
-                    color: '#ffffff',
-                    padding: '8px 16px',
-                    borderRadius: '8px',
-                    fontSize: '13px',
-                    fontWeight: '600',
-                    boxShadow: '0 2px 6px rgba(0,50,77,0.2)'
-                  }}>
-                    <Upload size={16} />
-                    {uploadingBatchAttachments ? 'Cargando Paquete Masivo...' : 'Cargar Paquete Masivo de Adjuntos'}
-                    <input 
-                      type="file" 
-                      multiple 
-                      accept=".pdf,.doc,.docx"
-                      onChange={handleBatchAttachmentsUpload}
-                      style={{ display: 'none' }}
-                      disabled={uploadingBatchAttachments}
-                    />
-                  </label>
-                )}
-              </div>
-
-              {excelData.length === 0 ? (
-                <div style={{ padding: '40px', textIndent: 'center', textAlign: 'center', color: '#94a3b8', background: '#f8fafc', borderRadius: '8px' }}>
-                  Carga un archivo Excel arriba para visualizar las filas combinadas y adjuntar los archivos de anexo.
-                </div>
-              ) : (
-                <div style={{ overflowX: 'auto' }}>
-                  {(() => {
-                    const isRowTi = (r) => ['TI', 'T.I.', 'TARJETA DE IDENTIDAD'].includes(String(r.aprendiz_doc_tipo || r.raw_row?.['TIPO'] || r.raw_row?.['TIPO_DOC'] || '').trim().toUpperCase());
-                    const countExcelTi = excelData.filter(isRowTi).length;
-                    const countExcelMayores = excelData.length - countExcelTi;
-                    const countExcelTiSinAcudiente = excelData.filter(r => isRowTi(r) && !String(r.acudiente_correo || '').trim()).length;
-
-                    const filteredExcelRows = excelData.filter(r => {
-                      if (excelDocTypeFilter === 'TI' && !isRowTi(r)) return false;
-                      if (excelDocTypeFilter === 'MAYORES' && isRowTi(r)) return false;
-                      if (excelDocTypeFilter === 'TI_SIN_ACUDIENTE' && (!isRowTi(r) || String(r.acudiente_correo || '').trim())) return false;
-                      if (excelSearch.trim()) {
-                        const q = excelSearch.trim().toLowerCase();
-                        const hay = `${r.aprendiz_nombre || ''} ${r.aprendiz_doc_tipo || ''} ${r.aprendiz_doc_numero || ''} ${r.ficha || ''} ${r.aprendiz_correo || ''} ${r.acudiente_nombre || ''} ${r.acudiente_correo || ''} ${r.programa || ''}`.toLowerCase();
-                        if (!hay.includes(q)) return false;
-                      }
-                      return true;
-                    });
-
-                    const incompleteCount = excelData.filter(r => {
-                      const fn = (r.aprendiz_nombre || '').trim();
-                      const doc = (r.aprendiz_doc_numero || '').trim();
-                      const mail = (r.aprendiz_correo || '').trim();
-                      return !fn || fn === 'N/A' || !doc || !mail || mail === 'Sin correo';
-                    }).length;
-
-                    return (
-                      <>
-                        {/* Barra de Filtro por Tipo de Documento (T.I. Menores de Edad vs Mayores CC) */}
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          flexWrap: 'wrap',
-                          gap: '10px',
-                          marginBottom: '14px',
-                          background: '#f8fafc',
-                          padding: '10px 14px',
-                          borderRadius: '10px',
-                          border: '1px solid #e2e8f0'
-                        }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '12px', fontWeight: '800', color: '#334155', marginRight: '4px' }}>
-                              🔎 Filtrar por Documento:
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setExcelDocTypeFilter('Todos')}
-                              style={{
-                                padding: '6px 12px',
-                                borderRadius: '8px',
-                                border: excelDocTypeFilter === 'Todos' ? '1.5px solid #00324d' : '1px solid #cbd5e1',
-                                background: excelDocTypeFilter === 'Todos' ? '#00324d' : '#fff',
-                                color: excelDocTypeFilter === 'Todos' ? '#fff' : '#475569',
-                                fontSize: '12px',
-                                fontWeight: '700',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              Todos ({excelData.length})
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setExcelDocTypeFilter('TI')}
-                              style={{
-                                padding: '6px 12px',
-                                borderRadius: '8px',
-                                border: excelDocTypeFilter === 'TI' ? '1.5px solid #6d28d9' : '1px solid #d8b4fe',
-                                background: excelDocTypeFilter === 'TI' ? '#6d28d9' : '#f5f3ff',
-                                color: excelDocTypeFilter === 'TI' ? '#fff' : '#5b21b6',
-                                fontSize: '12px',
-                                fontWeight: '800',
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '5px'
-                              }}
-                            >
-                              👦 Solo T.I. Menores ({countExcelTi})
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setExcelDocTypeFilter('MAYORES')}
-                              style={{
-                                padding: '6px 12px',
-                                borderRadius: '8px',
-                                border: excelDocTypeFilter === 'MAYORES' ? '1.5px solid #0369a1' : '1px solid #bae6fd',
-                                background: excelDocTypeFilter === 'MAYORES' ? '#0369a1' : '#f0f9ff',
-                                color: excelDocTypeFilter === 'MAYORES' ? '#fff' : '#0369a1',
-                                fontSize: '12px',
-                                fontWeight: '700',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              🧑 Mayores CC / PPT ({countExcelMayores})
-                            </button>
-                            {countExcelTiSinAcudiente > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setExcelDocTypeFilter('TI_SIN_ACUDIENTE')}
-                                style={{
-                                  padding: '6px 12px',
-                                  borderRadius: '8px',
-                                  border: excelDocTypeFilter === 'TI_SIN_ACUDIENTE' ? '1.5px solid #b45309' : '1px solid #fcd34d',
-                                  background: excelDocTypeFilter === 'TI_SIN_ACUDIENTE' ? '#d97706' : '#fffbeb',
-                                  color: excelDocTypeFilter === 'TI_SIN_ACUDIENTE' ? '#fff' : '#b45309',
-                                  fontSize: '12px',
-                                  fontWeight: '800',
-                                  cursor: 'pointer'
-                                }}
-                              >
-                                ⚠️ T.I. sin Correo Acudiente ({countExcelTiSinAcudiente})
-                              </button>
-                            )}
-                          </div>
-
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            {countExcelTi > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const onlyTiSel = {};
-                                  excelData.forEach(r => {
-                                    if (isRowTi(r)) onlyTiSel[r.id_temp] = true;
-                                  });
-                                  setSelectedRows(onlyTiSel);
-                                  setExcelDocTypeFilter('TI');
-                                }}
-                                style={{
-                                  background: '#ede9fe',
-                                  color: '#5b21b6',
-                                  border: '1px solid #c4b5fd',
-                                  padding: '6px 10px',
-                                  borderRadius: '7px',
-                                  fontSize: '11.5px',
-                                  fontWeight: '700',
-                                  cursor: 'pointer'
-                                }}
-                                title="Marca únicamente los aprendices con Tarjeta de Identidad (TI) para procesarlos por separado"
-                              >
-                                ☑️ Seleccionar solo los T.I. ({countExcelTi})
-                              </button>
-                            )}
-                            <input
-                              type="text"
-                              value={excelSearch}
-                              onChange={(e) => setExcelSearch(e.target.value)}
-                              placeholder="Buscar aprendiz, doc, ficha, acudiente..."
-                              style={{
-                                padding: '6px 10px',
-                                borderRadius: '7px',
-                                border: '1px solid #cbd5e1',
-                                fontSize: '12px',
-                                minWidth: '220px',
-                                background: '#fff'
-                              }}
-                            />
-                          </div>
-                        </div>
-
-                        {incompleteCount > 0 && (
-                          <div style={{
-                            background: '#fffbeb',
-                            border: '1px solid #fde68a',
-                            borderRadius: '8px',
-                            padding: '10px 16px',
-                            marginBottom: '14px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            flexWrap: 'wrap',
-                            gap: '10px'
-                          }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#92400e', fontSize: '13px', fontWeight: '600' }}>
-                              <span style={{ fontSize: '16px' }}>⚠️</span>
-                              <span>Atención: Se identificaron <strong>{incompleteCount}</strong> registro(s) con datos indispensables vacíos (Documento, Nombre o Correo).</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedRows(prev => {
-                                  const next = { ...prev };
-                                  excelData.forEach(r => {
-                                    const fn = (r.aprendiz_nombre || '').trim();
-                                    const doc = (r.aprendiz_doc_numero || '').trim();
-                                    const mail = (r.aprendiz_correo || '').trim();
-                                    if (!fn || fn === 'N/A' || !doc || !mail || mail === 'Sin correo') {
-                                      delete next[r.id_temp];
-                                    }
-                                  });
-                                  return next;
-                                });
-                              }}
-                              style={{
-                                background: '#fef3c7',
-                                color: '#78350f',
-                                border: '1px solid #fcd34d',
-                                padding: '5px 12px',
-                                borderRadius: '6px',
-                                fontSize: '12px',
-                                fontWeight: '700',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              Deseleccionar registros incompletos
-                            </button>
-                          </div>
-                        )}
-
-                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
-                          <thead>
-                            <tr style={{ background: '#f1f5f9', textTransform: 'uppercase', fontSize: '11px', color: '#475569' }}>
-                              <th style={{ padding: '10px', textAlign: 'center' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={filteredExcelRows.length > 0 && filteredExcelRows.every(r => !!selectedRows[r.id_temp])}
-                                  onChange={(e) => {
-                                    const checked = e.target.checked;
-                                    setSelectedRows(prev => {
-                                      const next = { ...prev };
-                                      filteredExcelRows.forEach(r => {
-                                        next[r.id_temp] = checked;
-                                      });
-                                      return next;
-                                    });
-                                  }}
-                                  title="Seleccionar / deseleccionar filas visibles"
-                                  style={{ cursor: 'pointer' }}
-                                />
-                              </th>
-                              <th style={{ padding: '10px', textAlign: 'left' }}>Aprendiz (Nombres y Apellidos)</th>
-                              <th style={{ padding: '10px', textAlign: 'left' }}>Tipo Doc</th>
-                              <th style={{ padding: '10px', textAlign: 'left' }}>Documento</th>
-                              <th style={{ padding: '10px', textAlign: 'left' }}>Ficha</th>
-                              <th style={{ padding: '10px', textAlign: 'left' }}>Correo Registrado en Sofía</th>
-                              <th style={{ padding: '10px', textAlign: 'left', minWidth: '240px', background: '#f5f3ff', color: '#5b21b6' }}>👨‍👩‍👦 Acudiente (Copia Independiente)</th>
-                              <th style={{ padding: '10px', textAlign: 'left' }}>Programa / Causal</th>
-                              <th style={{ padding: '10px', textAlign: 'center' }}>Anexo Explícito / Masivo</th>
-                              <th style={{ padding: '10px', textAlign: 'center' }}>Acción</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {filteredExcelRows.map((row, idx) => {
-                        const nombres = row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || row.raw_row?.['NOMBRES'] || '';
-                        const apellidos = row.aprendiz_apellidos || row.raw_row?.['APELLIDOS'] || row.raw_row?.['APELLIDO'] || '';
-                        const fullName = row.aprendiz_nombre || [nombres, apellidos].filter(Boolean).join(' ') || 'N/A';
-                        const tipoDoc = row.aprendiz_doc_tipo || row.raw_row?.['TIPO'] || row.raw_row?.['TIPO_DOC'] || 'CC';
-                        const numDoc = row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || row.raw_row?.['NUM_DOCUMENTO'] || '';
-                        const correoSofia = row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || row.raw_row?.['CORREO'] || row.raw_row?.['EMAIL'] || 'Sin correo';
-
-                        const hasMissingDoc = !numDoc || String(numDoc).trim() === '';
-                        const hasMissingName = !fullName || fullName === 'N/A' || String(fullName).trim() === '';
-                        const hasMissingEmail = !correoSofia || correoSofia === 'Sin correo' || String(correoSofia).trim() === '';
-                        const isRowIncomplete = hasMissingDoc || hasMissingName || hasMissingEmail;
-
-                        return (
-                          <tr key={row.id_temp || idx} style={{
-                            borderBottom: '1px solid #e2e8f0',
-                            background: isRowIncomplete ? '#fffdf5' : (selectedRows[row.id_temp] ? '#f8fafc' : 'transparent'),
-                            borderLeft: isRowIncomplete ? '4px solid #f59e0b' : '4px solid transparent'
-                          }}>
-                            <td style={{ padding: '10px', textAlign: 'center' }}>
-                              <input 
-                                type="checkbox"
-                                checked={!!selectedRows[row.id_temp]}
-                                onChange={(e) => setSelectedRows(prev => ({ ...prev, [row.id_temp]: e.target.checked }))}
-                              />
-                            </td>
-                            <td style={{ padding: '10px', color: '#0f172a' }}>
-                              <strong style={{ display: 'block', fontSize: '13px', color: hasMissingName ? '#dc2626' : '#00324d' }}>
-                                {hasMissingName ? '⚠️ Nombre faltante' : fullName}
-                              </strong>
-                              {(nombres && apellidos && fullName !== `${nombres} ${apellidos}`) && (
-                                <span style={{ fontSize: '11px', color: '#64748b' }}>Nombres: {nombres} | Apellidos: {apellidos}</span>
-                              )}
-                            </td>
-                            <td style={{ padding: '10px' }}>
-                              <select
-                                value={String(tipoDoc).trim().toUpperCase()}
-                                onChange={(e) => handleUpdateExcelRowField(row.id_temp, 'aprendiz_doc_tipo', e.target.value)}
-                                style={{
-                                  background: String(tipoDoc).trim().toUpperCase() === 'TI' ? '#f3e8ff' : '#e0f2fe',
-                                  color: String(tipoDoc).trim().toUpperCase() === 'TI' ? '#6d28d9' : '#0369a1',
-                                  border: `1px solid ${String(tipoDoc).trim().toUpperCase() === 'TI' ? '#d8b4fe' : '#bae6fd'}`,
-                                  padding: '4px 6px',
-                                  borderRadius: '6px',
-                                  fontSize: '11px',
-                                  fontWeight: '800',
-                                  cursor: 'pointer'
-                                }}
-                                title="Puede cambiar entre TI (Menor de Edad) y CC/PPT (Mayor de Edad)"
-                              >
-                                <option value="CC">🧑 CC (Mayor)</option>
-                                <option value="TI">👦 TI (Menor)</option>
-                                <option value="PPT">🧑 PPT</option>
-                                <option value="CE">🧑 CE</option>
-                              </select>
-                            </td>
-                            <td style={{ padding: '10px', fontWeight: '600' }}>
-                              {hasMissingDoc ? (
-                                <span style={{ color: '#dc2626', fontSize: '11px', background: '#fee2e2', padding: '2px 6px', borderRadius: '4px' }}>
-                                  ⚠️ Falta Doc
-                                </span>
-                              ) : numDoc}
-                            </td>
-                            <td style={{ padding: '10px' }}>{row.ficha}</td>
-                            <td style={{ padding: '10px' }}>
-                              {hasMissingEmail ? (
-                                <span style={{ color: '#b45309', fontSize: '11px', background: '#fef3c7', padding: '2px 6px', borderRadius: '4px', fontWeight: '600' }}>
-                                  ⚠️ Sin correo Sofía
-                                </span>
-                              ) : (
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#f8fafc', padding: '4px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', color: '#0369a1', fontWeight: '600' }}>
-                                  📧 {correoSofia}
-                                </span>
-                              )}
-                            </td>
-                            <td style={{ padding: '8px 10px', background: String(tipoDoc).trim().toUpperCase() === 'TI' ? '#faf5ff' : 'transparent', borderLeft: '1px dashed #e9d5ff', borderRight: '1px dashed #e9d5ff' }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '220px' }}>
-                                <input
-                                  type="text"
-                                  value={row.acudiente_nombre || ''}
-                                  onChange={(e) => handleUpdateExcelRowField(row.id_temp, 'acudiente_nombre', e.target.value)}
-                                  placeholder="👤 Nombre del Acudiente / Padre..."
-                                  style={{
-                                    width: '100%',
-                                    padding: '4px 8px',
-                                    fontSize: '11px',
-                                    borderRadius: '5px',
-                                    border: '1px solid #cbd5e1',
-                                    background: '#fff',
-                                    boxSizing: 'border-box'
-                                  }}
-                                />
-                                <input
-                                  type="email"
-                                  value={row.acudiente_correo || ''}
-                                  onChange={(e) => handleUpdateExcelRowField(row.id_temp, 'acudiente_correo', e.target.value)}
-                                  placeholder="📧 Correo Acudiente (Copia CC OnBase)..."
-                                  style={{
-                                    width: '100%',
-                                    padding: '4px 8px',
-                                    fontSize: '11px',
-                                    borderRadius: '5px',
-                                    border: row.acudiente_correo ? '1.5px solid #7c3aed' : (String(tipoDoc).trim().toUpperCase() === 'TI' ? '1.5px solid #f59e0b' : '1px solid #cbd5e1'),
-                                    background: row.acudiente_correo ? '#f5f3ff' : '#fff',
-                                    color: '#4c1d95',
-                                    fontWeight: row.acudiente_correo ? '700' : '400',
-                                    boxSizing: 'border-box'
-                                  }}
-                                />
-                                {String(tipoDoc).trim().toUpperCase() === 'TI' && !row.acudiente_correo && (
-                                  <span style={{ fontSize: '10px', color: '#b45309', fontWeight: '700' }}>
-                                    👦 Menor T.I.: ingrese correo del acudiente para copia independiente
-                                  </span>
-                                )}
-                                {row.acudiente_correo && (
-                                  <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: '700' }}>
-                                    ✓ Se enviará copia CC independiente a este acudiente
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td style={{ padding: '10px', maxWidth: '190px', whiteSpace: 'normal', wordBreak: 'break-word' }}>
-                              <div style={{ fontSize: '11.5px', fontWeight: '600', color: '#1e293b' }}>{row.programa}</div>
-                              <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '2px' }}>{row.causal_desercion || 'DESERCIÓN'}</div>
-                            </td>
-                            
-                            {/* Adjunto Explícito por comunicación */}
-                            <td style={{ padding: '10px', textAlign: 'center' }}>
-                              <label style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                                <input 
-                                  type="file" 
-                                  onChange={(e) => handleRowAttachmentUpload(row.id_temp, e.target.files[0])}
-                                  style={{ display: 'none' }}
-                                />
-                                <span style={{
-                                  padding: '4px 10px',
-                                  borderRadius: '6px',
-                                  fontSize: '11px',
-                                  fontWeight: '600',
-                                  background: rowAttachments[row.id_temp] ? '#dcfce7' : '#f1f5f9',
-                                  color: rowAttachments[row.id_temp] ? '#15803d' : '#64748b',
-                                  border: `1px solid ${rowAttachments[row.id_temp] ? '#86efac' : '#cbd5e1'}`
-                                }}>
-                                  {uploadingAttachmentId === row.id_temp ? 'Subiendo...' : rowAttachments[row.id_temp] ? `✓ ${rowAttachments[row.id_temp].name}` : '+ Adjuntar Anexo'}
-                                </span>
-                              </label>
-                            </td>
-
-                            <td style={{ padding: '10px', textAlign: 'center' }}>
-                              <button 
-                                onClick={() => handleOpenPreview(row)}
-                                style={{
-                                  background: '#e0f2fe',
-                                  color: '#0284c7',
-                                  border: 'none',
-                                  padding: '5px 10px',
-                                  borderRadius: '6px',
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                  fontSize: '12px',
-                                  fontWeight: '600'
-                                }}
-                              >
-                                <Eye size={14} /> Ver Carta
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                      {filteredExcelRows.length === 0 && (
-                        <tr>
-                          <td colSpan={10} style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontWeight: '600' }}>
-                            No hay aprendices que coincidan con el filtro seleccionado ({excelDocTypeFilter}).
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
 
           </div>
 
-          {/* Panel Derecho: Configuración OnBase & Envíos */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-            
-            {/* OnBase Destination User */}
-            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-              <h3 style={{ margin: '0 0 14px 0', color: '#0f172a', fontSize: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <UserCheck size={18} color="#00324d" />
-                Usuario OnBase Destino
-              </h3>
-              <label style={{ display: 'block', fontSize: '13px', color: '#475569', marginBottom: '6px' }}>
-                Selecciona el usuario de OnBase para el cargue:
-              </label>
-              <select 
-                value={selectedOnbaseUser}
-                onChange={(e) => handleSelectOnbaseUser(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '10px',
-                  borderRadius: '8px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '13px',
-                  fontWeight: '700',
-                  color: '#00324d',
-                  background: '#f8fafc'
-                }}
-              >
-                {onbaseUsers.map((u, i) => (
-                  <option key={u.id || u.username || i} value={u.username || u.id}>
-                    {u.full_name}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {/* Panel Derecho: Configuración OnBase & Envíos (cuenta OnBase ya está arriba globalmente) */}
+          <div className="des-right-col">
 
-            {/* Correos en Copia (CC) con Selección Rápida de 1 Clic (Sin tener que llenar formulario) */}
-            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                <h3 style={{ margin: 0, color: '#0f172a', fontSize: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Mail size={18} color="#00324d" />
-                  Correos en Copia (CC en OnBase)
+            {/* Correos en Copia (CC) con Almacenamiento Permanente de Nombre y Correo + Selección Rápida 1 Clic */}
+            <div className="des-card" style={{ border: '1.5px solid #cbd5e1', padding: '16px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '6px' }}>
+                <h3 style={{ margin: 0, color: '#0f172a', fontSize: '15.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Mail size={18} color="#003893" style={{ flexShrink: 0 }} />
+                  Correos en Copia (CC)
                 </h3>
-                <span style={{ fontSize: '11px', color: '#15803d', fontWeight: '700', background: '#dcfce7', padding: '3px 8px', borderRadius: '10px' }}>
+                <span style={{ fontSize: '11px', color: '#003893', fontWeight: '800', background: '#DBEAFE', padding: '4px 10px', borderRadius: '999px', border: '1px solid #93C5FD', whiteSpace: 'nowrap' }}>
                   ✓ {ccEmails.length} Activo(s)
                 </span>
               </div>
 
-              {/* Selección Rápida 1 Clic de Funcionarios CIMI */}
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px', marginBottom: '12px' }}>
-                <div style={{ fontSize: '11px', fontWeight: '700', color: '#00324d', marginBottom: '6px' }}>
-                  ⚡ Activar / Desactivar con 1 Clic (Se diligencian solos en OnBase):
+              {/* Formulario Superior para Almacenar y Guardar Nuevos Correos que se deben Copiar (Nombre + Correo) */}
+              <div style={{ background: '#F0F5FF', border: '1.5px solid #93C5FD', borderRadius: '10px', padding: '12px', marginBottom: '12px', minWidth: 0 }}>
+                <div style={{ fontSize: '11.5px', fontWeight: '800', color: '#0C2146', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  <Plus size={14} color="#003893" style={{ flexShrink: 0 }} />
+                  <span>Agregar correo a copiar (CC):</span>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {frequentCimiContacts.map((c) => {
-                    const isChecked = ccEmails.some(item => item.email.toLowerCase() === c.email.toLowerCase());
-                    return (
-                      <label
-                        key={c.email}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '6px 8px',
-                          borderRadius: '6px',
-                          background: isChecked ? '#ecfdf5' : '#fff',
-                          border: `1px solid ${isChecked ? '#86efac' : '#e2e8f0'}`,
-                          cursor: 'pointer',
-                          fontSize: '12px'
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleToggleQuickCc(c)}
-                          style={{ accentColor: '#39a900', width: '15px', height: '15px' }}
-                        />
-                        <div style={{ flex: 1, lineHeight: '1.25' }}>
-                          <strong style={{ color: '#0f172a', display: 'block' }}>{c.name}</strong>
-                          <span style={{ fontSize: '11px', color: '#0369a1' }}>{c.email}</span>
-                        </div>
-                      </label>
-                    );
-                  })}
+                <div className="des-cc-input-row">
+                  <input 
+                    type="text" 
+                    placeholder="👤 Nombre del Funcionario / Destinatario"
+                    value={newCcName}
+                    onChange={(e) => setNewCcName(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddCcEmail(); } }}
+                    style={{ width: '100%', minWidth: 0, padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', background: '#fff', boxSizing: 'border-box' }}
+                  />
+                  <div className="des-cc-email-row">
+                    <input 
+                      type="text" 
+                      placeholder="📧 Correo(s) a copiar (ej. usuario@sena.edu.co)"
+                      value={newCcEmail}
+                      onChange={(e) => setNewCcEmail(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddCcEmail(); } }}
+                      style={{ flex: '1 1 180px', minWidth: 0, padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', background: '#fff', boxSizing: 'border-box' }}
+                    />
+                    <button 
+                      type="button"
+                      onClick={handleAddCcEmail}
+                      title="Almacenar y agregar correo a la lista de copias CC"
+                      style={{ background: '#0C2146', color: '#fff', border: 'none', padding: '8px 12px', borderRadius: '6px', cursor: 'pointer', fontWeight: '700', fontSize: '12px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', whiteSpace: 'nowrap', flexShrink: 0 }}
+                    >
+                      <Plus size={14} /> Guardar Correo
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              {/* Lista de correos adicionales personalizados */}
-              {ccEmails.filter(cc => !frequentCimiContacts.some(f => f.email.toLowerCase() === cc.email.toLowerCase())).length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '12px' }}>
-                  {ccEmails.map((cc, idx) => {
-                    if (frequentCimiContacts.some(f => f.email.toLowerCase() === cc.email.toLowerCase())) return null;
-                    return (
-                      <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f8fafc', padding: '6px 10px', borderRadius: '6px', fontSize: '12px', borderLeft: '3px solid #00324d' }}>
-                        <div>
-                          <strong style={{ color: '#0f172a' }}>{cc.name}</strong>
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>{cc.email}</div>
-                        </div>
-                        <button 
-                          onClick={() => handleRemoveCcEmail(idx)}
-                          title="Eliminar correo"
-                          style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '4px' }}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    );
-                  })}
+              {/* Lista Completa de Correos Almacenados en el Servidor (Activar / Desactivar con 1 Clic) */}
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px', marginBottom: '12px', minWidth: 0 }}>
+                <div style={{ fontSize: '11px', fontWeight: '800', color: '#0C2146', marginBottom: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <span>⚡ Correos Almacenados:</span>
+                  <span style={{ fontSize: '10px', color: '#003893', fontWeight: '700' }}>Guardados en Servidor</span>
                 </div>
-              )}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '230px', overflowY: 'auto' }}>
+                  {(() => {
+                    const allStoredContacts = [...frequentCimiContacts];
+                    for (const item of [...savedCcDirectory, ...ccEmails]) {
+                      if (!item || !item.email) continue;
+                      const emLow = String(item.email).trim().toLowerCase();
+                      if (!allStoredContacts.some(c => String(c.email).trim().toLowerCase() === emLow)) {
+                        allStoredContacts.push({
+                          name: item.name || emLow.split('@')[0],
+                          email: emLow,
+                          isCustom: true
+                        });
+                      }
+                    }
 
-              {/* Campo rápido opcional para agregar otro correo (no requiere llenar nombre) */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  <input 
-                    type="text" 
-                    placeholder="Agregar otro correo (ej. instructor@sena.edu.co)"
-                    value={newCcEmail}
-                    onChange={(e) => setNewCcEmail(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddCcEmail(); } }}
-                    style={{ flex: 1, padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
-                  />
-                  <button 
-                    type="button"
-                    onClick={handleAddCcEmail}
-                    title="Agregar correo en copia"
-                    style={{ background: '#00324d', color: '#fff', border: 'none', padding: '8px 12px', borderRadius: '6px', cursor: 'pointer', fontWeight: '600', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    <Plus size={15} /> Agregar
-                  </button>
+                    return allStoredContacts.map((c) => {
+                      const isChecked = ccEmails.some(item => String(item.email || '').toLowerCase() === String(c.email || '').toLowerCase());
+                      const isDefaultOfficial = frequentCimiContacts.some(f => f.email.toLowerCase() === c.email.toLowerCase());
+                      return (
+                        <div
+                          key={c.email}
+                          className="des-cc-item"
+                          style={{
+                            background: isChecked ? '#EFF6FF' : '#fff',
+                            border: `1px solid ${isChecked ? '#93C5FD' : '#e2e8f0'}`
+                          }}
+                        >
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => handleToggleQuickCc(c)}
+                              style={{ accentColor: '#003893', width: '15px', height: '15px', cursor: 'pointer', flexShrink: 0 }}
+                            />
+                            <div style={{ flex: 1, minWidth: 0, lineHeight: '1.25' }}>
+                              <strong style={{ color: '#0f172a', display: 'block', wordBreak: 'break-word' }}>{c.name}</strong>
+                              <span className="des-cc-email" style={{ fontWeight: isChecked ? '700' : '400' }}>{c.email}</span>
+                            </div>
+                          </label>
+                          {!isDefaultOfficial && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteFromCcDirectory(c.email)}
+                              title="Eliminar este correo del directorio almacenado"
+                              style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '3px', flexShrink: 0 }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
+              </div>
+
+              {/* Botón Principal para Guardar y Almacenar Configuración de Correos en Copia en el Servidor */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => handleExplicitSaveCcConfiguration(true)}
+                  disabled={savingCcConfig}
+                  style={{
+                    width: '100%',
+                    background: '#003893',
+                    color: '#fff',
+                    border: 'none',
+                    padding: '9px 12px',
+                    borderRadius: '8px',
+                    fontWeight: '800',
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    boxShadow: '0 2px 6px rgba(0, 56, 147,0.25)'
+                  }}
+                  title="Almacena y guarda permanentemente los correos seleccionados en el servidor y los aplica a las notificaciones pendientes"
+                >
+                  <CheckCircle2 size={15} />
+                  {savingCcConfig ? 'Guardando Correos CC...' : '💾 Guardar y Almacenar Correos en Copia (CC)'}
+                </button>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px' }}>
-                  <span style={{ fontSize: '10.5px', color: '#64748b' }}>El robot diligencia estos correos en OnBase</span>
+                  <span style={{ fontSize: '10.5px', color: '#003893', fontWeight: '700' }}>✓ Se copian automáticamente en OnBase</span>
                   <button 
                     type="button"
                     onClick={handleResetCcEmails}
@@ -3305,7 +3439,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                 disabled={processingSave || excelData.length === 0}
                 style={{
                   width: '100%',
-                  background: 'linear-gradient(135deg, #00324d 0%, #00507a 100%)',
+                  background: 'linear-gradient(135deg, #0C2146 0%, #00507a 100%)',
                   color: '#fff',
                   border: 'none',
                   padding: '14px',
@@ -3321,7 +3455,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                   opacity: excelData.length === 0 ? 0.6 : 1
                 }}
               >
-                <Play size={18} color="#39a900" />
+                <Play size={18} color="#003893" />
                 {processingSave
                   ? 'Procesando...'
                   : activeTab === 'citacion'
@@ -3341,7 +3475,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                   disabled={processingSave || excelData.length === 0}
                   style={{
                     width: '100%',
-                    background: 'linear-gradient(135deg, #39a900 0%, #2e8b00 100%)',
+                    background: 'linear-gradient(135deg, #003893 0%, #0C2146 100%)',
                     color: '#fff',
                     border: 'none',
                     padding: '12px',
@@ -3365,16 +3499,631 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
           </div>
 
         </div>
+
+            {/* Box 3: Tabla de Aprendices y Anexos Explícitos / Masivos */}
+            <div className="des-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
+                <h3 style={{ margin: 0, color: '#0f172a', fontSize: '17px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Paperclip size={20} color="#003893" />
+                  3. Tabla Combinada y Anexo Explícito por Aprendiz ({activeTab === 'citacion' ? 'Anexo del Comité' : activeTab === 'notificacion_aprendiz' ? 'Notificación Aprendiz' : 'Anexo de Resolución'})
+                </h3>
+
+                {/* Botón de Cargue Masivo de Paquete de Anexos */}
+                {excelData.length > 0 && (
+                  <label style={{
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    background: '#0C2146',
+                    color: '#ffffff',
+                    padding: '8px 16px',
+                    borderRadius: '8px',
+                    fontSize: '13px',
+                    fontWeight: '600',
+                    boxShadow: '0 2px 6px rgba(0,50,77,0.2)'
+                  }}>
+                    <Upload size={16} />
+                    {uploadingBatchAttachments ? 'Cargando Paquete Masivo...' : 'Cargar Paquete Masivo de Adjuntos'}
+                    <input 
+                      type="file" 
+                      multiple 
+                      accept=".pdf,.doc,.docx"
+                      onChange={handleBatchAttachmentsUpload}
+                      style={{ display: 'none' }}
+                      disabled={uploadingBatchAttachments}
+                    />
+                  </label>
+                )}
+              </div>
+
+              {excelData.length === 0 ? (
+                <div style={{ padding: '40px', textAlign: 'center', color: '#94a3b8', background: '#f8fafc', borderRadius: '8px' }}>
+                  Carga un archivo Excel arriba para visualizar las filas combinadas y adjuntar los archivos de anexo.
+                </div>
+              ) : (
+                (() => {
+                  const isRowTi = (r) => ['TI', 'T.I.', 'TARJETA DE IDENTIDAD'].includes(String(r.aprendiz_doc_tipo || r.raw_row?.['TIPO'] || r.raw_row?.['TIPO_DOC'] || '').trim().toUpperCase());
+                  const countExcelTi = excelData.filter(isRowTi).length;
+                  const countExcelMayores = excelData.length - countExcelTi;
+                  const countExcelTiSinAcudiente = excelData.filter(r => isRowTi(r) && !String(r.acudiente_correo || '').trim()).length;
+
+                  const filteredExcelRows = excelData.filter(r => {
+                    if (excelDocTypeFilter === 'TI' && !isRowTi(r)) return false;
+                    if (excelDocTypeFilter === 'MAYORES' && isRowTi(r)) return false;
+                    if (excelDocTypeFilter === 'TI_SIN_ACUDIENTE' && (!isRowTi(r) || String(r.acudiente_correo || '').trim())) return false;
+                    if (excelSearch.trim()) {
+                      const q = excelSearch.trim().toLowerCase();
+                      const hay = `${r.aprendiz_nombre || ''} ${r.aprendiz_doc_tipo || ''} ${r.aprendiz_doc_numero || ''} ${r.ficha || ''} ${r.aprendiz_correo || ''} ${r.acudiente_nombre || ''} ${r.acudiente_correo || ''} ${r.programa || ''}`.toLowerCase();
+                      if (!hay.includes(q)) return false;
+                    }
+                    return true;
+                  });
+
+                  const incompleteCount = excelData.filter(r => {
+                    const fn = (r.aprendiz_nombre || '').trim();
+                    const doc = (r.aprendiz_doc_numero || '').trim();
+                    const mail = (r.aprendiz_correo || '').trim();
+                    return !fn || fn === 'N/A' || !doc || !mail || mail === 'Sin correo';
+                  }).length;
+
+                  const totalCols = activeTab === 'resolucion' ? 6 : 5;
+
+                  return (
+                    <>
+                      {/* Barra de Filtro FUERA del scroll horizontal para verse siempre completa al 100% de zoom */}
+                      <div className="des-notif-toolbar">
+                        <div className="des-notif-filters">
+                          <span style={{ fontSize: '11.5px', fontWeight: '800', color: '#334155', marginRight: '2px' }}>
+                            Filtrar:
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setExcelDocTypeFilter('Todos')}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '7px',
+                              border: excelDocTypeFilter === 'Todos' ? '1.5px solid #0C2146' : '1px solid #cbd5e1',
+                              background: excelDocTypeFilter === 'Todos' ? '#0C2146' : '#fff',
+                              color: excelDocTypeFilter === 'Todos' ? '#fff' : '#475569',
+                              fontSize: '11.5px',
+                              fontWeight: '700',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Todos ({excelData.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExcelDocTypeFilter('TI')}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '7px',
+                              border: excelDocTypeFilter === 'TI' ? '1.5px solid #0C2146' : '1px solid #BFDBFE',
+                              background: excelDocTypeFilter === 'TI' ? '#0C2146' : '#EFF6FF',
+                              color: excelDocTypeFilter === 'TI' ? '#fff' : '#003893',
+                              fontSize: '11.5px',
+                              fontWeight: '700',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Solo T.I. Menores ({countExcelTi})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExcelDocTypeFilter('MAYORES')}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '7px',
+                              border: excelDocTypeFilter === 'MAYORES' ? '1.5px solid #003893' : '1px solid #BFDBFE',
+                              background: excelDocTypeFilter === 'MAYORES' ? '#003893' : '#F8FAFC',
+                              color: excelDocTypeFilter === 'MAYORES' ? '#fff' : '#003893',
+                              fontSize: '11.5px',
+                              fontWeight: '700',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Mayores CC / PPT ({countExcelMayores})
+                          </button>
+                          {countExcelTiSinAcudiente > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setExcelDocTypeFilter('TI_SIN_ACUDIENTE')}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: '7px',
+                                border: excelDocTypeFilter === 'TI_SIN_ACUDIENTE' ? '1.5px solid #b45309' : '1px solid #fcd34d',
+                                background: excelDocTypeFilter === 'TI_SIN_ACUDIENTE' ? '#d97706' : '#fffbeb',
+                                color: excelDocTypeFilter === 'TI_SIN_ACUDIENTE' ? '#fff' : '#b45309',
+                                fontSize: '11.5px',
+                                fontWeight: '800',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              T.I. sin Acudiente ({countExcelTiSinAcudiente})
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="des-notif-search-group">
+                          {countExcelTi > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const onlyTiSel = {};
+                                excelData.forEach(r => {
+                                  if (isRowTi(r)) onlyTiSel[r.id_temp] = true;
+                                });
+                                setSelectedRows(onlyTiSel);
+                                setExcelDocTypeFilter('TI');
+                              }}
+                              style={{
+                                background: '#DBEAFE',
+                                color: '#003893',
+                                border: '1px solid #93C5FD',
+                                padding: '5px 10px',
+                                borderRadius: '7px',
+                                fontSize: '11.5px',
+                                fontWeight: '700',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap'
+                              }}
+                              title="Marca únicamente los aprendices con Tarjeta de Identidad (TI) para procesarlos por separado"
+                            >
+                              Seleccionar solo T.I. ({countExcelTi})
+                            </button>
+                          )}
+                          <input
+                            type="text"
+                            className="des-notif-search"
+                            value={excelSearch}
+                            onChange={(e) => setExcelSearch(e.target.value)}
+                            placeholder="Buscar aprendiz, doc, ficha, acudiente..."
+                          />
+                        </div>
+                      </div>
+
+                      {incompleteCount > 0 && (
+                        <div style={{
+                          background: '#fffbeb',
+                          border: '1px solid #fde68a',
+                          borderRadius: '8px',
+                          padding: '9px 14px',
+                          marginBottom: '12px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: '8px'
+                        }}>
+                          <div style={{ color: '#92400e', fontSize: '12px', fontWeight: '600' }}>
+                            Atención: Se identificaron <strong>{incompleteCount}</strong> registro(s) con datos indispensables vacíos (Documento, Nombre o Correo).
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedRows(prev => {
+                                const next = { ...prev };
+                                excelData.forEach(r => {
+                                  const fn = (r.aprendiz_nombre || '').trim();
+                                  const doc = (r.aprendiz_doc_numero || '').trim();
+                                  const mail = (r.aprendiz_correo || '').trim();
+                                  if (!fn || fn === 'N/A' || !doc || !mail || mail === 'Sin correo') {
+                                    delete next[r.id_temp];
+                                  }
+                                });
+                                return next;
+                              });
+                            }}
+                            style={{
+                              background: '#fef3c7',
+                              color: '#78350f',
+                              border: '1px solid #fcd34d',
+                              padding: '4px 10px',
+                              borderRadius: '6px',
+                              fontSize: '11.5px',
+                              fontWeight: '700',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Deseleccionar incompletos
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="des-table-wrap">
+                        <table className="des-notif-table">
+                          <thead>
+                            <tr>
+                              <th style={{ width: '36px', textAlign: 'center' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={filteredExcelRows.length > 0 && filteredExcelRows.every(r => !!selectedRows[r.id_temp])}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setSelectedRows(prev => {
+                                      const next = { ...prev };
+                                      filteredExcelRows.forEach(r => {
+                                        next[r.id_temp] = checked;
+                                      });
+                                      return next;
+                                    });
+                                  }}
+                                  title="Seleccionar / deseleccionar filas visibles"
+                                  style={{ cursor: 'pointer' }}
+                                />
+                              </th>
+                              <th style={{ textAlign: 'left', minWidth: '200px' }}>Aprendiz e Identificación</th>
+                              <th style={{ textAlign: 'left', minWidth: '210px' }}>Correo Sofía y Programa</th>
+                              <th style={{ textAlign: 'left', width: '215px', background: '#EFF6FF', color: '#003893' }}>Acudiente (Copia CC)</th>
+                              {activeTab === 'resolucion' && (
+                                <th style={{ textAlign: 'left', width: '185px', background: '#EFF6FF', color: '#0C2146' }}>
+                                  Resolución y Fecha
+                                </th>
+                              )}
+                              <th style={{ textAlign: 'center', width: '165px' }}>
+                                {activeTab === 'resolucion' ? 'PDF y Carta' : 'Anexo y Carta'}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredExcelRows.map((row, idx) => {
+                              const nombres = row.aprendiz_nombres || row.raw_row?.['NOMBRE'] || row.raw_row?.['NOMBRES'] || '';
+                              const apellidos = row.aprendiz_apellidos || row.raw_row?.['APELLIDOS'] || row.raw_row?.['APELLIDO'] || '';
+                              const fullName = row.aprendiz_nombre || [nombres, apellidos].filter(Boolean).join(' ') || 'N/A';
+                              const tipoDoc = row.aprendiz_doc_tipo || row.raw_row?.['TIPO'] || row.raw_row?.['TIPO_DOC'] || 'CC';
+                              const tipoUpper = String(tipoDoc).trim().toUpperCase();
+                              const isTi = tipoUpper === 'TI';
+                              const numDoc = row.aprendiz_doc_numero || row.raw_row?.['DOCUMENTO'] || row.raw_row?.['NUM_DOCUMENTO'] || '';
+                              const correoSofia = row.aprendiz_correo || row.raw_row?.['CORREO REGISTRADO EN SOFÍA'] || row.raw_row?.['CORREO REGISTRADO EN SOFIA'] || row.raw_row?.['CORREO'] || row.raw_row?.['EMAIL'] || 'Sin correo';
+
+                              const hasMissingDoc = !numDoc || String(numDoc).trim() === '';
+                              const hasMissingName = !fullName || fullName === 'N/A' || String(fullName).trim() === '';
+                              const hasMissingEmail = !correoSofia || correoSofia === 'Sin correo' || String(correoSofia).trim() === '';
+                              const isRowIncomplete = hasMissingDoc || hasMissingName || hasMissingEmail;
+                              const hasAcudiente = Boolean((row.acudiente_nombre || '').trim() || (row.acudiente_correo || '').trim());
+                              const isAcudienteOpen = isTi || hasAcudiente || !!expandedAcudienteRows[row.id_temp];
+
+                              return (
+                                <tr
+                                  key={row.id_temp || idx}
+                                  style={{
+                                    borderBottom: '1px solid #e2e8f0',
+                                    background: isRowIncomplete ? '#fffdf5' : (selectedRows[row.id_temp] ? '#F8FAFC' : '#FFFFFF'),
+                                    borderLeft: isRowIncomplete ? '4px solid #f59e0b' : '4px solid transparent'
+                                  }}
+                                >
+                                  <td style={{ textAlign: 'center' }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={!!selectedRows[row.id_temp]}
+                                      onChange={(e) => setSelectedRows(prev => ({ ...prev, [row.id_temp]: e.target.checked }))}
+                                      style={{ cursor: 'pointer' }}
+                                    />
+                                  </td>
+
+                                  {/* Columna 2: Aprendiz + Tipo Doc + Documento + Ficha */}
+                                  <td>
+                                    <div className="des-cell-stack">
+                                      <strong style={{ fontSize: '12.5px', color: hasMissingName ? '#dc2626' : '#0C2146', lineHeight: 1.25 }}>
+                                        {hasMissingName ? 'Nombre faltante' : fullName}
+                                      </strong>
+                                      <div className="des-inline-meta">
+                                        <select
+                                          className={`des-doc-select ${isTi ? 'is-ti' : ''}`}
+                                          value={tipoUpper}
+                                          onChange={(e) => handleUpdateExcelRowField(row.id_temp, 'aprendiz_doc_tipo', e.target.value)}
+                                          title="Puede cambiar entre TI (Menor de Edad) y CC/PPT (Mayor de Edad)"
+                                        >
+                                          <option value="CC">CC</option>
+                                          <option value="TI">TI (Menor)</option>
+                                          <option value="PPT">PPT</option>
+                                          <option value="CE">CE</option>
+                                        </select>
+                                        {hasMissingDoc ? (
+                                          <span style={{ color: '#dc2626', fontSize: '10.5px', background: '#fee2e2', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>
+                                            Falta Doc
+                                          </span>
+                                        ) : (
+                                          <span style={{ fontWeight: 700, fontSize: '11.5px', color: '#0F172A', fontVariantNumeric: 'tabular-nums' }}>
+                                            {numDoc}
+                                          </span>
+                                        )}
+                                        {row.ficha && (
+                                          <span className="des-ficha-pill">Ficha {row.ficha}</span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </td>
+
+                                  {/* Columna 3: Correo Sofía + Programa / Causal */}
+                                  <td>
+                                    <div className="des-cell-stack">
+                                      {hasMissingEmail ? (
+                                        <span style={{ color: '#b45309', fontSize: '10.5px', background: '#fef3c7', padding: '2px 6px', borderRadius: '5px', fontWeight: 700, width: 'fit-content' }}>
+                                          Sin correo Sofía
+                                        </span>
+                                      ) : (
+                                        <span className="des-email-pill">{correoSofia}</span>
+                                      )}
+                                      <span className="des-programa-txt" title={`${row.programa || ''} · ${row.causal_desercion || 'DESERCIÓN'}`}>
+                                        <strong style={{ color: '#334155' }}>{row.programa || 'Sin programa'}</strong>
+                                        {' · '}
+                                        {row.causal_desercion || 'DESERCIÓN'}
+                                      </span>
+                                    </div>
+                                  </td>
+
+                                  {/* Columna 4: Acudiente (plegado limpio para CC sin acudiente) */}
+                                  <td className={`des-acudiente-cell ${isTi ? 'is-ti' : ''}`}>
+                                    {isAcudienteOpen ? (
+                                      <div className="des-acudiente-box">
+                                        <input
+                                          type="text"
+                                          className="des-acudiente-input"
+                                          value={row.acudiente_nombre || ''}
+                                          onChange={(e) => handleUpdateExcelRowField(row.id_temp, 'acudiente_nombre', e.target.value)}
+                                          placeholder="Nombre del Acudiente..."
+                                        />
+                                        <input
+                                          type="email"
+                                          className={`des-acudiente-input ${row.acudiente_correo ? 'has-email' : (isTi ? 'needs-email' : '')}`}
+                                          value={row.acudiente_correo || ''}
+                                          onChange={(e) => handleUpdateExcelRowField(row.id_temp, 'acudiente_correo', e.target.value)}
+                                          placeholder="Correo Acudiente (CC)..."
+                                        />
+                                        {isTi && !row.acudiente_correo && (
+                                          <span style={{ fontSize: '10px', color: '#b45309', fontWeight: 700 }}>
+                                            Menor T.I.: ingrese correo acudiente
+                                          </span>
+                                        )}
+                                        {row.acudiente_correo && (
+                                          <span style={{ fontSize: '10px', color: '#003893', fontWeight: 700 }}>
+                                            ✓ Copia CC activa
+                                          </span>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="des-acudiente-toggle"
+                                        onClick={() => setExpandedAcudienteRows(prev => ({ ...prev, [row.id_temp]: true }))}
+                                      >
+                                        + Agregar acudiente
+                                      </button>
+                                    )}
+                                  </td>
+
+                                  {/* Columna 5 (solo resolucion): Resolución y Fecha */}
+                                  {activeTab === 'resolucion' && (
+                                    <td style={{ background: '#F0F5FF', borderRight: '1px dashed #93C5FD' }}>
+                                      <div className="des-cell-stack">
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                          <span style={{ fontSize: '10px', fontWeight: '800', color: '#0C2146', whiteSpace: 'nowrap' }}>68-</span>
+                                          <input
+                                            type="text"
+                                            value={row.resolucion || ''}
+                                            onChange={(e) => handleUpdateExcelRowField(row.id_temp, 'resolucion', e.target.value)}
+                                            placeholder={comiteDefaults.resolucion || 'Ej. 03875'}
+                                            style={{
+                                              width: '100%',
+                                              padding: '4px 6px',
+                                              fontSize: '11px',
+                                              fontWeight: '700',
+                                              borderRadius: '5px',
+                                              border: (row.resolucion || comiteDefaults.resolucion) ? '1.5px solid #1D4ED8' : '1.5px solid #f59e0b',
+                                              background: '#fff',
+                                              color: '#0C2146',
+                                              boxSizing: 'border-box'
+                                            }}
+                                          />
+                                        </div>
+                                        <input
+                                          type="text"
+                                          value={row.fecha_resolucion || ''}
+                                          onChange={(e) => handleUpdateExcelRowField(row.id_temp, 'fecha_resolucion', e.target.value)}
+                                          placeholder={comiteDefaults.fecha_resolucion || 'Fecha resolución...'}
+                                          style={{
+                                            width: '100%',
+                                            padding: '4px 6px',
+                                            fontSize: '10.5px',
+                                            fontWeight: '600',
+                                            borderRadius: '5px',
+                                            border: (row.fecha_resolucion || comiteDefaults.fecha_resolucion) ? '1.5px solid #1D4ED8' : '1.5px solid #f59e0b',
+                                            background: '#fff',
+                                            color: '#1e293b',
+                                            boxSizing: 'border-box'
+                                          }}
+                                        />
+                                        <div style={{ fontSize: '9.5px', color: '#0C2146', fontWeight: 700, lineHeight: 1.2 }}>
+                                          No. 68-{(row.resolucion || comiteDefaults.resolucion) || '___'} · {(row.fecha_resolucion || comiteDefaults.fecha_resolucion) || '___'}
+                                        </div>
+                                      </div>
+                                    </td>
+                                  )}
+
+                                  {/* Columna final: Anexo y Ver Carta siempre visibles */}
+                                  <td>
+                                    <div className="des-actions-cell">
+                                      <label style={{ cursor: 'pointer', display: 'block' }}>
+                                        <input
+                                          type="file"
+                                          accept=".pdf,.doc,.docx"
+                                          onChange={(e) => handleRowAttachmentUpload(row.id_temp, e.target.files[0])}
+                                          style={{ display: 'none' }}
+                                        />
+                                        <span
+                                          className="des-attach-btn"
+                                          style={{
+                                            width: '100%',
+                                            background: rowAttachments[row.id_temp] ? '#DBEAFE' : (activeTab === 'resolucion' ? '#fffbeb' : '#f1f5f9'),
+                                            color: rowAttachments[row.id_temp] ? '#003893' : (activeTab === 'resolucion' ? '#b45309' : '#334155'),
+                                            border: `1px solid ${rowAttachments[row.id_temp] ? '#93C5FD' : (activeTab === 'resolucion' ? '#fcd34d' : '#cbd5e1')}`
+                                          }}
+                                        >
+                                          {uploadingAttachmentId === row.id_temp
+                                            ? 'Subiendo...'
+                                            : rowAttachments[row.id_temp]
+                                              ? `✓ ${fixMojibakeText(rowAttachments[row.id_temp].name)}`
+                                              : (activeTab === 'resolucion' ? '+ Adjuntar PDF' : '+ Adjuntar Anexo')}
+                                        </span>
+                                      </label>
+                                      {rowAttachments[row.id_temp] && (
+                                        <a
+                                          href={`/api/deserciones/anexo-file?path=${encodeURIComponent(rowAttachments[row.id_temp].path)}`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          style={{ fontSize: '10px', color: '#003893', fontWeight: 700, textAlign: 'center', textDecoration: 'underline' }}
+                                        >
+                                          Abrir PDF {rowAttachments[row.id_temp].sizeBytes ? `(${Math.max(1, Math.round(rowAttachments[row.id_temp].sizeBytes / 1024))} KB)` : ''}
+                                        </a>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="des-preview-btn"
+                                        onClick={() => handleOpenPreview(row)}
+                                      >
+                                        <Eye size={13} /> Ver Carta
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                            {filteredExcelRows.length === 0 && (
+                              <tr>
+                                <td colSpan={totalCols} style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontWeight: '600' }}>
+                                  No hay aprendices que coincidan con el filtro seleccionado ({excelDocTypeFilter}).
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  );
+                })()
+              )}
+            </div>
+
+        </div>
       )}
 
       {/* PESTAÑA 3: HISTÓRICO Y CARGUE A ONBASE (CON CONSOLA EN VIVO) */}
       {activeTab === 'historico' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           
+          {/* Tarjeta en Histórico para Almacenar, Guardar y Aplicar Correos en Copia (CC) en OnBase */}
+          <div style={{ background: '#fff', border: '1.5px solid #93C5FD', borderRadius: '12px', padding: '16px 24px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Mail size={22} color="#003893" />
+                <div>
+                  <h3 style={{ margin: 0, color: '#0f172a', fontSize: '15.5px', fontWeight: '800' }}>
+                    Almacenar y Guardar Correos Electrónicos que se deben Copiar (CC en OnBase)
+                  </h3>
+                  <p style={{ margin: '2px 0 0 0', color: '#475569', fontSize: '12.5px' }}>
+                    Agregue y guarde los correos que deben ir en copia (CC). Al presionar <strong>"💾 Guardar y Aplicar Correos CC"</strong> quedan almacenados en el servidor y se actualizan en las notificaciones pendientes.
+                  </p>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  placeholder="👤 Nombre Destinatario CC (opcional)"
+                  value={newCcName}
+                  onChange={(e) => setNewCcName(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddCcEmail(); } }}
+                  style={{ padding: '8px 10px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '12px', width: '210px' }}
+                />
+                <input
+                  type="text"
+                  placeholder="📧 Correo(s) a copiar (ej. instructor@sena.edu.co)"
+                  value={newCcEmail}
+                  onChange={(e) => setNewCcEmail(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddCcEmail(); } }}
+                  style={{ padding: '8px 10px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '12px', width: '250px' }}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCcEmail}
+                  style={{ background: '#0C2146', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: '7px', fontWeight: '700', fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                >
+                  <Plus size={14} /> + Agregar Correo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExplicitSaveCcConfiguration(true)}
+                  disabled={savingCcConfig}
+                  style={{ background: '#003893', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '7px', fontWeight: '800', fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', boxShadow: '0 2px 6px rgba(0, 56, 147,0.25)' }}
+                >
+                  <CheckCircle2 size={15} /> {savingCcConfig ? 'Guardando...' : '💾 Guardar y Aplicar Correos CC'}
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', paddingTop: '6px', borderTop: '1px dashed #e2e8f0' }}>
+              <span style={{ fontSize: '11.5px', fontWeight: '800', color: '#0C2146' }}>⚡ Correos Almacenados (Clic para activar/desactivar copia):</span>
+              {(() => {
+                const allStoredContacts = [...frequentCimiContacts];
+                for (const item of [...savedCcDirectory, ...ccEmails]) {
+                  if (!item || !item.email) continue;
+                  const emLow = String(item.email).trim().toLowerCase();
+                  if (!allStoredContacts.some(c => String(c.email).trim().toLowerCase() === emLow)) {
+                    allStoredContacts.push({
+                      name: item.name || emLow.split('@')[0],
+                      email: emLow
+                    });
+                  }
+                }
+                return allStoredContacts.map(c => {
+                  const isChecked = ccEmails.some(item => String(item.email || '').toLowerCase() === String(c.email || '').toLowerCase());
+                  const isDefaultOfficial = frequentCimiContacts.some(f => f.email.toLowerCase() === c.email.toLowerCase());
+                  return (
+                    <div
+                      key={c.email}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        background: isChecked ? '#DBEAFE' : '#f8fafc',
+                        border: `1.5px solid ${isChecked ? '#2563EB' : '#cbd5e1'}`,
+                        fontSize: '11.5px'
+                      }}
+                    >
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontWeight: isChecked ? '800' : '600', color: isChecked ? '#0C2146' : '#475569' }}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => handleToggleQuickCc(c)}
+                          style={{ accentColor: '#003893', cursor: 'pointer' }}
+                        />
+                        <span>{c.name} ({c.email})</span>
+                      </label>
+                      {!isDefaultOfficial && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteFromCcDirectory(c.email)}
+                          title="Eliminar correo almacenado"
+                          style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0 2px', fontWeight: '800' }}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+
           {/* Tarjeta de Gestión de Credenciales de OnBase Web */}
           <div style={{ background: '#fff', border: '1px solid #cbd5e1', borderRadius: '12px', padding: '18px 24px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <ShieldCheck size={28} color="#00324d" />
+              <ShieldCheck size={28} color="#0C2146" />
               <div>
                 <h3 style={{ margin: 0, color: '#0f172a', fontSize: '16px', fontWeight: '700' }}>
                   Credenciales de Autenticación OnBase Web
@@ -3426,7 +4175,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                 onClick={handleSaveOnbaseCredentials}
                 disabled={savingCredentials}
                 style={{
-                  background: '#00324d',
+                  background: '#0C2146',
                   color: '#fff',
                   border: 'none',
                   padding: '9px 18px',
@@ -3452,7 +4201,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
               <div>
                 <h2 style={{ margin: 0, color: '#0f172a', fontSize: '20px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <Monitor size={24} color="#00324d" />
+                  <Monitor size={24} color="#0C2146" />
                   Consola OnBase Web (En Vivo y en Directo)
                 </h2>
                 <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '14px' }}>
@@ -3460,11 +4209,37 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                 </p>
               </div>
 
-              {/* Selector de Usuario OnBase por Defecto */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#f8fafc', padding: '8px 16px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+              {/* Selector de Usuario OnBase por Defecto (Elkin vs Tatiana) */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: '#f8fafc', padding: '8px 14px', borderRadius: '10px', border: '1px solid #e2e8f0', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  {(onbaseUsers.length > 0 ? onbaseUsers : defaultOnbaseUserOptions)
+                    .filter(u => u.username === 'EDHERNANDEZM' || u.username === 'TVILLAMIZARJ')
+                    .map((u) => {
+                      const isSelected = String(selectedOnbaseUser || '').toUpperCase() === String(u.username || '').toUpperCase();
+                      return (
+                        <button
+                          key={u.username}
+                          type="button"
+                          onClick={() => handleSelectOnbaseUser(u.username)}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '7px',
+                            border: isSelected ? '2px solid #003893' : '1px solid #cbd5e1',
+                            background: isSelected ? '#0C2146' : '#fff',
+                            color: isSelected ? '#fff' : '#334155',
+                            fontSize: '12px',
+                            fontWeight: '700',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          👤 {u.person_name || u.username} ({u.username}) {isSelected ? '✓' : ''}
+                        </button>
+                      );
+                    })}
+                </div>
                 <div>
-                  <div style={{ fontSize: '11px', fontWeight: '700', color: '#475569', textTransform: 'uppercase' }}>
-                    Usuario OnBase Sesión (Por Defecto)
+                  <div style={{ fontSize: '10.5px', fontWeight: '700', color: '#475569', textTransform: 'uppercase' }}>
+                    Usuario OnBase Sesión
                   </div>
                   <select 
                     value={selectedOnbaseUser}
@@ -3472,35 +4247,35 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     style={{
                       border: 'none',
                       background: 'transparent',
-                      fontSize: '13px',
+                      fontSize: '12.5px',
                       fontWeight: '700',
-                      color: '#00324d',
+                      color: '#0C2146',
                       cursor: 'pointer',
                       outline: 'none',
-                      maxWidth: '320px'
+                      maxWidth: '300px'
                     }}
                   >
-                    {onbaseUsers.map((u, i) => (
+                    {(onbaseUsers.length > 0 ? onbaseUsers : defaultOnbaseUserOptions).map((u, i) => (
                       <option key={u.id || u.username || i} value={u.username || u.full_name}>
                         {u.full_name}
                       </option>
                     ))}
                   </select>
                 </div>
-                <span style={{ fontSize: '11px', background: '#dcfce7', color: '#15803d', padding: '3px 8px', borderRadius: '6px', fontWeight: '600' }}>
-                  ✓ Guardado por defecto
+                <span style={{ fontSize: '11px', background: '#DBEAFE', color: '#003893', padding: '3px 8px', borderRadius: '6px', fontWeight: '600' }}>
+                  ✓ {getOnbaseUserBadgeLabel(selectedOnbaseUser)}
                 </span>
               </div>
             </div>
 
             {/* Grid 2 Columnas: Monitor Vivo vs Flujo de Pasos */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '20px' }}>
+            <div className="des-hist-two-col">
               
               {/* Columna Izquierda: Monitor Consola OnBase Web */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <h3 style={{ margin: 0, fontSize: '15px', color: '#0f172a', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Activity size={16} color="#39a900" /> Pantalla en Vivo de OnBase Web
+                    <Activity size={16} color="#003893" /> Pantalla en Vivo de OnBase Web
                   </h3>
                   {liveFrame && (
                     <button 
@@ -3527,7 +4302,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     disabled={automationLoading}
                     style={{
                       flex: 1,
-                      background: 'linear-gradient(135deg, #00324d 0%, #39a900 100%)',
+                      background: 'linear-gradient(135deg, #0C2146 0%, #003893 100%)',
                       color: '#fff',
                       border: 'none',
                       padding: '12px',
@@ -3544,7 +4319,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     title="Ejecuta la automatización completa: abre OnBase, diligencia destinatario, asuntos, texto, adjunta resolución, copias CC y presiona Enviar"
                   >
                     <Play size={18} />
-                    {automationLoading ? 'Ejecutando en OnBase Web...' : `Ejecutar Cargue Automático Completo (Pasos 1 a 4)`}
+                    {automationLoading ? `Ejecutando (${getOnbaseUserBadgeLabel(selectedOnbaseUser)})...` : `Enviar con ${getOnbaseUserBadgeLabel(selectedOnbaseUser)} (Pasos 1 a 4)`}
                   </button>
 
                   <button 
@@ -3552,7 +4327,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     disabled={automationLoading}
                     style={{
                       background: '#f8fafc',
-                      color: '#00324d',
+                      color: '#0C2146',
                       border: '1px solid #cbd5e1',
                       padding: '12px 14px',
                       borderRadius: '8px',
@@ -3584,7 +4359,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '16px' }}>
                   <h3 style={{ margin: '0 0 14px 0', fontSize: '15px', color: '#0f172a', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <ShieldCheck size={18} color="#00324d" />
+                    <ShieldCheck size={18} color="#0C2146" />
                     Flujo de Automatización (Programado hasta Paso 3)
                   </h3>
 
@@ -3597,14 +4372,14 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                         <div key={step.id} style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
                           <div style={{
                             width: '28px', height: '28px', borderRadius: '50%',
-                            background: isDone ? '#39a900' : isCurrent ? '#00324d' : '#cbd5e1',
+                            background: isDone ? '#003893' : isCurrent ? '#0C2146' : '#cbd5e1',
                             color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center',
                             flexShrink: 0, fontWeight: '700', fontSize: '12px'
                           }}>
                             {isDone ? <CheckCircle size={16} /> : isCurrent ? <RefreshCw size={14} className="spin" /> : step.id}
                           </div>
                           <div>
-                            <strong style={{ fontSize: '13px', color: isDone ? '#15803d' : isCurrent ? '#00324d' : '#475569', display: 'block' }}>
+                            <strong style={{ fontSize: '13px', color: isDone ? '#003893' : isCurrent ? '#0C2146' : '#475569', display: 'block' }}>
                               {step.label}
                             </strong>
                             <span style={{ fontSize: '11px', color: '#64748b' }}>{step.desc}</span>
@@ -3629,7 +4404,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                 </div>
 
                 {/* Consola de Logs en Tiempo Real */}
-                <div style={{ background: '#0f172a', borderRadius: '10px', padding: '12px', color: '#22c55e', fontFamily: 'monospace', fontSize: '11px', height: '170px', overflowY: 'auto' }}>
+                <div style={{ background: '#0f172a', borderRadius: '10px', padding: '12px', color: '#2563EB', fontFamily: 'monospace', fontSize: '11px', height: '170px', overflowY: 'auto' }}>
                   <div style={{ color: '#94a3b8', borderBottom: '1px solid #334155', paddingBottom: '4px', marginBottom: '8px', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <Terminal size={14} /> Registro Robot Independiente Deserciones
@@ -3655,7 +4430,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
 
           {/* Panel de Extracción de Radicados desde Correo (leparadam@sena.edu.co -> Producidas) y Exportación Excel por Carga Masiva */}
           <div style={{
-            background: 'linear-gradient(135deg, #00324d 0%, #0f172a 100%)',
+            background: 'linear-gradient(135deg, #0C2146 0%, #0f172a 100%)',
             borderRadius: '14px',
             padding: '20px 24px',
             marginBottom: '22px',
@@ -3666,7 +4441,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
               <div style={{ flex: '1 1 380px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-                  <Mail size={22} color="#4ade80" />
+                  <Mail size={22} color="#60A5FA" />
                   <h3 style={{ margin: 0, fontSize: '17px', fontWeight: '800', color: '#fff' }}>
                     Descarga de Radicados y Fechas de Notificación (Buzón leparadam@sena.edu.co — Carpeta "Producidas")
                   </h3>
@@ -3710,9 +4485,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                 <button
                   onClick={() => setShowEmailSyncModal(true)}
                   style={{
-                    background: 'linear-gradient(135deg, #39a900 0%, #15803d 100%)',
+                    background: 'linear-gradient(135deg, #003893 0%, #003893 100%)',
                     color: '#fff',
-                    border: '1px solid #86efac',
+                    border: '1px solid #93C5FD',
                     padding: '11px 18px',
                     borderRadius: '10px',
                     fontWeight: '800',
@@ -3721,7 +4496,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     display: 'flex',
                     alignItems: 'center',
                     gap: '8px',
-                    boxShadow: '0 4px 12px rgba(57,169,0,0.35)',
+                    boxShadow: '0 4px 12px rgba(0, 56, 147,0.35)',
                     marginTop: '16px'
                   }}
                 >
@@ -3823,7 +4598,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     fontWeight: '700',
                     fontSize: '12px',
                     cursor: 'pointer',
-                    background: statusFilter === 'Pendiente' ? '#00324d' : 'transparent',
+                    background: statusFilter === 'Pendiente' ? '#0C2146' : 'transparent',
                     color: statusFilter === 'Pendiente' ? '#ffffff' : '#475569',
                     display: 'flex',
                     alignItems: 'center',
@@ -3843,7 +4618,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     fontWeight: '700',
                     fontSize: '12px',
                     cursor: 'pointer',
-                    background: statusFilter === 'Cargado' ? '#15803d' : 'transparent',
+                    background: statusFilter === 'Cargado' ? '#003893' : 'transparent',
                     color: statusFilter === 'Cargado' ? '#ffffff' : '#475569',
                     display: 'flex',
                     alignItems: 'center',
@@ -3934,8 +4709,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                   style={{
                     padding: '6px 12px',
                     borderRadius: '8px',
-                    border: historicoDocTypeFilter === 'Todos' ? '1.5px solid #00324d' : '1px solid #cbd5e1',
-                    background: historicoDocTypeFilter === 'Todos' ? '#00324d' : '#fff',
+                    border: historicoDocTypeFilter === 'Todos' ? '1.5px solid #0C2146' : '1px solid #cbd5e1',
+                    background: historicoDocTypeFilter === 'Todos' ? '#0C2146' : '#fff',
                     color: historicoDocTypeFilter === 'Todos' ? '#fff' : '#475569',
                     fontSize: '12px',
                     fontWeight: '700',
@@ -3950,9 +4725,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                   style={{
                     padding: '6px 12px',
                     borderRadius: '8px',
-                    border: historicoDocTypeFilter === 'TI' ? '1.5px solid #6d28d9' : '1px solid #d8b4fe',
-                    background: historicoDocTypeFilter === 'TI' ? '#6d28d9' : '#f5f3ff',
-                    color: historicoDocTypeFilter === 'TI' ? '#fff' : '#5b21b6',
+                    border: historicoDocTypeFilter === 'TI' ? '1.5px solid #0C2146' : '1px solid #BFDBFE',
+                    background: historicoDocTypeFilter === 'TI' ? '#0C2146' : '#EFF6FF',
+                    color: historicoDocTypeFilter === 'TI' ? '#fff' : '#003893',
                     fontSize: '12px',
                     fontWeight: '800',
                     cursor: 'pointer',
@@ -4009,9 +4784,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                       setHistoricoDocTypeFilter('TI');
                     }}
                     style={{
-                      background: '#ede9fe',
-                      color: '#5b21b6',
-                      border: '1px solid #c4b5fd',
+                      background: '#DBEAFE',
+                      color: '#003893',
+                      border: '1px solid #93C5FD',
                       padding: '6px 10px',
                       borderRadius: '7px',
                       fontSize: '11.5px',
@@ -4036,7 +4811,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                         handleStartOnBaseLiveSession(selectedIds, null);
                       }}
                       style={{
-                        background: 'linear-gradient(135deg, #00324d 0%, #39a900 100%)',
+                        background: 'linear-gradient(135deg, #0C2146 0%, #003893 100%)',
                         color: '#ffffff',
                         border: 'none',
                         padding: '9px 14px',
@@ -4051,15 +4826,15 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                       }}
                       title="Cargar los casos seleccionados automáticamente en OnBase Web"
                     >
-                      <Play size={14} /> Cargar ({selectedCount}) a OnBase
+                      <Play size={14} /> Cargar ({selectedCount}) a OnBase · {getOnbaseUserBadgeLabel(selectedOnbaseUser)}
                     </button>
 
                     <button 
                       onClick={() => handleMarcarCargados()}
                       style={{
-                        background: '#dcfce7',
-                        color: '#15803d',
-                        border: '1px solid #86efac',
+                        background: '#DBEAFE',
+                        color: '#003893',
+                        border: '1px solid #93C5FD',
                         padding: '9px 14px',
                         borderRadius: '8px',
                         fontWeight: '700',
@@ -4146,9 +4921,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     onClick={() => handleVincularHistorias()}
                     disabled={linkingHistorias}
                     style={{
-                      background: '#f0fdf4',
-                      color: '#166534',
-                      border: '1px solid #86efac',
+                      background: '#F0F5FF',
+                      color: '#0C2146',
+                      border: '1px solid #93C5FD',
                       padding: '9px 14px',
                       borderRadius: '8px',
                       fontWeight: '700',
@@ -4194,7 +4969,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
               </div>
             ) : filteredHistorico.length === 0 ? (
               <div style={{ padding: '50px 20px', textAlign: 'center', color: '#64748b', background: '#f8fafc', borderRadius: '10px', border: '1px dashed #cbd5e1' }}>
-                <CheckCircle2 size={36} color="#22c55e" style={{ margin: '0 auto 10px', display: 'block' }} />
+                <CheckCircle2 size={36} color="#2563EB" style={{ margin: '0 auto 10px', display: 'block' }} />
                 <p style={{ margin: 0, fontWeight: '700', fontSize: '15px', color: '#0f172a' }}>
                   {statusFilter === 'Pendiente' 
                     ? '¡No hay casos pendientes en este momento!' 
@@ -4227,7 +5002,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                 )}
               </div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
+              <div className="des-table-wrap">
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
                   <thead>
                     <tr style={{ background: '#f1f5f9', textTransform: 'uppercase', fontSize: '11px', color: '#475569' }}>
@@ -4269,7 +5044,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                       }
 
                       return (
-                        <tr key={caso.id} style={{ borderBottom: '1px solid #e2e8f0', background: selectedHistoricoRows[caso.id] ? '#f0fdf4' : 'transparent' }}>
+                        <tr key={caso.id} style={{ borderBottom: '1px solid #e2e8f0', background: selectedHistoricoRows[caso.id] ? '#F0F5FF' : 'transparent' }}>
                           <td style={{ padding: '12px', textAlign: 'center' }}>
                             <input 
                               type="checkbox"
@@ -4293,8 +5068,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                               borderRadius: '12px',
                               fontSize: '11px',
                               fontWeight: '700',
-                              background: caso.etapa === 'CITACION_COMITE' ? '#e0f2fe' : caso.etapa === 'NOTIFICACION_APRENDIZ' ? '#dcfce7' : '#fef3c7',
-                              color: caso.etapa === 'CITACION_COMITE' ? '#0369a1' : caso.etapa === 'NOTIFICACION_APRENDIZ' ? '#15803d' : '#b45309'
+                              background: caso.etapa === 'CITACION_COMITE' ? '#e0f2fe' : caso.etapa === 'NOTIFICACION_APRENDIZ' ? '#DBEAFE' : '#fef3c7',
+                              color: caso.etapa === 'CITACION_COMITE' ? '#0369a1' : caso.etapa === 'NOTIFICACION_APRENDIZ' ? '#003893' : '#b45309'
                             }}>
                               {caso.etapa === 'CITACION_COMITE' ? 'Citación Comité' : caso.etapa === 'NOTIFICACION_APRENDIZ' ? 'Notificación Aprendiz' : 'Notif. Resolución'}
                             </span>
@@ -4304,7 +5079,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                             <span style={{
                               fontSize: '11px',
                               fontWeight: '700',
-                              color: String(caso.aprendiz_doc_tipo || '').toUpperCase() === 'TI' ? '#6d28d9' : '#64748b',
+                              color: String(caso.aprendiz_doc_tipo || '').toUpperCase() === 'TI' ? '#0C2146' : '#64748b',
                               background: String(caso.aprendiz_doc_tipo || '').toUpperCase() === 'TI' ? '#f3e8ff' : 'transparent',
                               padding: String(caso.aprendiz_doc_tipo || '').toUpperCase() === 'TI' ? '1px 6px' : '0',
                               borderRadius: '4px'
@@ -4319,13 +5094,13 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                               {/* Botón y Editor Rápido de Acudiente Independiente por Aprendiz */}
                               {editingAcudienteCasoId === caso.id ? (
-                                <div style={{ background: '#f5f3ff', border: '1.5px solid #8b5cf6', borderRadius: '8px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                                  <div style={{ fontSize: '11px', fontWeight: '800', color: '#5b21b6', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <div style={{ background: '#EFF6FF', border: '1.5px solid #8b5cf6', borderRadius: '8px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                                  <div style={{ fontSize: '11px', fontWeight: '800', color: '#003893', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                     <span>👨‍👩‍👦 Acudiente de este Aprendiz</span>
                                     <select
                                       value={editAcudienteDocTipo}
                                       onChange={(e) => setEditAcudienteDocTipo(e.target.value)}
-                                      style={{ fontSize: '10px', padding: '2px 4px', borderRadius: '4px', border: '1px solid #c4b5fd', fontWeight: '700', color: '#5b21b6' }}
+                                      style={{ fontSize: '10px', padding: '2px 4px', borderRadius: '4px', border: '1px solid #93C5FD', fontWeight: '700', color: '#003893' }}
                                     >
                                       <option value="TI">👦 TI (Menor)</option>
                                       <option value="CC">🧑 CC (Mayor)</option>
@@ -4337,14 +5112,14 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                                     value={editAcudienteNombre}
                                     onChange={(e) => setEditAcudienteNombre(e.target.value)}
                                     placeholder="Nombre del Acudiente / Padre..."
-                                    style={{ width: '100%', padding: '4px 7px', fontSize: '11px', borderRadius: '5px', border: '1px solid #c4b5fd', boxSizing: 'border-box' }}
+                                    style={{ width: '100%', padding: '4px 7px', fontSize: '11px', borderRadius: '5px', border: '1px solid #93C5FD', boxSizing: 'border-box' }}
                                   />
                                   <input
                                     type="email"
                                     value={editAcudienteCorreo}
                                     onChange={(e) => setEditAcudienteCorreo(e.target.value)}
                                     placeholder="Correo del Acudiente (ej. acudiente@gmail.com)"
-                                    style={{ width: '100%', padding: '4px 7px', fontSize: '11px', borderRadius: '5px', border: '1px solid #c4b5fd', boxSizing: 'border-box' }}
+                                    style={{ width: '100%', padding: '4px 7px', fontSize: '11px', borderRadius: '5px', border: '1px solid #93C5FD', boxSizing: 'border-box' }}
                                   />
                                   <div style={{ display: 'flex', gap: '5px', justifyContent: 'flex-end', marginTop: '2px' }}>
                                     <button
@@ -4358,7 +5133,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                                       type="button"
                                       disabled={savingAcudienteId === caso.id}
                                       onClick={() => handleSaveCasoAcudiente(caso.id)}
-                                      style={{ background: '#6d28d9', color: '#fff', border: 'none', padding: '3px 10px', borderRadius: '5px', fontSize: '10px', fontWeight: '700', cursor: 'pointer' }}
+                                      style={{ background: '#0C2146', color: '#fff', border: 'none', padding: '3px 10px', borderRadius: '5px', fontSize: '10px', fontWeight: '700', cursor: 'pointer' }}
                                     >
                                       {savingAcudienteId === caso.id ? 'Guardando...' : '💾 Guardar Acudiente'}
                                     </button>
@@ -4376,8 +5151,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                                   }}
                                   style={{
                                     background: (caso.acudiente_correo || (Array.isArray(parsedCc) && parsedCc.some(c => c?.is_acudiente))) ? '#f3e8ff' : '#f8fafc',
-                                    color: '#6d28d9',
-                                    border: '1px dashed #c4b5fd',
+                                    color: '#0C2146',
+                                    border: '1px dashed #93C5FD',
                                     padding: '4px 8px',
                                     borderRadius: '6px',
                                     fontSize: '10.5px',
@@ -4404,15 +5179,15 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                                   {parsedCc.map((cc, i) => (
                                     <div key={i} style={{
                                       fontSize: '11px',
-                                      background: cc.is_acudiente ? '#f5f3ff' : '#f8fafc',
-                                      border: `1px solid ${cc.is_acudiente ? '#c4b5fd' : '#e2e8f0'}`,
+                                      background: cc.is_acudiente ? '#EFF6FF' : '#f8fafc',
+                                      border: `1px solid ${cc.is_acudiente ? '#93C5FD' : '#e2e8f0'}`,
                                       padding: '4px 8px',
                                       borderRadius: '6px'
                                     }}>
-                                      <div style={{ fontWeight: '700', color: cc.is_acudiente ? '#5b21b6' : '#0f172a' }}>
+                                      <div style={{ fontWeight: '700', color: cc.is_acudiente ? '#003893' : '#0f172a' }}>
                                         {cc.is_acudiente ? '👨‍👩‍👦 ' : '👤 '}{cc.name || 'Destinatario CC'}
                                       </div>
-                                      <div style={{ color: cc.is_acudiente ? '#6d28d9' : '#0284c7', fontSize: '10px', fontWeight: cc.is_acudiente ? '700' : '400' }}>
+                                      <div style={{ color: cc.is_acudiente ? '#0C2146' : '#0284c7', fontSize: '10px', fontWeight: cc.is_acudiente ? '700' : '400' }}>
                                         📧 {cc.email}
                                       </div>
                                     </div>
@@ -4426,7 +5201,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                               <button
                                 onClick={() => {
                                   setPreviewItem(caso);
-                                  setPreviewText(caso.texto_combinado || caso.texto_inicial || '');
+                                  const headerDesc = caso.descripcion_asunto ? `Descripción del Asunto (OnBase):\n${caso.descripcion_asunto}\n${'─'.repeat(60)}\n\n` : '';
+                                  setPreviewText(headerDesc + (caso.texto_combinado || caso.texto_inicial || ''));
                                   setShowPreviewModal(true);
                                 }}
                                 style={{
@@ -4448,11 +5224,11 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                               </button>
                               {caso.etapa !== 'CITACION_COMITE' && caso.comunicacion_pdf_path && (
                                 <a
-                                  href={`/${caso.comunicacion_pdf_path.replace(/\\/g, '/')}`}
+                                  href={`/api/deserciones/anexo-file?path=${encodeURIComponent(caso.comunicacion_pdf_path)}`}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   style={{
-                                    color: '#39a900',
+                                    color: '#003893',
                                     fontWeight: '700',
                                     fontSize: '11px',
                                     textDecoration: 'none'
@@ -4463,32 +5239,121 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                               )}
                             </div>
                           </td>
-                          <td style={{ padding: '12px', textAlign: 'center' }}>
+                          <td style={{ padding: '12px', textAlign: 'center', minWidth: '210px' }}>
                             {caso.etapa === 'CITACION_COMITE' ? (
                               <span style={{ color: '#64748b', fontSize: '11px', fontWeight: '600' }}>No aplica (Citación)</span>
-                            ) : caso.anexo_path ? (
-                              <a
-                                href={`/${caso.anexo_path.replace(/\\/g, '/')}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                style={{
-                                  background: '#f0fdf4',
-                                  color: '#166534',
-                                  border: '1px solid #bbf7d0',
-                                  padding: '4px 8px',
-                                  borderRadius: '6px',
-                                  fontSize: '11px',
-                                  fontWeight: '700',
-                                  textDecoration: 'none',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px'
-                                }}
-                              >
-                                <Paperclip size={12} /> Ver Resol. PDF
-                              </a>
                             ) : (
-                              <span style={{ color: '#94a3b8', fontSize: '11px' }}>Sin anexo</span>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'center' }}>
+                                {/* Información de Resolución y Fecha en el Asunto de este caso */}
+                                {caso.etapa === 'NOTIFICACION_RESOLUCION' && (
+                                  editingResolucionCasoId === caso.id ? (
+                                    <div style={{ background: '#F0F5FF', border: '1.5px solid #1D4ED8', borderRadius: '8px', padding: '7px', display: 'flex', flexDirection: 'column', gap: '4px', width: '100%' }}>
+                                      <div style={{ fontSize: '10.5px', fontWeight: '800', color: '#0C2146' }}>📜 Editar No. y Fecha Resolución</div>
+                                      <input
+                                        type="text"
+                                        value={editResolucionNum}
+                                        onChange={(e) => setEditResolucionNum(e.target.value)}
+                                        placeholder="No. Resolución (ej. 03875)"
+                                        style={{ width: '100%', padding: '3px 6px', fontSize: '11px', borderRadius: '4px', border: '1px solid #93C5FD', boxSizing: 'border-box' }}
+                                      />
+                                      <input
+                                        type="text"
+                                        value={editResolucionFecha}
+                                        onChange={(e) => setEditResolucionFecha(e.target.value)}
+                                        placeholder="Fecha (ej. 20 de noviembre de 2026)"
+                                        style={{ width: '100%', padding: '3px 6px', fontSize: '11px', borderRadius: '4px', border: '1px solid #93C5FD', boxSizing: 'border-box' }}
+                                      />
+                                      <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end' }}>
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingResolucionCasoId(null)}
+                                          style={{ background: '#fff', color: '#64748b', border: '1px solid #cbd5e1', padding: '2px 6px', borderRadius: '4px', fontSize: '10px', fontWeight: '700', cursor: 'pointer' }}
+                                        >
+                                          Cancelar
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={savingResolucionId === caso.id}
+                                          onClick={() => handleSaveCasoResolucion(caso.id)}
+                                          style={{ background: '#003893', color: '#fff', border: 'none', padding: '2px 8px', borderRadius: '4px', fontSize: '10px', fontWeight: '700', cursor: 'pointer' }}
+                                        >
+                                          {savingResolucionId === caso.id ? 'Guardando...' : '💾 Guardar'}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingResolucionCasoId(caso.id);
+                                        setEditResolucionNum(caso.resolucion || caso.raw_row?.['RESOLUCION'] || '');
+                                        setEditResolucionFecha(caso.fecha_resolucion || caso.raw_row?.['FECHA RESOLUCIÓN'] || caso.raw_row?.['FECHA RESOLUCION'] || '');
+                                      }}
+                                      style={{
+                                        background: (caso.resolucion && caso.fecha_resolucion) ? '#EFF6FF' : '#fffbeb',
+                                        color: (caso.resolucion && caso.fecha_resolucion) ? '#0C2146' : '#b45309',
+                                        border: `1px dashed ${(caso.resolucion && caso.fecha_resolucion) ? '#93C5FD' : '#fcd34d'}`,
+                                        padding: '3px 7px',
+                                        borderRadius: '5px',
+                                        fontSize: '10px',
+                                        fontWeight: '700',
+                                        cursor: 'pointer',
+                                        width: '100%'
+                                      }}
+                                      title="Editar Número y Fecha de Resolución para la Descripción del Asunto de esta notificación"
+                                    >
+                                      📜 Res. No. 68-{caso.resolucion || 'S/N'} ({caso.fecha_resolucion || 'Sin fecha'}) ✏️
+                                    </button>
+                                  )
+                                )}
+
+                                {/* Estado de almacenaje y enlace del PDF de Resolución */}
+                                {caso.anexo_path ? (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'center' }}>
+                                    <a
+                                      href={`/api/deserciones/anexo-file?path=${encodeURIComponent(caso.anexo_path)}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      style={{
+                                        background: caso.anexo_verified !== false ? '#F0F5FF' : '#fef2f2',
+                                        color: caso.anexo_verified !== false ? '#0C2146' : '#991b1b',
+                                        border: `1px solid ${caso.anexo_verified !== false ? '#93C5FD' : '#fecaca'}`,
+                                        padding: '4px 8px',
+                                        borderRadius: '6px',
+                                        fontSize: '11px',
+                                        fontWeight: '700',
+                                        textDecoration: 'none',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '4px'
+                                      }}
+                                    >
+                                      <Paperclip size={12} /> Ver Resol. PDF
+                                    </a>
+                                    <span style={{
+                                      fontSize: '9.5px',
+                                      fontWeight: '800',
+                                      color: caso.anexo_verified !== false ? '#003893' : '#dc2626'
+                                    }}>
+                                      {caso.anexo_verified !== false ? '✓ Almacenada en servidor para OnBase' : '⚠️ PDF no encontrado en disco'}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span style={{ color: '#b45309', fontSize: '10.5px', fontWeight: '700' }}>⚠️ Sin PDF adjunto</span>
+                                )}
+
+                                {caso.etapa === 'NOTIFICACION_RESOLUCION' && (
+                                  <label style={{ cursor: 'pointer', fontSize: '10px', color: '#0284c7', fontWeight: '700', textDecoration: 'underline' }}>
+                                    <input
+                                      type="file"
+                                      accept=".pdf"
+                                      style={{ display: 'none' }}
+                                      onChange={(e) => handleUploadHistoricoAnexo(caso, e.target.files[0])}
+                                    />
+                                    {uploadingHistoricoAnexoId === caso.id ? 'Subiendo PDF...' : (caso.anexo_path ? '🔄 Cambiar PDF Resolución' : '+ Subir PDF Resolución')}
+                                  </label>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td style={{ padding: '12px', textAlign: 'center' }}>
@@ -4498,8 +5363,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                                 borderRadius: '12px',
                                 fontSize: '11px',
                                 fontWeight: '700',
-                                background: caso.status === 'Cargado' ? '#dcfce7' : caso.status === 'Error' ? '#fee2e2' : '#f3f4f6',
-                                color: caso.status === 'Cargado' ? '#15803d' : caso.status === 'Error' ? '#dc2626' : '#4b5563'
+                                background: caso.status === 'Cargado' ? '#DBEAFE' : caso.status === 'Error' ? '#fee2e2' : '#f3f4f6',
+                                color: caso.status === 'Cargado' ? '#003893' : caso.status === 'Error' ? '#dc2626' : '#4b5563'
                               }}>
                                 {caso.status}
                               </span>
@@ -4526,7 +5391,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                                     </div>
                                   )}
                                   {caso.fecha_radicado && (
-                                    <div style={{ fontSize: '10px', color: '#15803d', fontWeight: '700' }}>
+                                    <div style={{ fontSize: '10px', color: '#003893', fontWeight: '700' }}>
                                       📅 {caso.fecha_radicado}
                                     </div>
                                   )}
@@ -4538,7 +5403,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                                 </span>
                               )}
                               {caso.historia_doc_id && (
-                                <span style={{ fontSize: '10px', background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '6px', padding: '1px 6px', fontWeight: '700' }}>
+                                <span style={{ fontSize: '10px', background: '#EFF6FF', color: '#003893', border: '1px solid #93C5FD', borderRadius: '6px', padding: '1px 6px', fontWeight: '700' }}>
                                   ✓ En Historia Acad.
                                 </span>
                               )}
@@ -4564,7 +5429,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                               <button 
                                 onClick={() => handleStartOnBaseLiveSession([caso.id], null)}
                                 style={{
-                                  background: '#39a900',
+                                  background: '#003893',
                                   color: '#ffffff',
                                   border: 'none',
                                   padding: '6px 10px',
@@ -4577,7 +5442,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                                   gap: '4px',
                                   width: '100%',
                                   justifyContent: 'center',
-                                  boxShadow: '0 2px 4px rgba(57,169,0,0.2)'
+                                  boxShadow: '0 2px 4px rgba(0, 56, 147,0.2)'
                                 }}
                                 title="Ejecutar cargue automático en OnBase Web para este caso especifico"
                               >
@@ -4635,9 +5500,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                                 <button
                                   onClick={() => handleMarcarCargados([caso.id])}
                                   style={{
-                                    background: '#f0fdf4',
-                                    color: '#15803d',
-                                    border: '1px solid #bbf7d0',
+                                    background: '#F0F5FF',
+                                    color: '#003893',
+                                    border: '1px solid #93C5FD',
                                     padding: '4px 8px',
                                     borderRadius: '6px',
                                     fontSize: '10px',
@@ -4654,7 +5519,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                                   <CheckCircle2 size={11} /> Marcar Cargado
                                 </button>
                               ) : (
-                                <span style={{ fontSize: '10px', color: '#15803d', fontWeight: '600' }}>
+                                <span style={{ fontSize: '10px', color: '#003893', fontWeight: '600' }}>
                                   ✓ Procesado
                                 </span>
                               )}
@@ -4688,9 +5553,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
           padding: '24px'
         }}>
           <div style={{ width: '90%', maxWidth: '1200px', background: '#0f172a', borderRadius: '12px', overflow: 'hidden', boxShadow: '0 10px 30px rgba(0,0,0,0.5)' }}>
-            <div style={{ background: '#00324d', color: '#fff', padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ background: '#0C2146', color: '#fff', padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Monitor size={18} color="#39a900" />
+                <Monitor size={18} color="#003893" />
                 Consola OnBase Web (Transmisión Ampliada en Vivo)
               </h3>
               <button 
@@ -4733,7 +5598,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             padding: '32px',
             boxShadow: '0 20px 40px rgba(0,0,0,0.3)'
           }}>
-            <h3 style={{ margin: '0 0 16px 0', color: '#00324d', borderBottom: '2px solid #39a900', paddingBottom: '10px' }}>
+            <h3 style={{ margin: '0 0 16px 0', color: '#0C2146', borderBottom: '2px solid #003893', paddingBottom: '10px' }}>
               Vista Previa de Comunicación Combinada
             </h3>
             
@@ -4744,11 +5609,11 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               {previewItem && previewItem.comunicacion_pdf_path ? (
                 <a
-                  href={`/${previewItem.comunicacion_pdf_path.replace(/\\/g, '/')}`}
+                  href={`/api/deserciones/anexo-file?path=${encodeURIComponent(previewItem.comunicacion_pdf_path)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{
-                    background: '#39a900',
+                    background: '#003893',
                     color: '#ffffff',
                     padding: '8px 16px',
                     borderRadius: '8px',
@@ -4764,7 +5629,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
               <button 
                 onClick={() => setShowPreviewModal(false)}
                 style={{
-                  background: '#00324d',
+                  background: '#0C2146',
                   color: '#fff',
                   border: 'none',
                   padding: '10px 20px',
@@ -4802,9 +5667,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             padding: '28px',
             boxShadow: '0 20px 40px rgba(0,0,0,0.3)'
           }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '2px solid #39a900', paddingBottom: '12px' }}>
-              <h3 style={{ margin: 0, color: '#00324d', fontSize: '18px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FileText size={20} color="#39a900" />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '2px solid #003893', paddingBottom: '12px' }}>
+              <h3 style={{ margin: 0, color: '#0C2146', fontSize: '18px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <FileText size={20} color="#003893" />
                 Mapeo de Campos para Formulario OnBase Web (Caso #{detailCaso.id})
               </h3>
               <button 
@@ -4817,9 +5682,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontSize: '13px' }}>
               {/* Bloque Destinatario Externo */}
-              <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '16px' }}>
-                <h4 style={{ margin: '0 0 10px 0', color: '#166534', fontSize: '14px' }}>🟢 Destinatario Externo</h4>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div style={{ background: '#F0F5FF', border: '1px solid #93C5FD', borderRadius: '8px', padding: '16px' }}>
+                <h4 style={{ margin: '0 0 10px 0', color: '#0C2146', fontSize: '14px' }}>🟢 Destinatario Externo</h4>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
                   <div>
                     <strong>Nombre Destinatario *:</strong>
                     <div style={{ background: '#fff', padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', marginTop: '4px' }}>
@@ -4838,7 +5703,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
               {/* Bloque Asunto */}
               <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px' }}>
                 <h4 style={{ margin: '0 0 10px 0', color: '#0f172a', fontSize: '14px' }}>🟢 Asunto y Descripción</h4>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
                   <div>
                     <strong>Asunto *:</strong>
                     <div style={{ background: '#fff', padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', marginTop: '4px' }}>
@@ -4855,10 +5720,36 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
               </div>
 
               {/* Bloque Anexo y Copias Externas */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px' }}>
-                  <h4 style={{ margin: '0 0 10px 0', color: '#0f172a', fontSize: '14px' }}>📎 Anexo Adjunto</h4>
-                  <div>{detailCaso.anexo_path ? detailCaso.anexo_path : 'Sin anexo'}</div>
+                  <h4 style={{ margin: '0 0 10px 0', color: '#0f172a', fontSize: '14px' }}>📎 Anexo Adjunto (Almacenaje OnBase)</h4>
+                  {detailCaso.anexo_path ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ fontSize: '12px', wordBreak: 'break-all', color: '#334155' }}>{detailCaso.anexo_path}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{
+                          fontSize: '11px',
+                          fontWeight: '800',
+                          padding: '2px 8px',
+                          borderRadius: '6px',
+                          background: detailCaso.anexo_verified !== false ? '#DBEAFE' : '#fee2e2',
+                          color: detailCaso.anexo_verified !== false ? '#0C2146' : '#991b1b'
+                        }}>
+                          {detailCaso.anexo_verified !== false ? '✓ Almacenado y validado en servidor para OnBase' : '⚠️ Archivo PDF no encontrado en disco'}
+                        </span>
+                        <a
+                          href={`/api/deserciones/anexo-file?path=${encodeURIComponent(detailCaso.anexo_path)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ fontSize: '11.5px', fontWeight: '700', color: '#0284c7', textDecoration: 'underline' }}
+                        >
+                          📄 Abrir PDF de Resolución
+                        </a>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>Sin anexo</div>
+                  )}
                 </div>
 
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px' }}>
@@ -4918,7 +5809,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
               <button 
                 onClick={() => setShowDetailModal(false)}
                 style={{
-                  background: '#00324d',
+                  background: '#0C2146',
                   color: '#fff',
                   border: 'none',
                   padding: '10px 20px',
@@ -4956,10 +5847,10 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
             padding: '24px 28px',
             boxShadow: '0 25px 50px rgba(0,0,0,0.4)'
           }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #39a900', paddingBottom: '12px', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #003893', paddingBottom: '12px', marginBottom: '16px' }}>
               <div>
-                <h3 style={{ margin: 0, color: '#00324d', fontSize: '19px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <Mail size={22} color="#39a900" />
+                <h3 style={{ margin: 0, color: '#0C2146', fontSize: '19px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Mail size={22} color="#003893" />
                   Sincronizar Radicados y Fechas de Notificación desde Correo SENA (Carpeta "Producidas")
                 </h3>
                 <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: '#475569' }}>
@@ -4985,7 +5876,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                   fontWeight: '700',
                   fontSize: '13px',
                   cursor: 'pointer',
-                  background: emailSyncTab === 'robot' ? '#00324d' : '#f1f5f9',
+                  background: emailSyncTab === 'robot' ? '#0C2146' : '#f1f5f9',
                   color: emailSyncTab === 'robot' ? '#fff' : '#475569'
                 }}
               >
@@ -5000,7 +5891,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                   fontWeight: '700',
                   fontSize: '13px',
                   cursor: 'pointer',
-                  background: emailSyncTab === 'manual' ? '#00324d' : '#f1f5f9',
+                  background: emailSyncTab === 'manual' ? '#0C2146' : '#f1f5f9',
                   color: emailSyncTab === 'manual' ? '#fff' : '#475569'
                 }}
               >
@@ -5051,7 +5942,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                       <button
                         onClick={handleStartEmailSync}
                         style={{
-                          background: '#39a900',
+                          background: '#003893',
                           color: '#fff',
                           border: 'none',
                           padding: '10px 18px',
@@ -5150,7 +6041,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                         <button
                           onClick={() => handleSwitchEmailAuthMethod('switch_mfa_push')}
-                          style={{ background: '#00324d', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '11.5px', fontWeight: '700', cursor: 'pointer' }}
+                          style={{ background: '#0C2146', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '11.5px', fontWeight: '700', cursor: 'pointer' }}
                         >
                           📲 Ver Número en Authenticator
                         </button>
@@ -5171,8 +6062,8 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
 
                     {emailSyncStateData.mfaNumber && (
                       <div style={{
-                        background: '#00324d',
-                        color: '#4ade80',
+                        background: '#0C2146',
+                        color: '#60A5FA',
                         fontSize: '34px',
                         fontWeight: '900',
                         padding: '10px 26px',
@@ -5191,7 +6082,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                 )}
 
                 {/* Resumen de Contadores en Tiempo Real */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '12px' }}>
                   <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 14px', textAlign: 'center' }}>
                     <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '700' }}>CORREOS ESCANEADOS</div>
                     <div style={{ fontSize: '22px', fontWeight: '800', color: '#0f172a' }}>{emailSyncStateData.stats?.emailsScanned || 0}</div>
@@ -5200,9 +6091,9 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     <div style={{ fontSize: '11px', color: '#0369a1', fontWeight: '700' }}>CPE ENCONTRADOS</div>
                     <div style={{ fontSize: '22px', fontWeight: '800', color: '#0284c7' }}>{emailSyncStateData.stats?.cpeFound || 0}</div>
                   </div>
-                  <div style={{ background: '#f0fdf4', border: '1px solid #86efac', borderRadius: '8px', padding: '10px 14px', textAlign: 'center' }}>
-                    <div style={{ fontSize: '11px', color: '#166534', fontWeight: '700' }}>NUEVOS ACTUALIZADOS EN BD</div>
-                    <div style={{ fontSize: '22px', fontWeight: '800', color: '#15803d' }}>{emailSyncStateData.stats?.matchedUpdated || 0}</div>
+                  <div style={{ background: '#F0F5FF', border: '1px solid #93C5FD', borderRadius: '8px', padding: '10px 14px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '11px', color: '#0C2146', fontWeight: '700' }}>NUEVOS ACTUALIZADOS EN BD</div>
+                    <div style={{ fontSize: '22px', fontWeight: '800', color: '#003893' }}>{emailSyncStateData.stats?.matchedUpdated || 0}</div>
                   </div>
                   <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '10px 14px', textAlign: 'center' }}>
                     <div style={{ fontSize: '11px', color: '#475569', fontWeight: '700' }}>YA TENÍAN RADICADO</div>
@@ -5211,13 +6102,13 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                 </div>
 
                 {/* Vista en Vivo del Buzón Outlook 365 + Consola de Logs */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '16px' }}>
-                  <div style={{ background: '#0f172a', borderRadius: '10px', overflow: 'hidden', border: '2px solid #00324d', minHeight: '340px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(0, 1fr)', gap: '16px' }}>
+                  <div style={{ background: '#0f172a', borderRadius: '10px', overflow: 'hidden', border: '2px solid #0C2146', minHeight: '340px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'center' }}>
                     {emailSyncFrame ? (
                       <>
-                        <div style={{ width: '100%', background: '#00324d', color: '#fff', fontSize: '11.5px', padding: '6px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ width: '100%', background: '#0C2146', color: '#fff', fontSize: '11.5px', padding: '6px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span>🟢 <strong>Correo Abierto en Servidor</strong> — {emailSyncUser} (Carpeta: {emailSyncFolder})</span>
-                          <span style={{ color: '#86efac', fontWeight: '700' }}>🖱️ Puede hacer clic directo en la pantalla</span>
+                          <span style={{ color: '#93C5FD', fontWeight: '700' }}>🖱️ Puede hacer clic directo en la pantalla</span>
                         </div>
                         <img
                           src={emailSyncFrame}
@@ -5239,7 +6130,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                           <button
                             onClick={handleSendTextToEmailBrowser}
                             style={{
-                              background: '#39a900',
+                              background: '#003893',
                               color: '#fff',
                               border: 'none',
                               padding: '7px 14px',
@@ -5261,7 +6152,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     )}
                   </div>
 
-                  <div style={{ background: '#0f172a', borderRadius: '10px', padding: '12px', color: '#4ade80', fontFamily: 'monospace', fontSize: '11.5px', height: '420px', overflowY: 'auto' }}>
+                  <div style={{ background: '#0f172a', borderRadius: '10px', padding: '12px', color: '#60A5FA', fontFamily: 'monospace', fontSize: '11.5px', height: '420px', overflowY: 'auto' }}>
                     <div style={{ color: '#94a3b8', borderBottom: '1px solid #334155', paddingBottom: '6px', marginBottom: '8px', fontWeight: '700' }}>
                       Registro en Vivo del Correo en Servidor ({emailSyncUser})
                     </div>
@@ -5293,7 +6184,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
                     onClick={handleImportManualEmailText}
                     disabled={importingManualEmail}
                     style={{
-                      background: '#39a900',
+                      background: '#003893',
                       color: '#fff',
                       border: 'none',
                       padding: '10px 20px',

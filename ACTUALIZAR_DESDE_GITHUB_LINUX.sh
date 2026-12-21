@@ -3,8 +3,13 @@ echo "=========================================================="
 echo "    DESCARGANDO Y ACTUALIZANDO DESDE GITHUB (LINUX)       "
 echo "=========================================================="
 
-echo "[1/5] Descargando la ultima actualizacion desde GitHub..."
+echo "[1/5] Respaldando cambios locales no confirmados (si existen) y descargando desde GitHub..."
 git fetch origin main
+if [ -n "$(git status --porcelain)" ]; then
+    STAMP=$(date +%Y%m%d_%H%M%S)
+    echo "      Guardando stash de seguridad previo al despliegue: pre_deploy_${STAMP}"
+    git stash push -u -m "pre_deploy_${STAMP}" || true
+fi
 git reset --hard origin/main
 
 echo "[2/5] Preparando almacenamiento seguro para Chromium (/mnt/almacen/.puppeteer_tmp) y liberando /tmp..."

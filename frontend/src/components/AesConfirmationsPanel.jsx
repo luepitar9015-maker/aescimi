@@ -6,11 +6,14 @@ import {
 } from 'lucide-react';
 
 export default function AesConfirmationsPanel() {
+  const currentUser = (() => { try { return JSON.parse(localStorage.getItem('user') || '{}'); } catch { return {}; } })();
+  const isAdmin = currentUser.role === 'admin' || currentUser.role === 'superadmin';
+  const isRelCorpUser = !isAdmin && Number(currentUser.organization_id) === 9;
   const todayBogota = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
 
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [botFilter, setBotFilter] = useState('all');
+  const [botFilter, setBotFilter] = useState(isRelCorpUser ? '681040' : 'all');
   const [subserieFilter, setSubserieFilter] = useState('all');
   const [onlyCompleted, setOnlyCompleted] = useState(false);
   const [search, setSearch] = useState('');
@@ -59,13 +62,14 @@ export default function AesConfirmationsPanel() {
   }, [dateFrom, dateTo, botFilter, subserieFilter, onlyCompleted, search]);
 
   const fetchEmailSettings = useCallback(async () => {
+    if (!isAdmin) return;
     try {
       const res = await axios.get('/api/aes-confirmations/settings');
       if (res.data?.settings) {
         setEmailConfig(prev => ({ ...prev, ...res.data.settings, smtp_pass: '' }));
       }
     } catch (_) {}
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     fetchConfirmations();
@@ -179,16 +183,18 @@ export default function AesConfirmationsPanel() {
   };
 
   return (
-    <div style={{ background: '#ffffff', borderRadius: 14, padding: 20, boxShadow: '0 4px 16px rgba(0,0,0,0.06)' }}>
+    <div className="aes-conf-panel" style={{ background: '#ffffff', borderRadius: 14, padding: 20, boxShadow: '0 4px 16px rgba(0,0,0,0.06)' }}>
       {/* Encabezado y Botones de Acción */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12, marginBottom: 18 }}>
         <div>
-          <h2 style={{ margin: 0, color: '#00324d', fontSize: 20, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Clock size={22} color="#39a900" />
+          <h2 style={{ margin: 0, color: '#0C2146', fontSize: 20, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Clock size={22} color="#003893" />
             Bitácora Oficial de Confirmación Horaria de Cargue AES
           </h2>
           <p style={{ margin: '4px 0 0', fontSize: 13, color: '#475569' }}>
-            Registro exacto (hora Colombia) de cada expediente y cada documento PDF confirmado en OnBase, sincronizable a <strong>{emailConfig.aes_confirmation_email}</strong>.
+            {isAdmin
+              ? <>Registro exacto (hora Colombia) de cada expediente y cada documento PDF confirmado en OnBase, sincronizable a <strong>{emailConfig.aes_confirmation_email}</strong>.</>
+              : 'Registro exacto (hora Colombia) de tus expedientes y documentos PDF confirmados en OnBase.'}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -200,30 +206,34 @@ export default function AesConfirmationsPanel() {
           </button>
           <button
             onClick={handleDownloadExcel}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 8, border: 'none', background: '#15803d', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 8, border: 'none', background: '#003893', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
           >
             <Download size={15} /> Descargar Excel Oficial
           </button>
           <button
             onClick={() => window.print()}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 8, border: '1px solid #00324d', background: '#fff', color: '#00324d', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 8, border: '1px solid #0C2146', background: '#fff', color: '#0C2146', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
           >
             <Printer size={15} /> Imprimir / PDF
           </button>
-          <button
-            onClick={handleSendToEmail}
-            disabled={sendingEmail}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 8, border: 'none', background: '#00324d', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
-          >
-            <Mail size={15} /> {sendingEmail ? 'Enviando...' : 'Enviar Reporte a Mi Correo'}
-          </button>
-          <button
-            onClick={() => setShowSettingsModal(true)}
-            style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontWeight: 600, cursor: 'pointer', fontSize: 12 }}
-            title="Configurar correo automático al terminar cada lote"
-          >
-            <Settings size={15} /> Configurar Correo
-          </button>
+          {isAdmin && (
+            <>
+              <button
+                onClick={handleSendToEmail}
+                disabled={sendingEmail}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 8, border: 'none', background: '#0C2146', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
+              >
+                <Mail size={15} /> {sendingEmail ? 'Enviando...' : 'Enviar Reporte a Mi Correo'}
+              </button>
+              <button
+                onClick={() => setShowSettingsModal(true)}
+                style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontWeight: 600, cursor: 'pointer', fontSize: 12 }}
+                title="Configurar correo automático al terminar cada lote"
+              >
+                <Settings size={15} /> Configurar Correo
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -234,25 +244,25 @@ export default function AesConfirmationsPanel() {
           marginBottom: 14,
           fontSize: 13,
           fontWeight: 600,
-          background: bannerMsg.type === 'success' ? '#dcfce7' : bannerMsg.type === 'error' ? '#fee2e2' : '#e0f2fe',
-          color: bannerMsg.type === 'success' ? '#166534' : bannerMsg.type === 'error' ? '#991b1b' : '#075985',
-          border: `1px solid ${bannerMsg.type === 'success' ? '#86efac' : bannerMsg.type === 'error' ? '#fca5a5' : '#7dd3fc'}`
+          background: bannerMsg.type === 'success' ? '#DBEAFE' : bannerMsg.type === 'error' ? '#fee2e2' : '#e0f2fe',
+          color: bannerMsg.type === 'success' ? '#0C2146' : bannerMsg.type === 'error' ? '#991b1b' : '#075985',
+          border: `1px solid ${bannerMsg.type === 'success' ? '#93C5FD' : bannerMsg.type === 'error' ? '#fca5a5' : '#7dd3fc'}`
         }}>
           {bannerMsg.text}
         </div>
       )}
 
       {/* Tarjetas KPI */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginBottom: 16 }}>
-        <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '12px 16px' }}>
-          <div style={{ fontSize: 11, color: '#166534', fontWeight: 700, textTransform: 'uppercase' }}>Cargados Hoy</div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: '#14532d' }}>
+      <div className="aes-conf-kpis" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 16 }}>
+        <div style={{ background: '#F0F5FF', border: '1px solid #93C5FD', borderRadius: 10, padding: '12px 16px' }}>
+          <div style={{ fontSize: 11, color: '#0C2146', fontWeight: 700, textTransform: 'uppercase' }}>Cargados Hoy</div>
+          <div style={{ fontSize: 24, fontWeight: 800, color: '#0C2146' }}>
             {kpis.expedientes_today || 0} <span style={{ fontSize: 13, fontWeight: 600 }}>exp. ({kpis.docs_today || 0} PDFs)</span>
           </div>
         </div>
         <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 16px' }}>
           <div style={{ fontSize: 11, color: '#475569', fontWeight: 700, textTransform: 'uppercase' }}>Expedientes Completados 100%</div>
-          <div style={{ fontSize: 24, fontWeight: 800, color: '#00324d' }}>
+          <div style={{ fontSize: 24, fontWeight: 800, color: '#0C2146' }}>
             {kpis.total_expedientes_completed || 0} <span style={{ fontSize: 12, color: '#64748b' }}>/ {kpis.total_expedientes_touched || 0}</span>
           </div>
         </div>
@@ -271,10 +281,10 @@ export default function AesConfirmationsPanel() {
       {/* Barra de Filtros */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', background: '#f8fafc', padding: 12, borderRadius: 10, border: '1px solid #e2e8f0', marginBottom: 16 }}>
         <div style={{ display: 'flex', gap: 4 }}>
-          <button onClick={() => applyQuickRange('today')} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: dateFrom === todayBogota && dateTo === todayBogota ? '#00324d' : '#fff', color: dateFrom === todayBogota && dateTo === todayBogota ? '#fff' : '#334155', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Hoy</button>
+          <button onClick={() => applyQuickRange('today')} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: dateFrom === todayBogota && dateTo === todayBogota ? '#0C2146' : '#fff', color: dateFrom === todayBogota && dateTo === todayBogota ? '#fff' : '#334155', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Hoy</button>
           <button onClick={() => applyQuickRange('yesterday')} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Ayer</button>
           <button onClick={() => applyQuickRange('7days')} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>7 días</button>
-          <button onClick={() => applyQuickRange('all')} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: !dateFrom && !dateTo ? '#00324d' : '#fff', color: !dateFrom && !dateTo ? '#fff' : '#334155', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Todo</button>
+          <button onClick={() => applyQuickRange('all')} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: !dateFrom && !dateTo ? '#0C2146' : '#fff', color: !dateFrom && !dateTo ? '#fff' : '#334155', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Todo</button>
         </div>
 
         <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12 }} title="Desde" />
@@ -282,17 +292,29 @@ export default function AesConfirmationsPanel() {
         <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12 }} title="Hasta" />
 
         <select value={botFilter} onChange={e => setBotFilter(e.target.value)} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12 }}>
-          <option value="all">Todos los Bots / Cuentas</option>
-          <option value="9224">Bot 1 · Subdirección (9224)</option>
-          <option value="9224.4">Bot 2 · Formación (9224.4)</option>
-          <option value="9224.2">Bot 3 · Adm. Educativa (9224.2)</option>
+          {!isRelCorpUser && (
+            <>
+              <option value="all">Todos los Bots / Cuentas</option>
+              <option value="9224">Bot 1 · Subdirección (9224)</option>
+              <option value="9224.4">Bot 2 · Formación (9224.4)</option>
+              <option value="9224.2">Bot 3 · Adm. Educativa (9224.2)</option>
+            </>
+          )}
+          <option value="681040">Bot 5 · Rel. Corporativas (681040)</option>
         </select>
 
         <select value={subserieFilter} onChange={e => setSubserieFilter(e.target.value)} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12 }}>
           <option value="all">Todas las Subseries</option>
-          <option value="9224.4-37">68.9224.4-37 Historias Académicas</option>
-          <option value="9224-27">68.9224-27 Derechos de Petición</option>
-          <option value="22.10">68.9224-22.10 Contratos</option>
+          {!isRelCorpUser ? (
+            <>
+              <option value="9224.4-37">68.9224.4-37 Historias Académicas</option>
+              <option value="9224-27">68.9224-27 Derechos de Petición</option>
+              <option value="22.10">68.9224-22.10 Contratos</option>
+              <option value="681040-27">68.681040-27 Derechos de Petición (Rel. Corp.)</option>
+            </>
+          ) : (
+            <option value="681040-27">68.681040-27 Derechos de Petición</option>
+          )}
         </select>
 
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
@@ -316,7 +338,7 @@ export default function AesConfirmationsPanel() {
       <div style={{ overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: 10 }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
           <thead>
-            <tr style={{ background: '#00324d', color: '#fff', textAlign: 'left' }}>
+            <tr style={{ background: '#0C2146', color: '#fff', textAlign: 'left' }}>
               <th style={{ padding: '10px 12px', width: 34 }}></th>
               <th style={{ padding: '10px 12px' }}>Expediente AES</th>
               <th style={{ padding: '10px 12px' }}>Subserie</th>
@@ -344,14 +366,14 @@ export default function AesConfirmationsPanel() {
                       onClick={() => toggleExpand(exp.key)}
                       style={{
                         borderBottom: '1px solid #e2e8f0',
-                        background: isExp ? '#f0fdf4' : '#ffffff',
+                        background: isExp ? '#F0F5FF' : '#ffffff',
                         cursor: 'pointer'
                       }}
                     >
-                      <td style={{ padding: '9px 12px', color: '#00324d' }}>
+                      <td style={{ padding: '9px 12px', color: '#0C2146' }}>
                         {isExp ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                       </td>
-                      <td style={{ padding: '9px 12px', fontWeight: 800, color: '#00324d' }}>
+                      <td style={{ padding: '9px 12px', fontWeight: 800, color: '#0C2146' }}>
                         {exp.expediente_code}
                       </td>
                       <td style={{ padding: '9px 12px', color: '#334155' }}>{exp.subserie}</td>
@@ -369,8 +391,8 @@ export default function AesConfirmationsPanel() {
                           borderRadius: 99,
                           fontSize: 11,
                           fontWeight: 800,
-                          background: exp.expediente_completed ? '#dcfce7' : '#fef3c7',
-                          color: exp.expediente_completed ? '#166534' : '#92400e'
+                          background: exp.expediente_completed ? '#DBEAFE' : '#fef3c7',
+                          color: exp.expediente_completed ? '#0C2146' : '#92400e'
                         }}>
                           <CheckCircle size={12} /> {exp.docs_loaded}/{exp.docs_total} PDFs
                         </span>
@@ -378,7 +400,7 @@ export default function AesConfirmationsPanel() {
                       <td style={{ padding: '9px 12px', fontSize: 11.5, color: '#475569' }}>
                         {exp.first_started_at_bogota || '—'}
                       </td>
-                      <td style={{ padding: '9px 12px', fontWeight: 800, color: '#15803d', fontSize: 12 }}>
+                      <td style={{ padding: '9px 12px', fontWeight: 800, color: '#003893', fontSize: 12 }}>
                         {exp.expediente_completed_at_bogota || exp.last_confirmed_at_bogota || '—'}
                       </td>
                       <td style={{ padding: '9px 12px', fontWeight: 700, color: '#334155', fontSize: 11.5 }}>
@@ -389,7 +411,7 @@ export default function AesConfirmationsPanel() {
                     {isExp && (
                       <tr>
                         <td colSpan={9} style={{ background: '#f8fafc', padding: '10px 24px 14px 40px', borderBottom: '2px solid #cbd5e1' }}>
-                          <div style={{ fontSize: 11.5, fontWeight: 800, color: '#00324d', marginBottom: 6 }}>
+                          <div style={{ fontSize: 11.5, fontWeight: 800, color: '#0C2146', marginBottom: 6 }}>
                             Detalle de Documentos Confirmados en {exp.expediente_code} ({exp.documents.length} archivo(s)):
                           </div>
                           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5, background: '#fff', border: '1px solid #cbd5e1' }}>
@@ -414,7 +436,7 @@ export default function AesConfirmationsPanel() {
                                   </td>
                                   <td style={{ padding: '6px 8px', color: '#334155' }}>{doc.typology_name}</td>
                                   <td style={{ padding: '6px 8px', textAlign: 'center' }}>{doc.page_count || '—'}</td>
-                                  <td style={{ padding: '6px 8px', fontWeight: 800, color: '#15803d' }}>{doc.confirmed_at_bogota}</td>
+                                  <td style={{ padding: '6px 8px', fontWeight: 800, color: '#003893' }}>{doc.confirmed_at_bogota}</td>
                                   <td style={{ padding: '6px 8px', textAlign: 'center', color: '#64748b' }}>
                                     {doc.duration_ms ? `${(doc.duration_ms / 1000).toFixed(1)}s` : 'Histórico'}
                                   </td>
@@ -453,14 +475,14 @@ export default function AesConfirmationsPanel() {
       {/* Historial reciente de reportes enviados al correo */}
       {emailLogs.length > 0 && (
         <div style={{ marginTop: 18, background: '#f8fafc', borderRadius: 10, padding: 12, border: '1px solid #e2e8f0' }}>
-          <div style={{ fontSize: 12, fontWeight: 800, color: '#00324d', marginBottom: 6 }}>
+          <div style={{ fontSize: 12, fontWeight: 800, color: '#0C2146', marginBottom: 6 }}>
             📧 Últimos Reportes de Confirmación Sincronizados / Respaldados:
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
             {emailLogs.slice(0, 5).map(l => (
               <div key={l.id} style={{ display: 'flex', justifyContent: 'space-between', color: '#334155', borderBottom: '1px dashed #e2e8f0', paddingBottom: 3 }}>
                 <span><strong>{l.created_at_bogota}</strong> → {l.recipient_email} ({l.total_expedientes} exp. / {l.total_documents} docs)</span>
-                <span style={{ fontWeight: 700, color: l.delivery_status === 'ENVIADO' ? '#15803d' : '#0369a1' }}>
+                <span style={{ fontWeight: 700, color: l.delivery_status === 'ENVIADO' ? '#003893' : '#0369a1' }}>
                   {l.delivery_channel} · {l.delivery_status}
                 </span>
               </div>
@@ -473,7 +495,7 @@ export default function AesConfirmationsPanel() {
       {showSettingsModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2500, padding: 16 }}>
           <div style={{ background: '#fff', borderRadius: 14, width: '100%', maxWidth: 520, padding: 24, boxShadow: '0 10px 30px rgba(0,0,0,0.25)' }}>
-            <h3 style={{ margin: '0 0 12px', color: '#00324d' }}>📧 Configuración de Sincronización a Correo Electrónico</h3>
+            <h3 style={{ margin: '0 0 12px', color: '#0C2146' }}>📧 Configuración de Sincronización a Correo Electrónico</h3>
             <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Correo Destinatario de Actas de Confirmación AES:</label>
@@ -532,7 +554,7 @@ export default function AesConfirmationsPanel() {
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
                 <button type="button" onClick={() => setShowSettingsModal(false)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc', cursor: 'pointer', fontWeight: 600 }}>Cancelar</button>
-                <button type="submit" disabled={savingSettings} style={{ padding: '8px 18px', borderRadius: 8, border: 'none', background: '#39a900', color: '#fff', cursor: 'pointer', fontWeight: 800 }}>
+                <button type="submit" disabled={savingSettings} style={{ padding: '8px 18px', borderRadius: 8, border: 'none', background: '#003893', color: '#fff', cursor: 'pointer', fontWeight: 800 }}>
                   {savingSettings ? 'Guardando...' : 'Guardar Configuración'}
                 </button>
               </div>

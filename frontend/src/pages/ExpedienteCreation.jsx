@@ -1,11 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
-import * as XLSX from 'xlsx';
 import { 
     Save, Download, Trash, FileText, Database, FileSpreadsheet, 
     Search, RefreshCw, X, Upload, CheckCircle2, AlertTriangle, 
-    AlertCircle, ChevronDown, Check, ArrowRight 
+    AlertCircle, ChevronDown, Check, Pencil, Plus, Users, FolderPlus
 } from 'lucide-react';
+import './ExpedienteCreation.css';
 
 function ExpedienteCreation() {
     const [activeTab, setActiveTab] = useState('creacion');
@@ -105,6 +105,18 @@ function ExpedienteCreation() {
     const [isApplyingUpdates, setIsApplyingUpdates] = useState(false);
     const [showUpdateMenu, setShowUpdateMenu] = useState(false);
     const [selectedUpdateIds, setSelectedUpdateIds] = useState(new Set());
+    const updateMenuRef = useRef(null);
+
+    useEffect(() => {
+        if (!showUpdateMenu) return;
+        const onDocClick = (e) => {
+            if (updateMenuRef.current && !updateMenuRef.current.contains(e.target)) {
+                setShowUpdateMenu(false);
+            }
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [showUpdateMenu]);
 
     const fetchTypologies = async (subserieCode) => {
         if (!subserieCode) { setTypologies([]); return; }
@@ -150,10 +162,15 @@ function ExpedienteCreation() {
         };
         const fetchActiveUsers = async () => {
             try {
+                const storedUser = (() => { try { return JSON.parse(localStorage.getItem('user') || '{}'); } catch { return {}; } })();
+                const isAdminUser = storedUser.role === 'admin' || storedUser.role === 'superadmin';
                 const res = await axios.get('/api/users/active');
                 const users = res.data.data || [];
                 setActiveUsers(users);
-                const defaultResp = users.find(u => u.full_name.toLowerCase().includes('luis ernesto parada moreno'));
+                const selfResp = !isAdminUser && storedUser.id
+                    ? users.find(u => Number(u.id) === Number(storedUser.id))
+                    : null;
+                const defaultResp = selfResp || users.find(u => (u.full_name || '').toLowerCase().includes('luis ernesto parada moreno'));
                 if (defaultResp) {
                     setIndividualResponsible(defaultResp);
                     setIndividualSearchText(defaultResp.full_name);
@@ -385,12 +402,13 @@ function ExpedienteCreation() {
         }
     };
 
-    const exportToCSV = () => {
+    const exportToCSV = async () => {
         if (expedientes.length === 0) {
             alert("No hay datos para exportar. Ingresa al menos un expediente.");
             return;
         }
 
+        const XLSX = await import('xlsx');
         const dataToExport = expedientes.map(exp => {
             const row = {
                 "Codigo Expediente": exp.expediente_code,
@@ -452,6 +470,7 @@ function ExpedienteCreation() {
         const reader = new FileReader();
         reader.onload = async (evt) => {
             try {
+                const XLSX = await import('xlsx');
                 const data = evt.target.result;
                 const wb = XLSX.read(data, { type: 'array' });
                 const wsname = wb.SheetNames[0];
@@ -700,6 +719,7 @@ function ExpedienteCreation() {
         const reader = new FileReader();
         reader.onload = async (evt) => {
             try {
+                const XLSX = await import('xlsx');
                 const data = evt.target.result;
                 const wb = XLSX.read(data, { type: 'array' });
                 const wsname = wb.SheetNames[0];
@@ -862,482 +882,690 @@ function ExpedienteCreation() {
     );
     const isValidTRD = (code) => !!code && validTRDCodes.has(String(code).trim());
 
+    // Columnas dinámicas activas para la Bandeja de Registros (evita 8 columnas vacías)
+    const activeMetaIndices = [1, 2, 3, 4, 5, 6, 7, 8].filter((i) => {
+        const lbl = String(currentLabels[`meta_${i}`] || '').trim();
+        if (lbl && !/^valor\s*\d+$/i.test(lbl)) return true;
+        return expedientes.some((e) => String(e.metadata_values?.[`valor${i}`] || '').trim() !== '');
+    });
+
     return (
-        <div className="p-4 md:p-8 space-y-6">
-            
-            {/* Encabezado */}
-            <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 flex justify-between items-center">
-                <div>
-                    <h1 className="text-2xl font-bold text-green-800">Módulo de Creación Masiva de Expedientes</h1>
-                    <p className="text-sm text-gray-500">Gestión y registro de expedientes en el sistema</p>
-                </div>
-                <div className="flex gap-2 items-center flex-wrap">
-                    <label className="bg-purple-600 hover:bg-purple-700 text-white px-3 py-2 rounded-lg font-medium shadow transition-colors flex items-center gap-2 cursor-pointer text-sm">
-                        <Database size={16} />
-                        <span>Cargar Nuevos</span>
-                        <input type="file" accept=".xlsx, .xls" onChange={handleFileUpload} className="hidden" />
-                    </label>
-                    {/* Actualización Masiva de Metadatos con Excel */}
-                    <div className="relative inline-block">
-                        <button 
-                            type="button"
-                            onClick={() => setShowUpdateMenu(prev => !prev)}
-                            className="bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 rounded-lg font-medium shadow transition-colors flex items-center gap-1.5 text-sm"
-                            title="Actualizar masivamente metadatos, códigos o información de expedientes existentes"
-                        >
-                            <RefreshCw size={16} />
-                            <span>Actualizar Metadatos (Excel)</span>
-                            <ChevronDown size={14} className={showUpdateMenu ? 'rotate-180 transition-transform' : 'transition-transform'} />
-                        </button>
-                        {showUpdateMenu && (
-                            <div className="absolute left-0 mt-2 w-72 bg-white rounded-xl shadow-2xl border border-gray-200 z-[150] p-2 text-left animate-fadeIn">
-                                <button
-                                    type="button"
-                                    onClick={() => { setShowUpdateMenu(false); handleDownloadEditableTemplate(); }}
-                                    className="w-full text-left p-2.5 rounded-lg hover:bg-amber-50 text-gray-800 transition-colors flex items-start gap-2.5"
-                                >
-                                    <Download size={16} className="text-amber-600 mt-0.5 shrink-0" />
-                                    <div>
-                                        <div className="text-xs font-bold text-gray-900">1. Descargar Plantilla con Datos</div>
-                                        <div className="text-[11px] text-gray-500 font-normal">Excel con los expedientes existentes listos para editar</div>
-                                    </div>
-                                </button>
-                                <div className="border-t border-gray-100 my-1"></div>
-                                <label className="w-full text-left p-2.5 rounded-lg hover:bg-green-50 text-gray-800 transition-colors flex items-start gap-2.5 cursor-pointer">
-                                    <Upload size={16} className="text-green-600 mt-0.5 shrink-0" />
-                                    <div>
-                                        <div className="text-xs font-bold text-gray-900">2. Cargar Excel con Cambios</div>
-                                        <div className="text-[11px] text-gray-500 font-normal">Analiza diferencias (Antes vs Después) y confirma</div>
-                                    </div>
-                                    <input type="file" accept=".xlsx, .xls" onChange={(e) => { setShowUpdateMenu(false); handleFileUploadForUpdate(e); }} className="hidden" />
-                                </label>
-                            </div>
-                        )}
+        <div className="ec-root">
+            {/* ── ENCABEZADO INSTITUCIONAL ────────────────────────────────── */}
+            <div className="module-hero" style={{ marginBottom: 0 }}>
+                <div className="module-hero-inner">
+                    <div style={{ minWidth: 0 }}>
+                        <h1 style={{ margin: 0, color: '#FFFFFF', fontSize: 22, fontWeight: 800, letterSpacing: '-0.01em' }}>
+                            Creación Masiva de Expedientes
+                        </h1>
+                        <p style={{ margin: '4px 0 0', color: 'rgba(226, 232, 240, 0.88)', fontSize: 12.5 }}>
+                            Registro, apertura y actualización masiva de expedientes en el sistema.
+                        </p>
                     </div>
-                    <button onClick={handleDownloadTemplate} className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg font-medium shadow transition-colors flex items-center gap-2 text-sm">
-                        <FileSpreadsheet size={16} />
-                        <span>Plantilla</span>
-                    </button>
-                    <button onClick={exportToCSV} className="bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg font-medium shadow transition-colors flex items-center gap-2 text-sm">
-                        <Download size={16} />
-                        <span>Exportar Actual</span>
-                    </button>
-                    <div className="flex flex-col items-end gap-2">
-                        {/* Selector Global de Responsables */}
-                        <div className="relative w-64">
+                    <div className="ec-hero-actions">
+                        <span className="ec-hero-pill">{expedientes.length} en bandeja</span>
+                        <label className="ec-hero-cta">
+                            <Upload size={14} /> Cargar Excel
+                            <input
+                                type="file"
+                                accept=".xlsx,.xls"
+                                onChange={(e) => { handleFileUpload(e); e.target.value = ''; }}
+                                style={{ display: 'none' }}
+                            />
+                        </label>
+                    </div>
+                </div>
+                <div className="tricolor-bar" />
+            </div>
+
+            {/* ── PESTAÑAS ────────────────────────────────────────────────── */}
+            <div className="ec-tabs" role="tablist">
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'creacion'}
+                    className={`ec-tab ${activeTab === 'creacion' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('creacion')}
+                >
+                    <FolderPlus size={15} /> Creación de Expedientes
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'visualizador'}
+                    className={`ec-tab ${activeTab === 'visualizador' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('visualizador')}
+                >
+                    <Database size={15} /> Expedientes Creados
+                </button>
+            </div>
+
+            {/* ── BARRA DE HERRAMIENTAS EN 2 ZONAS (Solo en Creación) ────── */}
+            {activeTab === 'creacion' && (
+                <div className="ec-toolbar-card">
+                    <div className="ec-excel-tools">
+                        <label className="ec-btn-primary" style={{ cursor: 'pointer' }}>
+                            <Database size={14} /> Cargar Nuevos (.xlsx)
+                            <input
+                                type="file"
+                                accept=".xlsx,.xls"
+                                onChange={(e) => { handleFileUpload(e); e.target.value = ''; }}
+                                style={{ display: 'none' }}
+                            />
+                        </label>
+
+                        <div ref={updateMenuRef} style={{ position: 'relative' }}>
+                            <button
+                                type="button"
+                                className="ec-btn-secondary warn"
+                                onClick={() => setShowUpdateMenu((prev) => !prev)}
+                                title="Actualizar masivamente metadatos, códigos o información de expedientes existentes"
+                            >
+                                <RefreshCw size={14} />
+                                Actualizar Metadatos (Excel)
+                                <ChevronDown size={14} style={{ transform: showUpdateMenu ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
+                            </button>
+                            {showUpdateMenu && (
+                                <div style={{
+                                    position: 'absolute',
+                                    left: 0,
+                                    marginTop: 6,
+                                    width: 280,
+                                    background: '#FFFFFF',
+                                    borderRadius: 12,
+                                    border: '1px solid #E2E8F0',
+                                    boxShadow: '0 14px 32px -8px rgba(12,33,70,0.22)',
+                                    padding: 6,
+                                    zIndex: 150
+                                }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setShowUpdateMenu(false); handleDownloadEditableTemplate(); }}
+                                        style={{ width: '100%', textAlign: 'left', padding: '9px 10px', borderRadius: 8, border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', gap: 9, alignItems: 'flex-start' }}
+                                    >
+                                        <Download size={15} style={{ color: '#B45309', marginTop: 2, flexShrink: 0 }} />
+                                        <div>
+                                            <div style={{ fontSize: 12, fontWeight: 700, color: '#0C2146' }}>1. Descargar Plantilla con Datos</div>
+                                            <div style={{ fontSize: 11, color: '#64748B' }}>Excel con los expedientes listos para editar</div>
+                                        </div>
+                                    </button>
+                                    <div style={{ borderTop: '1px solid #F1F5F9', margin: '4px 0' }} />
+                                    <label style={{ width: '100%', textAlign: 'left', padding: '9px 10px', borderRadius: 8, cursor: 'pointer', display: 'flex', gap: 9, alignItems: 'flex-start', boxSizing: 'border-box' }}>
+                                        <Upload size={15} style={{ color: '#003893', marginTop: 2, flexShrink: 0 }} />
+                                        <div>
+                                            <div style={{ fontSize: 12, fontWeight: 700, color: '#0C2146' }}>2. Cargar Excel con Cambios</div>
+                                            <div style={{ fontSize: 11, color: '#64748B' }}>Analiza diferencias (Antes vs Después)</div>
+                                        </div>
+                                        <input
+                                            type="file"
+                                            accept=".xlsx,.xls"
+                                            onChange={(e) => { setShowUpdateMenu(false); handleFileUploadForUpdate(e); e.target.value = ''; }}
+                                            style={{ display: 'none' }}
+                                        />
+                                    </label>
+                                </div>
+                            )}
+                        </div>
+
+                        <button type="button" className="ec-btn-secondary" onClick={handleDownloadTemplate}>
+                            <FileSpreadsheet size={14} /> Plantilla
+                        </button>
+                        <button type="button" className="ec-btn-secondary" onClick={exportToCSV} disabled={expedientes.length === 0}>
+                            <Download size={14} /> Exportar Bandeja
+                        </button>
+                    </div>
+
+                    <div className="ec-batch-bar">
+                        <div className="ec-resp-picker">
+                            <Users size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#64748B', pointerEvents: 'none' }} />
                             <input
                                 type="text"
-                                placeholder="Asignar responsables al lote..."
+                                className="ec-resp-input"
+                                placeholder="Responsables del lote..."
                                 value={userSearchText}
-                                onChange={e => {
+                                onChange={(e) => {
                                     setUserSearchText(e.target.value);
                                     setShowUserDropdown(true);
                                 }}
                                 onFocus={() => setShowUserDropdown(true)}
                                 onBlur={() => setTimeout(() => setShowUserDropdown(false), 250)}
-                                className="w-full border border-gray-300 rounded-lg p-2 text-xs focus:ring-1 focus:ring-green-500 outline-none"
                             />
                             {showUserDropdown && (
-                                <div className="absolute z-50 bg-white border border-gray-200 rounded-lg shadow-lg w-full max-h-48 overflow-y-auto mt-1 right-0 text-left">
+                                <div style={{
+                                    position: 'absolute',
+                                    right: 0,
+                                    width: '100%',
+                                    minWidth: 240,
+                                    maxHeight: 200,
+                                    overflowY: 'auto',
+                                    marginTop: 4,
+                                    background: '#FFFFFF',
+                                    border: '1px solid #CBD5E1',
+                                    borderRadius: 10,
+                                    boxShadow: '0 10px 24px rgba(12,33,70,0.16)',
+                                    zIndex: 80
+                                }}>
                                     {activeUsers
-                                        .filter(u => {
+                                        .filter((u) => {
                                             const term = userSearchText.toLowerCase();
-                                            return !term || 
-                                                u.full_name.toLowerCase().includes(term) || 
-                                                (u.area && u.area.toLowerCase().includes(term));
+                                            return !term || u.full_name.toLowerCase().includes(term) || (u.area && u.area.toLowerCase().includes(term));
                                         })
-                                        .map(u => (
+                                        .map((u) => (
                                             <div
                                                 key={u.id}
                                                 onMouseDown={() => {
-                                                    if (!selectedResponsibles.some(su => su.id === u.id)) {
+                                                    if (!selectedResponsibles.some((su) => su.id === u.id)) {
                                                         setSelectedResponsibles([...selectedResponsibles, u]);
                                                     }
                                                     setUserSearchText('');
                                                     setShowUserDropdown(false);
                                                 }}
-                                                className="p-2 hover:bg-green-50 cursor-pointer text-[11px] border-b border-gray-100 transition-colors"
+                                                style={{ padding: '8px 10px', fontSize: 11.5, borderBottom: '1px solid #F1F5F9', cursor: 'pointer' }}
                                             >
-                                                <strong>{u.full_name}</strong> <span className="text-gray-500">({u.area || 'Sin área'})</span>
+                                                <strong style={{ color: '#0C2146' }}>{u.full_name}</strong>{' '}
+                                                <span style={{ color: '#64748B' }}>({u.area || 'Sin área'})</span>
                                             </div>
-                                        ))
-                                    }
+                                        ))}
                                 </div>
                             )}
                         </div>
-                        {selectedResponsibles.length > 0 && (
-                            <div className="flex flex-wrap gap-1 max-w-xs justify-end">
-                                {selectedResponsibles.map(u => (
-                                    <span key={u.id} className="bg-green-100 text-green-800 text-[10px] px-2 py-0.5 rounded-full border border-green-300 flex items-center gap-1">
-                                        {u.full_name.split(' ')[0]}
-                                        <button type="button" onClick={() => setSelectedResponsibles(prev => prev.filter(x => x.id !== u.id))} className="text-red-500 hover:text-red-700 font-bold">×</button>
-                                    </span>
-                                ))}
-                            </div>
-                        )}
-                        <button onClick={saveToBackend} disabled={loading || expedientes.length === 0} className="bg-green-800 hover:bg-green-900 text-white px-3 py-2 rounded-lg font-medium shadow transition-colors flex items-center gap-2 text-sm">
-                            <Save size={16} />
-                            <span>{loading ? 'Guardando...' : 'Guardar BD'}</span>
-                        </button>
-                        <label className="text-xs text-gray-600 flex items-center gap-1 cursor-pointer">
-                            <input type="checkbox" checked={autoLote} onChange={e => setAutoLote(e.target.checked)} className="accent-green-600" />
-                            Crear lote de seguimiento automático
-                        </label>
-                    </div>
-                </div>
-            </div>
 
-            {/* PESTAÑAS DE NAVEGACIÓN */}
-            <div className="flex border-b border-gray-200">
-                <button
-                    onClick={() => setActiveTab('creacion')}
-                    className={`py-2 px-4 font-semibold text-sm transition-colors border-b-2 ${
-                        activeTab === 'creacion' 
-                        ? 'border-green-600 text-green-700' 
-                        : 'border-transparent text-gray-500 hover:text-green-600'
-                    }`}
-                >
-                    Creación de Expedientes
-                </button>
-                <button
-                    onClick={() => setActiveTab('visualizador')}
-                    className={`py-2 px-4 font-semibold text-sm transition-colors border-b-2 ${
-                        activeTab === 'visualizador' 
-                        ? 'border-green-600 text-green-700' 
-                        : 'border-transparent text-gray-500 hover:text-green-600'
-                    }`}
-                >
-                    Expedientes Creados
-                </button>
-            </div>
+                        <label style={{ fontSize: 11.5, fontWeight: 600, color: '#475569', display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                            <input type="checkbox" checked={autoLote} onChange={(e) => setAutoLote(e.target.checked)} style={{ accentColor: '#003893' }} />
+                            Lote automático
+                        </label>
+
+                        <button
+                            type="button"
+                            className="ec-btn-navy"
+                            onClick={saveToBackend}
+                            disabled={loading || expedientes.length === 0}
+                        >
+                            <Save size={14} />
+                            {loading ? 'Guardando...' : `Guardar en BD (${expedientes.length})`}
+                        </button>
+                    </div>
+
+                    {selectedResponsibles.length > 0 && (
+                        <div className="ec-resp-chips">
+                            <span style={{ fontSize: 11, fontWeight: 700, color: '#64748B' }}>Responsables asignados al lote:</span>
+                            {selectedResponsibles.map((u) => (
+                                <span key={u.id} className="ec-chip">
+                                    {u.full_name}
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedResponsibles((prev) => prev.filter((x) => x.id !== u.id))}
+                                        style={{ background: 'none', border: 'none', color: '#CE1126', fontWeight: 800, cursor: 'pointer', padding: 0, lineHeight: 1 }}
+                                        title="Quitar responsable"
+                                    >
+                                        ×
+                                    </button>
+                                </span>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
 
             {status && (
-                <div className={`p-4 rounded-lg ${status.includes('Error') ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
+                <div className={`ec-status-banner ${status.includes('Error') ? 'error' : ''}`}>
                     {status}
                 </div>
             )}
 
+            {/* ── TAB 1: CREACIÓN DE EXPEDIENTES ──────────────────────────── */}
             {activeTab === 'creacion' && (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                
-                {/* FORMULARIO DE INGRESO */}
-                <div className="lg:col-span-1 bg-white p-6 rounded-xl shadow-sm border border-gray-200 h-fit">
-                    <h2 className="text-lg font-semibold text-gray-700 mb-4 border-b pb-2">Nuevo Expediente</h2>
-                    
-                    <form onSubmit={handleSubmit} className="space-y-4">
-                        {/* Datos Principales */}
-                        <div>
-                            <label className="block text-xs font-medium text-gray-600 mb-1">Código Expediente (Opcional)</label>
-                            <input type="text" id="expediente_code" value={formData.expediente_code} onChange={handleChange} className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-green-500 outline-none" placeholder="Ej: EXP-2026-001" />
+                <div className="ec-workspace">
+                    {/* IZQUIERDA: FORMULARIO */}
+                    <div className="ec-form-card">
+                        <div className="ec-card-head">
+                            <h2 className="ec-card-title">
+                                <FolderPlus size={16} style={{ color: '#003893' }} />
+                                Nuevo Expediente
+                            </h2>
                         </div>
+                        <div className="ec-card-body">
+                            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+                                {/* Hidden organizational links */}
+                                <div style={{ display: 'none' }}>
+                                    <input type="text" id="regional" value={formData.regional} onChange={handleChange} />
+                                    <input type="text" id="centro" value={formData.centro} onChange={handleChange} />
+                                    <input type="text" id="dependencia" value={formData.dependencia} onChange={handleChange} />
+                                </div>
 
-                        <div className="grid grid-cols-2 gap-4">
-                            <div>
-                                <label className="block text-xs font-medium text-gray-600 mb-1">Id Caja</label>
-                                <input type="text" id="box_id" value={formData.box_id} onChange={handleChange} className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-green-500 outline-none" placeholder="Opcional: ID Caja" />
-                            </div>
-                            <div>
-                                <label className="block text-xs font-medium text-gray-600 mb-1">Fecha Apertura</label>
-                                <input type="date" id="opening_date" value={formData.opening_date} onChange={handleChange} className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-green-500 outline-none" />
-                            </div>
-                        </div>
-
-                        {/* Hidden organizational fields (linking data) */}
-                        <div className="hidden">
-                            <input type="text" id="regional" value={formData.regional} onChange={handleChange} />
-                            <input type="text" id="centro" value={formData.centro} onChange={handleChange} />
-                            <input type="text" id="dependencia" value={formData.dependencia} onChange={handleChange} />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-4">
-                            <div>
-                                <label className="block text-xs font-medium text-gray-600 mb-1">Código (Serie / Subserie)</label>
-                                <select
-                                    id="subserie"
-                                    value={formData.subserie}
-                                    onChange={handleChange}
-                                    className="w-full border-2 border-green-500 rounded-md p-2 text-sm focus:ring-2 focus:ring-green-500 outline-none bg-white"
-                                >
-                                    <option value="">{allSubseries.length > 0 ? '-- Seleccione un código TRD --' : 'Cargando...'}</option>
-                                    {allSubseries.map(s => {
-                                        const code = s.concatenated_code || s.subseries_code || s.series_code || '';
-                                        const name = s.subseries_name || s.series_name || '';
-                                        const label = `${code} - ${name}`;
-                                        return (
-                                            <option key={`${s.type}-${s.id}`} value={code}>
-                                                {label}
-                                            </option>
-                                        );
-                                    })}
-                                </select>
-                                {/* Tipologías disponibles */}
-                                {loadingTypologies && <p className="text-xs text-gray-400 mt-1">Cargando tipologías...</p>}
-                                {!loadingTypologies && typologies.length > 0 && (
-                                    <div className="mt-2">
-                                        <p className="text-xs font-semibold text-green-700 mb-1">Tipologías disponibles:</p>
-                                        <div className="flex flex-wrap gap-1">
-                                            {typologies.map(t => (
-                                                <span key={t.id} className="text-xs bg-green-100 text-green-800 px-2 py-0.5 rounded-full border border-green-300">
-                                                    {t.name}
-                                                </span>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                                {!loadingTypologies && formData.subserie && typologies.length === 0 && (
-                                    <p className="text-xs text-orange-500 mt-1">⚠ Sin tipologías registradas para este código.</p>
-                                )}
-                            </div>
-                            <div>
-                                <label className="block text-xs font-medium text-gray-600 mb-1">Tipo Almacenamiento</label>
-                                <input type="text" id="storage_type" value={formData.storage_type} onChange={handleChange} className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-green-500 outline-none" placeholder="Ej: Físico" />
-                            </div>
-                        </div>
-
-                        <div>
-                            <label className="block text-xs font-medium text-gray-600 mb-1">Título del Expediente</label>
-                            <input type="text" id="title" value={formData.title} onChange={handleChange} className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-green-500 outline-none" placeholder="Nombre descriptivo del expediente" />
-                        </div>
-
-                        {/* Selector de Responsable Individual */}
-                        <div style={{ position: 'relative' }}>
-                            <label className="block text-xs font-medium text-gray-600 mb-1">Responsable del Expediente</label>
-                            <div className="flex gap-2">
-                                <div className="relative flex-grow">
-                                    <input
-                                        type="text"
-                                        placeholder="Buscar usuario por nombre o área..."
-                                        value={individualSearchText}
-                                        onChange={e => {
-                                            setIndividualSearchText(e.target.value);
-                                            setShowIndividualDropdown(true);
-                                        }}
-                                        onFocus={() => setShowIndividualDropdown(true)}
-                                        onBlur={() => setTimeout(() => setShowIndividualDropdown(false), 250)}
-                                        className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-green-500 outline-none"
-                                    />
-                                    {showIndividualDropdown && (
-                                        <div className="absolute z-50 bg-white border border-gray-200 rounded-lg shadow-lg w-full max-h-60 overflow-y-auto mt-1">
-                                            {activeUsers
-                                                .filter(u => {
-                                                    const term = individualSearchText.toLowerCase();
-                                                    return !term || 
-                                                        u.full_name.toLowerCase().includes(term) || 
-                                                        (u.area && u.area.toLowerCase().includes(term));
-                                                })
-                                                .map(u => (
-                                                    <div
-                                                        key={u.id}
-                                                        onMouseDown={() => {
-                                                            setIndividualResponsible(u);
-                                                            setIndividualSearchText(u.full_name);
-                                                            setShowIndividualDropdown(false);
-                                                        }}
-                                                        className="p-2 hover:bg-green-50 cursor-pointer text-xs border-b border-gray-100 transition-colors"
-                                                    >
-                                                        <strong>{u.full_name}</strong> <span className="text-gray-500">({u.area || 'Sin área'} - {u.position || 'Sin cargo'})</span>
-                                                    </div>
-                                                ))
-                                            }
-                                            {activeUsers.filter(u => {
-                                                const term = individualSearchText.toLowerCase();
-                                                return !term || u.full_name.toLowerCase().includes(term) || (u.area && u.area.toLowerCase().includes(term));
-                                            }).length === 0 && (
-                                                <div className="p-3 text-center text-xs text-gray-400">No se encontraron usuarios activos</div>
-                                            )}
+                                {/* Selector TRD a ancho completo arriba */}
+                                <div>
+                                    <label className="ec-label" htmlFor="subserie">Serie / Subserie Documental (TRD)</label>
+                                    <select
+                                        id="subserie"
+                                        className="ec-select highlight"
+                                        value={formData.subserie}
+                                        onChange={handleChange}
+                                    >
+                                        <option value="">{allSubseries.length > 0 ? '-- Seleccione un código TRD --' : 'Cargando catálogo TRD...'}</option>
+                                        {allSubseries.map((s) => {
+                                            const code = s.concatenated_code || s.subseries_code || s.series_code || '';
+                                            const name = s.subseries_name || s.series_name || '';
+                                            return (
+                                                <option key={`${s.type}-${s.id}`} value={code}>
+                                                    {code} - {name}
+                                                </option>
+                                            );
+                                        })}
+                                    </select>
+                                    {loadingTypologies && (
+                                        <p style={{ margin: '6px 0 0', fontSize: 11, color: '#64748B' }}>Cargando tipologías...</p>
+                                    )}
+                                    {!loadingTypologies && typologies.length > 0 && (
+                                        <div className="ec-typology-box">
+                                            <div style={{ fontSize: 10.5, fontWeight: 800, color: '#003893', marginBottom: 5 }}>
+                                                Tipologías disponibles ({typologies.length})
+                                            </div>
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                                {typologies.map((t) => (
+                                                    <span key={t.id} className="ec-typology-chip">{t.name}</span>
+                                                ))}
+                                            </div>
                                         </div>
                                     )}
+                                    {!loadingTypologies && formData.subserie && typologies.length === 0 && (
+                                        <p style={{ margin: '6px 0 0', fontSize: 11, color: '#B45309', fontWeight: 600 }}>
+                                            Sin tipologías registradas para este código TRD.
+                                        </p>
+                                    )}
                                 </div>
-                                {individualResponsible && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setIndividualResponsible(null);
-                                            setIndividualSearchText('');
-                                        }}
-                                        className="bg-red-100 hover:bg-red-200 text-red-600 px-3 rounded-md border border-red-300 flex items-center justify-center transition-colors"
-                                        title="Quitar responsable"
-                                    >
-                                        <X size={16} />
-                                    </button>
-                                )}
-                            </div>
-                        </div>
 
-                        {/* Valores Adicionales (Acordeón Simple) */}
-                        <div className="pt-2">
-                            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">
-                                Campos Personalizados {formData.subserie ? `(${formData.subserie})` : ''}
-                            </p>
-                            <div className="grid grid-cols-2 gap-3">
-                                {[1,2,3,4,5,6,7,8].map(i => (
-                                    <div key={i}>
-                                        <label className="block text-[10px] font-bold text-gray-500 mb-1">
-                                            {currentLabels[`meta_${i}`] || `Valor ${i}`}
-                                        </label>
-                                        <input 
-                                            type="text" 
-                                            id={`valor${i}`} 
-                                            value={formData[`valor${i}`]} 
-                                            onChange={handleChange} 
-                                            className="w-full border border-gray-300 rounded-md p-2 text-xs focus:ring-1 focus:ring-green-400 outline-none" 
-                                            placeholder={currentLabels[`meta_${i}`] || `Valor ${i}`} 
+                                <div className="ec-field-grid">
+                                    <div>
+                                        <label className="ec-label" htmlFor="expediente_code">Código Expediente (Opcional)</label>
+                                        <input
+                                            type="text"
+                                            id="expediente_code"
+                                            className="ec-input"
+                                            value={formData.expediente_code}
+                                            onChange={handleChange}
+                                            placeholder="Ej: 2026EX-000123"
                                         />
                                     </div>
-                                ))}
-                            </div>
+                                    <div>
+                                        <label className="ec-label" htmlFor="storage_type">Tipo Almacenamiento</label>
+                                        <select
+                                            id="storage_type"
+                                            className="ec-select"
+                                            value={formData.storage_type}
+                                            onChange={handleChange}
+                                        >
+                                            <option value="">-- Seleccionar --</option>
+                                            <option value="Electrónico">Electrónico</option>
+                                            <option value="Físico">Físico</option>
+                                            <option value="Digital">Digital</option>
+                                            <option value="Híbrido">Híbrido</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div className="ec-field-grid">
+                                    <div>
+                                        <label className="ec-label" htmlFor="box_id">ID Caja</label>
+                                        <input
+                                            type="text"
+                                            id="box_id"
+                                            className="ec-input"
+                                            value={formData.box_id}
+                                            onChange={handleChange}
+                                            placeholder="Opcional"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="ec-label" htmlFor="opening_date">Fecha Apertura</label>
+                                        <input
+                                            type="date"
+                                            id="opening_date"
+                                            className="ec-input"
+                                            value={formData.opening_date}
+                                            onChange={handleChange}
+                                        />
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label className="ec-label" htmlFor="title">Título del Expediente</label>
+                                    <input
+                                        type="text"
+                                        id="title"
+                                        className="ec-input"
+                                        value={formData.title}
+                                        onChange={handleChange}
+                                        placeholder="Nombre descriptivo del expediente"
+                                    />
+                                </div>
+
+                                <div style={{ position: 'relative' }}>
+                                    <label className="ec-label">Responsable del Expediente</label>
+                                    <div style={{ display: 'flex', gap: 6 }}>
+                                        <div style={{ position: 'relative', flex: 1 }}>
+                                            <input
+                                                type="text"
+                                                className="ec-input"
+                                                placeholder="Buscar usuario por nombre o área..."
+                                                value={individualSearchText}
+                                                onChange={(e) => {
+                                                    setIndividualSearchText(e.target.value);
+                                                    setShowIndividualDropdown(true);
+                                                }}
+                                                onFocus={() => setShowIndividualDropdown(true)}
+                                                onBlur={() => setTimeout(() => setShowIndividualDropdown(false), 250)}
+                                            />
+                                            {showIndividualDropdown && (
+                                                <div style={{
+                                                    position: 'absolute',
+                                                    left: 0,
+                                                    right: 0,
+                                                    maxHeight: 210,
+                                                    overflowY: 'auto',
+                                                    marginTop: 4,
+                                                    background: '#FFFFFF',
+                                                    border: '1px solid #CBD5E1',
+                                                    borderRadius: 10,
+                                                    boxShadow: '0 10px 24px rgba(12,33,70,0.16)',
+                                                    zIndex: 60
+                                                }}>
+                                                    {activeUsers
+                                                        .filter((u) => {
+                                                            const term = individualSearchText.toLowerCase();
+                                                            return !term || u.full_name.toLowerCase().includes(term) || (u.area && u.area.toLowerCase().includes(term));
+                                                        })
+                                                        .map((u) => (
+                                                            <div
+                                                                key={u.id}
+                                                                onMouseDown={() => {
+                                                                    setIndividualResponsible(u);
+                                                                    setIndividualSearchText(u.full_name);
+                                                                    setShowIndividualDropdown(false);
+                                                                }}
+                                                                style={{ padding: '8px 10px', fontSize: 12, borderBottom: '1px solid #F1F5F9', cursor: 'pointer' }}
+                                                            >
+                                                                <strong style={{ color: '#0C2146' }}>{u.full_name}</strong>{' '}
+                                                                <span style={{ color: '#64748B', fontSize: 11 }}>({u.area || 'Sin área'})</span>
+                                                            </div>
+                                                        ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                        {individualResponsible && (
+                                            <button
+                                                type="button"
+                                                className="ec-icon-btn danger"
+                                                title="Quitar responsable"
+                                                onClick={() => {
+                                                    setIndividualResponsible(null);
+                                                    setIndividualSearchText('');
+                                                }}
+                                            >
+                                                <X size={14} />
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* Esquema Oficial de Metadatos */}
+                                <div className="ec-meta-section">
+                                    {(() => {
+                                        const officialIdx = [1, 2, 3, 4, 5, 6, 7, 8].filter((i) => {
+                                            const lbl = String(currentLabels[`meta_${i}`] || '').trim();
+                                            return lbl && !/^valor\s*\d+$/i.test(lbl);
+                                        });
+                                        const hasOfficialSchema = officialIdx.length > 0;
+                                        const indicesToRender = hasOfficialSchema ? officialIdx : [1, 2, 3, 4];
+                                        return (
+                                            <>
+                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+                                                    <span style={{ fontSize: 11.5, fontWeight: 800, color: '#0C2146', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                                                        Metadatos {formData.subserie ? `(${formData.subserie})` : ''}
+                                                    </span>
+                                                    {hasOfficialSchema && (
+                                                        <span className="ec-count-badge">{officialIdx.length} campos TRD</span>
+                                                    )}
+                                                </div>
+                                                {hasOfficialSchema && (
+                                                    <div style={{ marginBottom: 10 }}>
+                                                        <a
+                                                            href={`/api/seguimiento/plantilla-metadatos-excel?codigo_trd=${encodeURIComponent(formData.subserie)}`}
+                                                            style={{ fontSize: 11.5, fontWeight: 700, color: '#003893', textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                                        >
+                                                            <Download size={12} /> Descargar Formato Excel Oficial ({formData.subserie})
+                                                        </a>
+                                                    </div>
+                                                )}
+                                                <div className="ec-field-grid">
+                                                    {indicesToRender.map((i) => {
+                                                        const lbl = currentLabels[`meta_${i}`] || `Valor ${i}`;
+                                                        return (
+                                                            <div key={i} className={hasOfficialSchema ? 'ec-meta-field' : ''}>
+                                                                <label className="ec-label" htmlFor={`valor${i}`} style={{ fontSize: 11 }}>
+                                                                    {hasOfficialSchema ? `V${i}. ${lbl} *` : lbl}
+                                                                </label>
+                                                                <input
+                                                                    type="text"
+                                                                    id={`valor${i}`}
+                                                                    className="ec-input"
+                                                                    required={hasOfficialSchema}
+                                                                    value={formData[`valor${i}`]}
+                                                                    onChange={handleChange}
+                                                                    placeholder={lbl}
+                                                                />
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </>
+                                        );
+                                    })()}
+                                </div>
+
+                                <button type="submit" className="ec-btn-primary" style={{ width: '100%', padding: '10px 14px', marginTop: 4 }}>
+                                    <Plus size={16} /> Agregar a la Bandeja
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+
+                    {/* DERECHA: BANDEJA DE REGISTROS */}
+                    <div className="ec-staging-card">
+                        <div className="ec-card-head">
+                            <h2 className="ec-card-title">
+                                <FileText size={16} style={{ color: '#003893' }} />
+                                Bandeja de Registros
+                                <span className="ec-count-badge">{expedientes.length}</span>
+                            </h2>
+                            {expedientes.length > 0 && (
+                                <button type="button" className="ec-btn-danger-outline" onClick={handleClearTable}>
+                                    <Trash size={12} /> Vaciar Bandeja
+                                </button>
+                            )}
                         </div>
 
-                        <div className="pt-4">
-                            <button type="submit" className="w-full bg-green-600 hover:bg-green-700 text-white py-2 rounded-md font-medium transition-colors flex items-center justify-center gap-2">
-                                <FileText size={16} /> Agregar a la Tabla
+                        {expedientes.length === 0 ? (
+                            <div className="ec-empty-state">
+                                <div className="ec-empty-icon">
+                                    <FileSpreadsheet size={28} />
+                                </div>
+                                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#0C2146' }}>
+                                    La bandeja está vacía
+                                </h3>
+                                <p style={{ margin: 0, fontSize: 12.5, maxWidth: 360, lineHeight: 1.45 }}>
+                                    Diligencia el formulario de la izquierda y haz clic en <strong>“Agregar a la Bandeja”</strong>, o importa varios expedientes de una sola vez desde Excel.
+                                </p>
+                                <label className="ec-btn-primary" style={{ marginTop: 6, cursor: 'pointer' }}>
+                                    <Upload size={14} /> Cargar desde Excel (.xlsx)
+                                    <input
+                                        type="file"
+                                        accept=".xlsx,.xls"
+                                        onChange={(e) => { handleFileUpload(e); e.target.value = ''; }}
+                                        style={{ display: 'none' }}
+                                    />
+                                </label>
+                            </div>
+                        ) : (
+                            <>
+                                <div style={{ overflowX: 'auto', maxHeight: 540 }}>
+                                    <table className="ec-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Código</th>
+                                                <th>Subserie</th>
+                                                <th>Título</th>
+                                                <th>Responsable</th>
+                                                <th>Caja / Apertura</th>
+                                                {activeMetaIndices.map((i) => (
+                                                    <th key={i}>{currentLabels[`meta_${i}`] || `Valor ${i}`}</th>
+                                                ))}
+                                                <th style={{ textAlign: 'center' }}>Acción</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {expedientes.map((exp, index) => (
+                                                <tr key={exp.id || index}>
+                                                    <td style={{ fontWeight: 700, color: '#0C2146', whiteSpace: 'nowrap' }}>
+                                                        {exp.expediente_code || '—'}
+                                                    </td>
+                                                    <td style={{ fontFamily: 'ui-monospace, monospace', fontSize: 11.5, color: '#003893', whiteSpace: 'nowrap' }}>
+                                                        {exp.subserie || '—'}
+                                                    </td>
+                                                    <td style={{ fontWeight: 600, color: '#0F172A', maxWidth: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={exp.title}>
+                                                        {exp.title || 'Sin título'}
+                                                    </td>
+                                                    <td style={{ fontSize: 11.5, color: '#475569' }}>
+                                                        {exp.assigned_user_name || 'Sin asignar'}
+                                                    </td>
+                                                    <td style={{ fontSize: 11.5, color: '#64748B', whiteSpace: 'nowrap' }}>
+                                                        {exp.box_id || '—'} · {exp.opening_date || '—'}
+                                                    </td>
+                                                    {activeMetaIndices.map((i) => (
+                                                        <td key={i} style={{ fontSize: 11.5, color: '#475569' }}>
+                                                            {exp.metadata_values?.[`valor${i}`] || '—'}
+                                                        </td>
+                                                    ))}
+                                                    <td style={{ textAlign: 'center' }}>
+                                                        <div style={{ display: 'inline-flex', gap: 5 }}>
+                                                            <button
+                                                                type="button"
+                                                                className="ec-icon-btn"
+                                                                title="Editar en el formulario"
+                                                                onClick={() => handleSelectRow(exp)}
+                                                            >
+                                                                <Pencil size={13} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="ec-icon-btn danger"
+                                                                title="Quitar de la bandeja"
+                                                                onClick={() => handleDelete(index)}
+                                                            >
+                                                                <Trash size={13} />
+                                                            </button>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div className="ec-staging-footer">
+                                    <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
+                                        <strong>{expedientes.length}</strong> expediente(s) listos para registrar en la base de datos.
+                                    </span>
+                                    <button
+                                        type="button"
+                                        className="ec-btn-navy"
+                                        disabled={loading}
+                                        onClick={saveToBackend}
+                                    >
+                                        <Save size={14} /> {loading ? 'Guardando...' : `Guardar ${expedientes.length} en BD`}
+                                    </button>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {/* ── TAB 2: EXPEDIENTES CREADOS ──────────────────────────────── */}
+            {activeTab === 'visualizador' && (
+                <div className="ec-saved-card">
+                    <div className="ec-card-head">
+                        <h2 className="ec-card-title">
+                            <Database size={16} style={{ color: '#003893' }} />
+                            Expedientes Creados en el Sistema
+                            <span className="ec-count-badge">{savedExpedientes.length}</span>
+                        </h2>
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', flex: '1 1 320px', justifyContent: 'flex-end' }}>
+                            <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: 380 }}>
+                                <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#64748B', pointerEvents: 'none' }} />
+                                <input
+                                    type="text"
+                                    className="ec-input"
+                                    style={{ paddingLeft: 32 }}
+                                    placeholder="Buscar por código, título, caja o subserie..."
+                                    value={savedSearchTerm}
+                                    onChange={(e) => setSavedSearchTerm(e.target.value)}
+                                    onKeyDown={(e) => e.key === 'Enter' && fetchSavedExpedientes()}
+                                />
+                            </div>
+                            <button type="button" className="ec-btn-primary" onClick={fetchSavedExpedientes} disabled={savedLoading}>
+                                <RefreshCw size={14} className={savedLoading ? 'animate-spin' : ''} />
+                                {savedLoading ? 'Buscando...' : 'Buscar / Actualizar'}
                             </button>
                         </div>
-                    </form>
-                </div>
-
-                {/* VISTA DE TABLA */}
-                <div className="lg:col-span-2 bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden flex flex-col h-[600px]">
-                    <div className="p-4 border-b flex justify-between items-center bg-gray-50">
-                        <h2 className="text-lg font-semibold text-gray-700">Registros Actuales ({expedientes.length})</h2>
-                        <button onClick={handleClearTable} className="text-xs text-red-600 hover:text-red-800 font-medium px-2 py-1 border border-red-200 rounded hover:bg-red-50 transition-colors">
-                            Vaciar Tabla
-                        </button>
                     </div>
-                    
-                    <div className="overflow-x-auto overflow-y-auto flex-grow table-container">
-                        <table className="w-full text-left border-collapse whitespace-nowrap">
-                            <thead className="sticky top-0 bg-gray-100 z-10 shadow-sm">
-                                <tr className="text-gray-600 text-xs uppercase tracking-wider">
-                                    <th className="p-3 border-b">Cód. Exp.</th>
-                                    <th className="p-3 border-b">Id Caja</th>
-                                    <th className="p-3 border-b">Apertura</th>
-                                    <th className="p-3 border-b">Código</th>
-                                    <th className="p-3 border-b">Tipo</th>
-                                    <th className="p-3 border-b">Título</th>
-                                    <th className="p-3 border-b">Responsable</th>
-                                    {[1, 2, 3, 4, 5, 6, 7, 8].map(i => (
-                                        <th key={i} className="p-3 border-b">{currentLabels[`meta_${i}`] || `Valor ${i}`}</th>
-                                    ))}
-                                    <th className="p-3 border-b text-center">Acción</th>
+
+                    <div style={{ overflowX: 'auto' }}>
+                        <table className="ec-table">
+                            <thead>
+                                <tr>
+                                    <th>Código</th>
+                                    <th>Título</th>
+                                    <th>Caja</th>
+                                    <th>Subserie</th>
+                                    <th>Fecha Apertura</th>
+                                    <th style={{ textAlign: 'center' }}>Acciones</th>
                                 </tr>
                             </thead>
-                            <tbody className="text-sm divide-y divide-gray-200">
-                                {expedientes.length === 0 ? (
-                                    <tr>
-                                        <td colSpan="15" className="p-8 text-center text-gray-400">
-                                            No hay registros. Llena el formulario para agregar expedientes.
-                                        </td>
-                                    </tr>
-                                ) : (
-                                    expedientes.map((exp, index) => {
-                                        return (
-                                            <tr key={index} className="hover:bg-green-50 transition-colors">
-                                                <td className="p-3 font-medium text-gray-700">{exp.expediente_code || '-'}</td>
-                                                <td className="p-3">{exp.box_id}</td>
-                                                <td className="p-3">{exp.opening_date}</td>
-                                                <td className="p-3 text-gray-600">{exp.subserie}</td>
-                                                <td className="p-3"><span className="bg-gray-200 text-gray-700 px-2 py-1 rounded text-xs">{exp.storage_type}</span></td>
-                                                <td className="p-3 font-medium text-green-900 max-w-xs truncate" title={exp.title}>{exp.title}</td>
-                                                <td className="p-3 text-xs text-gray-600 font-semibold">{exp.assigned_user_name || 'Sin asignar'}</td>
-                                                {[1, 2, 3, 4, 5, 6, 7, 8].map(i => (
-                                                    <td key={i} className="p-3 text-xs text-gray-500">
-                                                        {exp.metadata_values[`valor${i}`] || '-'}
-                                                    </td>
-                                                ))}
-                                                <td className="p-3 text-center">
-                                                    <div className="flex justify-center gap-2">
-                                                        <button 
-                                                            onClick={() => handleSelectRow(exp)} 
-                                                            className="text-blue-500 hover:text-blue-700 bg-blue-100 hover:bg-blue-200 w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors"
-                                                            title="Seleccionar para editar"
-                                                        >
-                                                            <FileText size={14} />
-                                                        </button>
-                                                        <button 
-                                                            onClick={() => handleDelete(index)} 
-                                                            className="text-red-500 hover:text-red-700 bg-red-100 hover:bg-red-200 w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors"
-                                                            title="Eliminar de la lista"
-                                                        >
-                                                            <Trash size={14} />
-                                                        </button>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })
-                                )}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-            </div>
-            )} {/* FIN TAB CREACION */}
-
-            {/* VISTA DEL VISUALIZADOR */}
-            {activeTab === 'visualizador' && (
-                <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 w-full mb-6 relative">
-                    <div className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
-                        <div className="relative w-full md:w-1/2">
-                            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
-                            <input
-                                type="text"
-                                placeholder="Buscar por código, título, caja o subserie..."
-                                value={savedSearchTerm}
-                                onChange={e => setSavedSearchTerm(e.target.value)}
-                                onKeyDown={e => e.key === 'Enter' && fetchSavedExpedientes()}
-                                className="w-full pl-10 pr-4 py-3 border-2 border-green-500 rounded-lg focus:ring-2 focus:ring-green-200 outline-none text-sm font-medium transition-all"
-                            />
-                        </div>
-                        <button
-                            onClick={fetchSavedExpedientes}
-                            disabled={savedLoading}
-                            className="bg-green-700 hover:bg-green-800 text-white px-6 py-3 rounded-lg font-bold shadow-md transition-all flex items-center gap-2 whitespace-nowrap min-w-max"
-                        >
-                            <RefreshCw size={18} className={savedLoading ? 'animate-spin' : ''} /> 
-                            {savedLoading ? 'Buscando...' : 'Buscar / Actualizar'}
-                        </button>
-                    </div>
-                    
-                    <div className="overflow-x-auto rounded-lg border border-gray-200 shadow-inner">
-                        <table className="w-full text-left border-collapse whitespace-nowrap text-sm">
-                            <thead className="bg-green-50 border-b-2 border-green-200">
-                                <tr className="text-green-800 font-semibold uppercase text-xs tracking-wider">
-                                    <th className="p-4 border-b">Código</th>
-                                    <th className="p-4 border-b">Título</th>
-                                    <th className="p-4 border-b">Caja</th>
-                                    <th className="p-4 border-b">Subserie</th>
-                                    <th className="p-4 border-b">Fecha Apertura</th>
-                                    <th className="p-4 border-b text-center">Acción</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-100">
+                            <tbody>
                                 {savedLoading ? (
                                     <tr>
-                                        <td colSpan="6" className="p-10 text-center text-gray-500 font-medium">Buscando en la base de datos...</td>
+                                        <td colSpan="6" style={{ padding: 36, textAlign: 'center', color: '#64748B', fontWeight: 600 }}>
+                                            Buscando en la base de datos...
+                                        </td>
                                     </tr>
                                 ) : savedExpedientes.length > 0 ? (
                                     savedExpedientes.map((exp) => (
-                                        <tr key={exp.id} className="hover:bg-gray-50 transition-colors">
-                                            <td className="p-4 font-bold text-green-900">{exp.expediente_code}</td>
-                                            <td className="p-4 text-gray-700">{exp.title || <span className="text-gray-400 italic">Sin título</span>}</td>
-                                            <td className="p-4 text-gray-600">{exp.box_id || '-'}</td>
-                                            <td className="p-4 text-gray-600">{exp.subserie}</td>
-                                            <td className="p-4 text-gray-600">{exp.opening_date ? exp.opening_date.slice(0, 10) : '-'}</td>
-                                            <td className="p-4">
-                                                <div className="flex gap-2 justify-center">
-                                                    <button 
-                                                        onClick={() => setEditExpModal(exp)} 
-                                                        className="text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded flex items-center gap-1 text-xs font-semibold transition-colors"
+                                        <tr key={exp.id}>
+                                            <td style={{ fontWeight: 800, color: '#0C2146', whiteSpace: 'nowrap' }}>
+                                                {exp.expediente_code || `ID-${exp.id}`}
+                                            </td>
+                                            <td style={{ color: '#0F172A', fontWeight: 500 }}>
+                                                {exp.title || <span style={{ color: '#94A3B8', fontStyle: 'italic' }}>Sin título</span>}
+                                            </td>
+                                            <td style={{ color: '#475569' }}>{exp.box_id || '—'}</td>
+                                            <td style={{ fontFamily: 'ui-monospace, monospace', fontSize: 11.5, color: '#003893' }}>{exp.subserie || '—'}</td>
+                                            <td style={{ color: '#475569', whiteSpace: 'nowrap' }}>{exp.opening_date ? exp.opening_date.slice(0, 10) : '—'}</td>
+                                            <td style={{ textAlign: 'center' }}>
+                                                <div style={{ display: 'inline-flex', gap: 6 }}>
+                                                    <button
+                                                        type="button"
+                                                        className="ec-btn-secondary"
+                                                        style={{ padding: '5px 10px', fontSize: 11.5 }}
+                                                        onClick={() => setEditExpModal(exp)}
                                                     >
-                                                        ✏️ Editar
+                                                        <Pencil size={12} /> Editar
                                                     </button>
-                                                    <button 
-                                                        onClick={() => handleDeleteSaved(exp.id)} 
-                                                        className="text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded flex items-center gap-1 text-xs font-semibold transition-colors"
+                                                    <button
+                                                        type="button"
+                                                        className="ec-btn-danger-outline"
+                                                        onClick={() => handleDeleteSaved(exp.id)}
                                                     >
-                                                        <Trash size={14} /> Eliminar
+                                                        <Trash size={12} /> Eliminar
                                                     </button>
                                                 </div>
                                             </td>
@@ -1345,9 +1573,8 @@ function ExpedienteCreation() {
                                     ))
                                 ) : (
                                     <tr>
-                                        <td colSpan="6" className="p-16 text-center text-gray-400">
-                                            <Database size={48} className="mx-auto mb-4 opacity-20" />
-                                            <p className="text-base font-medium">No se encontraron expedientes en el sistema</p>
+                                        <td colSpan="6" style={{ padding: 48, textAlign: 'center', color: '#64748B' }}>
+                                            No se encontraron expedientes en el sistema.
                                         </td>
                                     </tr>
                                 )}
@@ -1355,62 +1582,68 @@ function ExpedienteCreation() {
                         </table>
                     </div>
                 </div>
-            )} {/* FIN TAB VISUALIZADOR */}
+            )}
 
-            {/* MODAL EDITAR EXPEDIENTE */}
+            {/* ── MODAL EDITAR EXPEDIENTE (Azul Institucional) ─────────────── */}
             {editExpModal && (
-                <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
-                        <div className="bg-blue-600 text-white p-4 flex justify-between items-center">
-                            <h3 className="font-bold text-lg flex items-center gap-2">✏️ Editar Expediente</h3>
-                            <button onClick={() => setEditExpModal(null)} className="text-white hover:text-gray-200 transition-colors"><X size={24} /></button>
+                <div className="fixed inset-0 bg-[#0C2146]/55 backdrop-blur-xs z-50 flex items-center justify-center p-4" onClick={() => setEditExpModal(null)}>
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh] border border-slate-200" onClick={(e) => e.stopPropagation()}>
+                        <div style={{ background: 'linear-gradient(120deg, #0C2146 0%, #003893 100%)' }} className="text-white p-4 flex justify-between items-center">
+                            <h3 className="font-bold text-base flex items-center gap-2 m-0">
+                                <Pencil size={16} /> Editar Expediente
+                            </h3>
+                            <button type="button" onClick={() => setEditExpModal(null)} className="text-white/80 hover:text-white bg-white/10 rounded-lg p-1 cursor-pointer border-0">
+                                <X size={18} />
+                            </button>
                         </div>
-                        
-                        <div className="p-6 space-y-4 overflow-y-auto">
+
+                        <div className="p-5 space-y-3.5 overflow-y-auto">
                             <div>
-                                <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">CÓDIGO EXPEDIENTE</label>
-                                <input 
-                                    type="text" 
-                                    value={editExpModal.expediente_code || ''} 
-                                    onChange={e => setEditExpModal({...editExpModal, expediente_code: e.target.value})} 
-                                    className="w-full border border-gray-300 rounded-md p-3 focus:ring-2 focus:ring-blue-500 outline-none" 
+                                <label className="ec-label">Código Expediente</label>
+                                <input
+                                    type="text"
+                                    className="ec-input"
+                                    value={editExpModal.expediente_code || ''}
+                                    onChange={(e) => setEditExpModal({ ...editExpModal, expediente_code: e.target.value })}
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">TÍTULO</label>
-                                <input 
-                                    type="text" 
-                                    value={editExpModal.title || ''} 
-                                    onChange={e => setEditExpModal({...editExpModal, title: e.target.value})} 
-                                    className="w-full border border-gray-300 rounded-md p-3 focus:ring-2 focus:ring-blue-500 outline-none" 
+                                <label className="ec-label">Título</label>
+                                <input
+                                    type="text"
+                                    className="ec-input"
+                                    value={editExpModal.title || ''}
+                                    onChange={(e) => setEditExpModal({ ...editExpModal, title: e.target.value })}
                                 />
                             </div>
-                            <div>
-                                <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">SUBSERIE</label>
-                                <input 
-                                    type="text" 
-                                    value={editExpModal.subserie || ''} 
-                                    onChange={e => setEditExpModal({...editExpModal, subserie: e.target.value})} 
-                                    className="w-full border border-gray-300 rounded-md p-3 focus:ring-2 focus:ring-blue-500 outline-none" 
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">ID CAJA</label>
-                                <input 
-                                    type="text" 
-                                    value={editExpModal.box_id || ''} 
-                                    onChange={e => setEditExpModal({...editExpModal, box_id: e.target.value})} 
-                                    className="w-full border border-gray-300 rounded-md p-3 focus:ring-2 focus:ring-blue-500 outline-none" 
-                                />
+                            <div className="ec-field-grid">
+                                <div>
+                                    <label className="ec-label">Subserie</label>
+                                    <input
+                                        type="text"
+                                        className="ec-input"
+                                        value={editExpModal.subserie || ''}
+                                        onChange={(e) => setEditExpModal({ ...editExpModal, subserie: e.target.value })}
+                                    />
+                                </div>
+                                <div>
+                                    <label className="ec-label">ID Caja</label>
+                                    <input
+                                        type="text"
+                                        className="ec-input"
+                                        value={editExpModal.box_id || ''}
+                                        onChange={(e) => setEditExpModal({ ...editExpModal, box_id: e.target.value })}
+                                    />
+                                </div>
                             </div>
                         </div>
-                        
-                        <div className="p-4 bg-gray-50 border-t flex justify-end">
-                            <button 
-                                onClick={handleUpdateExpediente} 
-                                className="bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 px-6 rounded-lg shadow transition-colors flex items-center gap-2"
-                            >
-                                <Save size={18} /> Guardar Cambios
+
+                        <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+                            <button type="button" className="ec-btn-secondary" onClick={() => setEditExpModal(null)}>
+                                Cancelar
+                            </button>
+                            <button type="button" className="ec-btn-primary" onClick={handleUpdateExpediente}>
+                                <Save size={15} /> Guardar Cambios
                             </button>
                         </div>
                     </div>
@@ -1422,16 +1655,16 @@ function ExpedienteCreation() {
             ══════════════════════════════════════════ */}
             {showPreviewModal && (
                 <div className="fixed inset-0 z-[200] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[96vw] max-h-[94vh] flex flex-col overflow-hidden border border-green-200">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[96vw] max-h-[94vh] flex flex-col overflow-hidden border border-blue-200">
 
                         {/* ── Header ── */}
-                        <div style={{background: 'linear-gradient(135deg, #14532d 0%, #166534 60%, #15803d 100%)'}} className="p-5 text-white">
+                        <div style={{background: 'linear-gradient(135deg, #0C2146 0%, #0C2146 60%, #003893 100%)'}} className="p-5 text-white">
                             <div className="flex justify-between items-start mb-4">
                                 <div>
                                     <h2 className="text-xl font-bold flex items-center gap-2">
                                         <FileText size={22}/> Vista Previa — Revisión antes de Cargar
                                     </h2>
-                                    <p className="text-green-300 text-sm mt-1">Revise cada fila. Los datos con advertencias se marcan en naranja/rojo. Confirme sólo si todo está correcto.</p>
+                                    <p className="text-blue-300 text-sm mt-1">Revise cada fila. Los datos con advertencias se marcan en naranja/rojo. Confirme sólo si todo está correcto.</p>
                                 </div>
                                 <button
                                     onClick={() => { setShowPreviewModal(false); setPreviewData([]); setPreviewLabels({}); }}
@@ -1444,11 +1677,11 @@ function ExpedienteCreation() {
                                 <div className="flex flex-wrap gap-3">
                                     <div className="bg-white/15 rounded-xl px-5 py-2.5 text-center min-w-[90px]">
                                         <div className="text-2xl font-black">{previewData.length}</div>
-                                        <div className="text-[10px] text-green-200 uppercase tracking-widest">Total</div>
+                                        <div className="text-[10px] text-blue-200 uppercase tracking-widest">Total</div>
                                     </div>
-                                    <div className="bg-emerald-500/25 rounded-xl px-5 py-2.5 text-center min-w-[90px]">
-                                        <div className="text-2xl font-black text-emerald-200">{previewData.filter(e => getRowWarnings(e).length === 0).length}</div>
-                                        <div className="text-[10px] text-emerald-300 uppercase tracking-widest">Sin errores</div>
+                                    <div className="bg-blue-500/25 rounded-xl px-5 py-2.5 text-center min-w-[90px]">
+                                        <div className="text-2xl font-black text-blue-200">{previewData.filter(e => getRowWarnings(e).length === 0).length}</div>
+                                        <div className="text-[10px] text-blue-300 uppercase tracking-widest">Sin errores</div>
                                     </div>
                                     <div className="bg-orange-400/25 rounded-xl px-5 py-2.5 text-center min-w-[90px]">
                                         <div className="text-2xl font-black text-orange-200">{previewData.filter(e => getRowWarnings(e).length > 0 && e.subserie).length}</div>
@@ -1462,11 +1695,11 @@ function ExpedienteCreation() {
                                 
                                 {/* Asignador masivo en el modal */}
                                 <div className="bg-white/10 backdrop-blur-md border border-white/20 p-3 rounded-xl flex items-center gap-3">
-                                    <div className="text-xs font-bold uppercase tracking-wider text-green-100">
+                                    <div className="text-xs font-bold uppercase tracking-wider text-blue-100">
                                         Asignar responsable a todo el lote:
                                     </div>
                                     <select
-                                        className="bg-green-900 border border-green-700 rounded-lg p-2 text-xs text-white outline-none focus:ring-1 focus:ring-green-400 cursor-pointer min-w-[200px]"
+                                        className="bg-blue-900 border border-blue-700 rounded-lg p-2 text-xs text-white outline-none focus:ring-1 focus:ring-blue-400 cursor-pointer min-w-[200px]"
                                         value=""
                                         onChange={e => {
                                             const val = e.target.value;
@@ -1524,7 +1757,7 @@ function ExpedienteCreation() {
                                         const warns = getRowWarnings(exp);
                                         const trdValid = isValidTRD(exp.subserie);
                                         const isError = !exp.subserie;
-                                        const rowBg = isError ? '#fff7f7' : warns.length > 0 ? '#fffbeb' : (rowIdx % 2 === 0 ? '#ffffff' : '#f0fdf4');
+                                        const rowBg = isError ? '#fff7f7' : warns.length > 0 ? '#fffbeb' : (rowIdx % 2 === 0 ? '#ffffff' : '#F0F5FF');
                                         // Estilos reutilizables para inputs inline
                                         const cellInput = {
                                             width: '100%', background: 'transparent', border: 'none',
@@ -1540,7 +1773,7 @@ function ExpedienteCreation() {
                                                 {/* Estado */}
                                                 <td className="px-3 py-2">
                                                     {warns.length === 0 ? (
-                                                        <span style={{background: '#dcfce7', color: '#15803d', fontSize: '11px', padding: '2px 8px', borderRadius: '999px', fontWeight: 700}}>✓ OK</span>
+                                                        <span style={{background: '#DBEAFE', color: '#003893', fontSize: '11px', padding: '2px 8px', borderRadius: '999px', fontWeight: 700}}>✓ OK</span>
                                                     ) : (
                                                         <span title={warns.join(' | ')} style={{
                                                             background: isError ? '#fee2e2' : '#ffedd5',
@@ -1584,9 +1817,9 @@ function ExpedienteCreation() {
                                                             style={{
                                                                 ...cellInput,
                                                                 fontFamily: 'monospace', fontWeight: 700,
-                                                                borderBottomColor: trdValid ? '#16a34a' : (exp.subserie ? '#dc2626' : '#cbd5e1'),
+                                                                borderBottomColor: trdValid ? '#1D4ED8' : (exp.subserie ? '#dc2626' : '#cbd5e1'),
                                                                 borderBottomStyle: 'solid',
-                                                                color: trdValid ? '#15803d' : (exp.subserie ? '#dc2626' : '#6b7280'),
+                                                                color: trdValid ? '#003893' : (exp.subserie ? '#dc2626' : '#6b7280'),
                                                                 minWidth: '130px'
                                                             }}
                                                             value={exp.subserie || ''}
@@ -1595,13 +1828,13 @@ function ExpedienteCreation() {
                                                             title={trdValid ? 'Código TRD válido ✓' : (exp.subserie ? 'Código TRD no reconocido – verifíquelo' : 'Ingrese el código TRD')}
                                                         />
                                                         {exp.subserie && (
-                                                            <span style={{fontSize: '14px', fontWeight: 900, color: trdValid ? '#16a34a' : '#dc2626', flexShrink: 0}}>
+                                                            <span style={{fontSize: '14px', fontWeight: 900, color: trdValid ? '#1D4ED8' : '#dc2626', flexShrink: 0}}>
                                                                 {trdValid ? '✓' : '✗'}
                                                             </span>
                                                         )}
                                                     </div>
                                                     {exp.subserie && trdValid && (
-                                                        <div style={{fontSize: '9px', color: '#16a34a', marginTop: '1px', paddingLeft: '4px'}}>
+                                                        <div style={{fontSize: '9px', color: '#1D4ED8', marginTop: '1px', paddingLeft: '4px'}}>
                                                             {allSubseries.find(s => (s.subseries_code || s.concatenated_code) === exp.subserie.trim())?.subseries_name || ''}
                                                         </div>
                                                     )}
@@ -1686,7 +1919,7 @@ function ExpedienteCreation() {
                                     </span>
                                 )}
                                 {previewData.filter(e => !e.subserie).length === 0 && (
-                                    <span style={{color: '#15803d', fontWeight: 500}}>✓ Todos los registros tienen código TRD asignado.</span>
+                                    <span style={{color: '#003893', fontWeight: 500}}>✓ Todos los registros tienen código TRD asignado.</span>
                                 )}
                             </div>
                             <div className="flex gap-3">
@@ -1699,7 +1932,7 @@ function ExpedienteCreation() {
                                 <button
                                     onClick={handleConfirmPreview}
                                     className="px-6 py-2.5 rounded-xl font-bold text-white shadow-lg transition-all flex items-center gap-2"
-                                    style={{background: 'linear-gradient(135deg, #16a34a, #15803d)', boxShadow: '0 4px 15px rgba(22,163,74,0.4)'}}
+                                    style={{background: 'linear-gradient(135deg, #1D4ED8, #003893)', boxShadow: '0 4px 15px rgba(29, 78, 216,0.4)'}}
                                 >
                                     <Save size={16}/> Confirmar y Cargar {previewData.length} Registros →
                                 </button>
@@ -1717,8 +1950,8 @@ function ExpedienteCreation() {
                 <div className="fixed inset-0 z-[200] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
                     <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[96vw] max-h-[94vh] flex flex-col overflow-hidden border border-amber-300">
 
-                        {/* ── Header con Branding SENA ── */}
-                        <div style={{background: 'linear-gradient(135deg, #78350f 0%, #b45309 50%, #d97706 100%)'}} className="p-5 text-white">
+                        {/* ── Header Institucional Azul ── */}
+                        <div style={{background: 'linear-gradient(120deg, #0C2146 0%, #003893 100%)'}} className="p-5 text-white">
                             <div className="flex justify-between items-start mb-3">
                                 <div>
                                     <h2 className="text-xl font-bold flex items-center gap-2">
@@ -1743,9 +1976,9 @@ function ExpedienteCreation() {
                                         <div className="text-xl font-black">{updatePreviewData.summary?.total || 0}</div>
                                         <div className="text-[10px] text-amber-100 uppercase tracking-wider font-semibold">Total Excel</div>
                                     </div>
-                                    <div className="bg-emerald-500/30 backdrop-blur-sm border border-emerald-400/40 rounded-xl px-4 py-2 text-center min-w-[80px]">
-                                        <div className="text-xl font-black text-emerald-200">{updatePreviewData.summary?.withChanges || 0}</div>
-                                        <div className="text-[10px] text-emerald-100 uppercase tracking-wider font-bold">Con Cambios</div>
+                                    <div className="bg-blue-500/30 backdrop-blur-sm border border-blue-400/40 rounded-xl px-4 py-2 text-center min-w-[80px]">
+                                        <div className="text-xl font-black text-blue-200">{updatePreviewData.summary?.withChanges || 0}</div>
+                                        <div className="text-[10px] text-blue-100 uppercase tracking-wider font-bold">Con Cambios</div>
                                     </div>
                                     <div className="bg-blue-500/25 backdrop-blur-sm border border-blue-400/30 rounded-xl px-4 py-2 text-center min-w-[80px]">
                                         <div className="text-xl font-black text-blue-100">{updatePreviewData.summary?.unchanged || 0}</div>
@@ -1758,9 +1991,9 @@ function ExpedienteCreation() {
                                         </div>
                                     )}
                                     {updatePreviewData.summary?.ambiguous > 0 && (
-                                        <div className="bg-purple-500/30 backdrop-blur-sm border border-purple-400/40 rounded-xl px-4 py-2 text-center min-w-[80px]">
-                                            <div className="text-xl font-black text-purple-200">{updatePreviewData.summary?.ambiguous || 0}</div>
-                                            <div className="text-[10px] text-purple-100 uppercase tracking-wider font-semibold">Ambiguos</div>
+                                        <div className="bg-amber-500/30 backdrop-blur-sm border border-amber-400/40 rounded-xl px-4 py-2 text-center min-w-[80px]">
+                                            <div className="text-xl font-black text-amber-100">{updatePreviewData.summary?.ambiguous || 0}</div>
+                                            <div className="text-[10px] text-amber-50 uppercase tracking-wider font-semibold">Ambiguos</div>
                                         </div>
                                     )}
                                 </div>
@@ -1789,7 +2022,7 @@ function ExpedienteCreation() {
                                     onClick={() => setUpdateFilter('changed')}
                                     className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
                                         updateFilter === 'changed' 
-                                            ? 'bg-emerald-600 text-white shadow-sm' 
+                                            ? 'bg-blue-600 text-white shadow-sm' 
                                             : 'bg-white text-gray-700 hover:bg-gray-100 border border-gray-200'
                                     }`}
                                 >
@@ -1837,7 +2070,7 @@ function ExpedienteCreation() {
                                 <button
                                     type="button"
                                     onClick={selectAllChanges}
-                                    className="text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                                    className="text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-300 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
                                 >
                                     ✓ Seleccionar Todos
                                 </button>
@@ -1871,7 +2104,7 @@ function ExpedienteCreation() {
                                                         if (e.target.checked) selectAllChanges();
                                                         else deselectAllChanges();
                                                     }}
-                                                    className="accent-emerald-600 h-4 w-4 cursor-pointer"
+                                                    className="accent-[#003893] h-4 w-4 cursor-pointer"
                                                 />
                                                 <span className="text-[10px] text-gray-500">#</span>
                                             </div>
@@ -1895,7 +2128,7 @@ function ExpedienteCreation() {
                                                 key={row.rowIndex} 
                                                 className={`transition-colors ${
                                                     row.status === 'changed' && row.id && selectedUpdateIds.has(row.id)
-                                                        ? 'bg-emerald-50/40 hover:bg-emerald-50/70' 
+                                                        ? 'bg-blue-50/40 hover:bg-blue-50/70' 
                                                         : 'hover:bg-gray-50'
                                                 }`}
                                             >
@@ -1906,7 +2139,7 @@ function ExpedienteCreation() {
                                                                 type="checkbox"
                                                                 checked={selectedUpdateIds.has(row.id)}
                                                                 onChange={() => toggleSelectRow(row.id)}
-                                                                className="accent-emerald-600 h-4 w-4 cursor-pointer"
+                                                                className="accent-[#003893] h-4 w-4 cursor-pointer"
                                                                 title={`Seleccionar para actualizar #${row.id}`}
                                                             />
                                                         ) : (
@@ -1935,7 +2168,7 @@ function ExpedienteCreation() {
                                                     {row.status === 'changed' && (
                                                         <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
                                                             row.id && selectedUpdateIds.has(row.id)
-                                                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-xs'
+                                                                ? 'bg-blue-100 text-blue-800 border border-blue-300 shadow-xs'
                                                                 : 'bg-gray-100 text-gray-600 border border-gray-200'
                                                         }`}>
                                                             <CheckCircle2 size={13} /> {row.statusText}
@@ -1952,7 +2185,7 @@ function ExpedienteCreation() {
                                                         </span>
                                                     )}
                                                     {row.status === 'ambiguous' && (
-                                                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                                                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                                                             <AlertTriangle size={13} /> Múltiples
                                                         </span>
                                                     )}
@@ -1970,7 +2203,7 @@ function ExpedienteCreation() {
                                                                         {ch.oldVal || '(Vacío)'}
                                                                     </span>
                                                                     <ArrowRight size={12} className="text-gray-400 shrink-0" />
-                                                                    <span className="text-emerald-800 bg-emerald-100 border border-emerald-200 font-bold px-1.5 py-0.5 rounded text-[11px] font-mono">
+                                                                    <span className="text-blue-800 bg-blue-100 border border-blue-200 font-bold px-1.5 py-0.5 rounded text-[11px] font-mono">
                                                                         {ch.newVal}
                                                                     </span>
                                                                 </div>
@@ -2016,8 +2249,8 @@ function ExpedienteCreation() {
                                     disabled={isApplyingUpdates || selectedUpdateIds.size === 0}
                                     className="px-6 py-2.5 rounded-xl font-bold text-white shadow-lg transition-all flex items-center gap-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                                     style={{
-                                        background: 'linear-gradient(135deg, #16a34a, #15803d)',
-                                        boxShadow: '0 4px 15px rgba(22,163,74,0.35)'
+                                        background: 'linear-gradient(135deg, #1D4ED8, #003893)',
+                                        boxShadow: '0 4px 15px rgba(29, 78, 216,0.35)'
                                     }}
                                 >
                                     {isApplyingUpdates ? (

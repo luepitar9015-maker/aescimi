@@ -2,15 +2,19 @@ import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import {
     Upload, Search, FileText, Save, Eye, X, Check, Folder,
-    Share2, Plus, Sparkles, Layers, Trash2, CheckCircle2, AlertCircle, FileDown
+    Share2, Plus, Sparkles, Layers, Trash2, CheckCircle2, AlertCircle, FileDown,
+    Scissors, Merge, ArrowLeft, ArrowUp, ArrowDown, Calendar, GripVertical, RefreshCw
 } from 'lucide-react';
 import InventoryPdfModal from '../components/InventoryPdfModal';
+import UniversalDocumentViewer from '../components/UniversalDocumentViewer';
+import SharePointImporter from '../components/SharePointImporter';
+import { UNIVERSAL_FILE_ACCEPT, validateUploadFile, getFormatMeta } from '../utils/fileFormatUtils';
 
-function BatchDocumentViewer({ fileObj, fileUrl, onSearchExpedienteText, onAppendDescriptionText }) {
+function BatchDocumentViewer({ fileObj, fileUrl, onSearchExpedienteText, onAppendDescriptionText, showSearchAction = true }) {
     const [pdf, setPdf] = useState(null);
     const [pageNumber, setPageNumber] = useState(1);
     const [numPages, setNumPages] = useState(1);
-    const [scale, setScale] = useState(1.1);
+    const [scale, setScale] = useState(1.15);
     const [isOcrLoading, setIsOcrLoading] = useState(false);
     const [selection, setSelection] = useState(null);
 
@@ -177,9 +181,9 @@ function BatchDocumentViewer({ fileObj, fileUrl, onSearchExpedienteText, onAppen
                 alert('No se detectó texto claro en el recorte seleccionado.');
                 return;
             }
-            if (mode === 'search') {
+            if (mode === 'search' && onSearchExpedienteText) {
                 onSearchExpedienteText(extracted.replace(/\s+/g, ' ').trim());
-            } else {
+            } else if (onAppendDescriptionText) {
                 onAppendDescriptionText(extracted);
             }
             setSelection(null);
@@ -191,7 +195,7 @@ function BatchDocumentViewer({ fileObj, fileUrl, onSearchExpedienteText, onAppen
     };
 
     return (
-        <div className="flex flex-col bg-gray-100 rounded-xl overflow-hidden border border-gray-200 h-[660px]">
+        <div className="flex flex-col bg-gray-100 rounded-xl overflow-hidden border border-gray-200 h-[680px]">
             <div className="bg-gray-800 text-white px-3 py-2 flex items-center justify-between text-xs select-none">
                 <div className="flex items-center gap-1.5">
                     {!isImage && (
@@ -200,22 +204,22 @@ function BatchDocumentViewer({ fileObj, fileUrl, onSearchExpedienteText, onAppen
                                 type="button"
                                 disabled={pageNumber <= 1}
                                 onClick={() => { setPageNumber(p => p - 1); setSelection(null); }}
-                                className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 px-2 py-1 rounded font-bold"
+                                className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 px-2.5 py-1 rounded font-bold"
                             >
                                 ◀
                             </button>
-                            <span>Pág {pageNumber}/{numPages}</span>
+                            <span className="font-bold px-1">Pág {pageNumber} de {numPages}</span>
                             <button
                                 type="button"
                                 disabled={pageNumber >= numPages}
                                 onClick={() => { setPageNumber(p => p + 1); setSelection(null); }}
-                                className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 px-2 py-1 rounded font-bold"
+                                className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 px-2.5 py-1 rounded font-bold"
                             >
                                 ▶
                             </button>
                         </>
                     )}
-                    {isImage && <span className="font-semibold text-emerald-300">🖼️ Vista Imagen (se convertirá a PDF)</span>}
+                    {isImage && <span className="font-semibold text-blue-300">🖼️ Vista Imagen (se convertirá a PDF)</span>}
                 </div>
                 <div className="flex items-center gap-1.5">
                     <button type="button" onClick={() => setScale(s => Math.max(0.5, s - 0.15))} className="bg-gray-700 px-2 py-0.5 rounded font-bold">-</button>
@@ -224,8 +228,8 @@ function BatchDocumentViewer({ fileObj, fileUrl, onSearchExpedienteText, onAppen
                 </div>
             </div>
 
-            <div className="bg-emerald-50 border-b border-emerald-200 px-3 py-1.5 text-[11px] text-emerald-900 flex items-center justify-between gap-2">
-                <span>💡 Arrastre un recuadro sobre Cédula o Nombre en el documento para buscar el expediente con OCR.</span>
+            <div className="bg-blue-50 border-b border-blue-200 px-3 py-1.5 text-[11px] text-blue-900 flex items-center justify-between gap-2">
+                <span>💡 Navegue las páginas arriba para verificar fechas o rangos de división. También puede arrastrar un recuadro para extraer texto OCR.</span>
                 {selection && (
                     <button type="button" onClick={() => setSelection(null)} className="text-red-600 font-bold underline shrink-0">
                         Limpiar
@@ -250,8 +254,8 @@ function BatchDocumentViewer({ fileObj, fileUrl, onSearchExpedienteText, onAppen
                                     top: `${selection.y}px`,
                                     width: `${selection.width}px`,
                                     height: `${selection.height}px`,
-                                    border: '2px dashed #10b981',
-                                    backgroundColor: 'rgba(16, 185, 129, 0.18)',
+                                    border: '2px dashed #2563EB',
+                                    backgroundColor: 'rgba(37, 99, 235, 0.18)',
                                     pointerEvents: 'none'
                                 }}
                             />
@@ -264,21 +268,23 @@ function BatchDocumentViewer({ fileObj, fileUrl, onSearchExpedienteText, onAppen
                                 }}
                                 className="flex items-center gap-1.5 bg-gray-900/95 p-1.5 rounded-lg shadow-xl"
                             >
-                                <button
-                                    type="button"
-                                    disabled={isOcrLoading}
-                                    onClick={() => runCropOcr('search')}
-                                    className="px-2.5 py-1 text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded flex items-center gap-1 whitespace-nowrap"
-                                >
-                                    {isOcrLoading ? 'Leyendo...' : '🔍 Buscar Expediente'}
-                                </button>
+                                {showSearchAction && onSearchExpedienteText && (
+                                    <button
+                                        type="button"
+                                        disabled={isOcrLoading}
+                                        onClick={() => runCropOcr('search')}
+                                        className="px-2.5 py-1 text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded flex items-center gap-1 whitespace-nowrap"
+                                    >
+                                        {isOcrLoading ? 'Leyendo...' : '🔍 Buscar Expediente'}
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     disabled={isOcrLoading}
                                     onClick={() => runCropOcr('desc')}
                                     className="px-2.5 py-1 text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded flex items-center gap-1 whitespace-nowrap"
                                 >
-                                    📝 Copiar a Texto
+                                    📝 Copiar a Descripción
                                 </button>
                             </div>
                         </>
@@ -296,19 +302,21 @@ const normalizeStr = (s) =>
         .toLowerCase()
         .trim();
 
+const normTypKey = (s) =>
+    normalizeStr(s)
+        .replace(/^\d+[\s._-]*/, '')
+        .replace(/[^a-z0-9]/g, '');
+
 const extractCandidateTokensFromFilename = (rawName) => {
     const base = String(rawName || '').replace(/\.[^.]+$/, '');
     const tokens = new Set();
 
-    // 1. Official SENA expediente codes (e.g. 2026EX...)
     const expCodes = base.match(/20\d{2}EX[A-Z0-9_-]+/gi) || [];
     expCodes.forEach(c => tokens.add(c.trim()));
 
-    // 2. Document numbers / Fichas (6 to 12 digits)
     const numMatches = base.match(/\d{6,12}/g) || [];
     numMatches.forEach(n => tokens.add(n.trim()));
 
-    // 3. Alphabetic learner names (2+ words of >=3 letters)
     const cleanedWords = base
         .replace(/[_-]+/g, ' ')
         .replace(/\b(pdf|scan|doc|documento|cedula|ti|cc|acta|certificado|diploma|ficha|aprendiz|copia)\b/gi, ' ')
@@ -351,28 +359,42 @@ const guessTypologyFromFilename = (rawName, typologyList) => {
     return bestMatch;
 };
 
-const buildPreviewFilename = (typObj, typologyName) => {
+const buildPreviewFilename = (typObj, typologyName, offset = 0) => {
     const nameToUse = typObj?.name || typologyName || '';
     if (!nameToUse) return '';
     const safeName = nameToUse.replace(/[^a-zA-Z0-9\s-_]/g, '').trim();
     const orderNum = typObj?.trd_order || 99;
-    return `${String(orderNum).padStart(2, '0')}_${safeName}`;
+    const base = `${String(orderNum).padStart(2, '0')}_${safeName}`;
+    return offset > 0 ? `${base}_${offset + 1}` : base;
+};
+
+const extractExpedienteMetaSummary = (exp) => {
+    let mv = {};
+    try {
+        mv = typeof exp.metadata_values === 'string'
+            ? JSON.parse(exp.metadata_values || '{}')
+            : (exp.metadata_values || {});
+    } catch (_) { mv = {}; }
+    const ficha = mv.valor1 || mv.ficha || mv['Número de Ficha'] || '';
+    const docNum = mv.valor4 || mv.valor5 || mv.documento || '';
+    const nombre = mv.valor2 || mv.valor3 || '';
+    return { ficha, docNum, nombre, raw: mv };
 };
 
 function BatchClassification() {
+    // ═══════════════════════════════════════════════════════════════════════════
+    // WORKFLOW MODE: 'rapido_2_pasos' (Nuevo flujo solicitado por el Director)
+    //             vs 'lote_multi' (Relacionar 1 documento a múltiples expedientes)
+    // ═══════════════════════════════════════════════════════════════════════════
+    const [workflowMode, setWorkflowMode] = useState('rapido_2_pasos');
+
+    // ─── SHARED TRAY & CATALOGS ──────────────────────────────────────────────
     const [items, setItems] = useState([]);
     const [activeId, setActiveId] = useState(null);
     const [activeSubFileIdx, setActiveSubFileIdx] = useState(0);
-    const [trayFilter, setTrayFilter] = useState('todos'); // todos | pendientes | listos | guardados
+    const [trayFilter, setTrayFilter] = useState('todos');
     const [isDragging, setIsDragging] = useState(false);
 
-    // Expediente search state
-    const [expSearchTerm, setExpSearchTerm] = useState('');
-    const [expResults, setExpResults] = useState([]);
-    const [searchingExp, setSearchingExp] = useState(false);
-    const expDebounceRef = useRef(null);
-
-    // Typologies cache & active list
     const typologiesCacheRef = useRef({});
     const [allFallbackTypologies, setAllFallbackTypologies] = useState([]);
     const [activeTypologies, setActiveTypologies] = useState([]);
@@ -380,20 +402,60 @@ function BatchClassification() {
     const [stageFilter, setStageFilter] = useState('ALL');
     const [typologyFilterText, setTypologyFilterText] = useState('');
 
-    // Saving & AI progress
     const [savingBatch, setSavingBatch] = useState(false);
     const [saveProgress, setSaveProgress] = useState({ current: 0, total: 0 });
     const [aiBatchRunning, setAiBatchRunning] = useState(false);
     const [showInventoryPdfModal, setShowInventoryPdfModal] = useState(false);
 
-    // Existing docs cache for single-expediente pending checklist
     const expDocsCacheRef = useRef({});
     const [activeExpDocs, setActiveExpDocs] = useState([]);
     const [loadingExpDocs, setLoadingExpDocs] = useState(false);
 
     const fileInputRef = useRef(null);
+    const step2AddFilesInputRef = useRef(null);
+    const cardPickInputRef = useRef(null);
+    const cardPickExpRef = useRef(null);
 
-    // Preload fallback all-typologies once
+    // ─── PASO 1 (EXPEDIENTES HABILITADOS + DRAG & DROP) STATE ───────────────
+    const [step1Search, setStep1Search] = useState('');
+    const [step1DocFilter, setStep1DocFilter] = useState('all'); // all | without_docs | with_docs
+    const [step1SubserieFilter, setStep1SubserieFilter] = useState('ALL');
+    const [step1Expedientes, setStep1Expedientes] = useState([]);
+    const [loadingStep1Exp, setLoadingStep1Exp] = useState(false);
+    const [dragOverExpId, setDragOverExpId] = useState(null);
+    const step1DebounceRef = useRef(null);
+    const [toastBanner, setToastBanner] = useState(null);
+
+    // ─── PASO 2 (CONFIGURACIÓN FECHA + TIPOLOGÍA + DIVIDIR / UNIR) STATE ────
+    const [step2Expediente, setStep2Expediente] = useState(null);
+    const [step2Operation, setStep2Operation] = useState('individual'); // individual | split | merge
+    const [step2Files, setStep2Files] = useState([]); // [{ id, file, url, sourceTrayId, creationDate, typologyId, typologyName, assignedName, origen, convertToPdf, description, aiStatus, aiReason }]
+    const [step2PreviewIdx, setStep2PreviewIdx] = useState(0);
+    const [step2Typologies, setStep2Typologies] = useState([]);
+    const [step2AllowedStages, setStep2AllowedStages] = useState(null);
+    const [step2StageFilter, setStep2StageFilter] = useState('ALL');
+    const [step2TypSearch, setStep2TypSearch] = useState('');
+    const [step2ExistingDocs, setStep2ExistingDocs] = useState([]);
+    const [loadingStep2Docs, setLoadingStep2Docs] = useState(false);
+    const [step2Saving, setStep2Saving] = useState(false);
+
+    // Split state (when step2Operation === 'split', splits step2Files[0])
+    const [splitRanges, setSplitRanges] = useState([]);
+
+    // Merge state (when step2Operation === 'merge', merges step2Files in order)
+    const [mergedDate, setMergedDate] = useState(() => new Date().toISOString().slice(0, 16));
+    const [mergedTypologyName, setMergedTypologyName] = useState('');
+    const [mergedAssignedName, setMergedAssignedName] = useState('');
+    const [mergedOrigen, setMergedOrigen] = useState('ELECTRONICO');
+    const [mergedDescription, setMergedDescription] = useState('');
+
+    // ─── LOTE MULTI-EXPEDIENTE SEARCH STATE ──────────────────────────────────
+    const [expSearchTerm, setExpSearchTerm] = useState('');
+    const [expResults, setExpResults] = useState([]);
+    const [searchingExp, setSearchingExp] = useState(false);
+    const expDebounceRef = useRef(null);
+
+    // Preload fallback typologies & initial enabled expedientes for Step 1
     useEffect(() => {
         axios.get('/api/trd/all-typologies')
             .then(res => {
@@ -402,17 +464,49 @@ function BatchClassification() {
                 setActiveTypologies(list);
             })
             .catch(() => {});
+
+        fetchStep1Expedientes('', 'all');
     }, []);
 
-    const activeItem = items.find(x => x.id === activeId) || null;
+    const fetchStep1Expedientes = async (termVal = step1Search, docFilterVal = step1DocFilter) => {
+        setLoadingStep1Exp(true);
+        try {
+            const params = new URLSearchParams();
+            params.set('term', (termVal || '').trim());
+            if (docFilterVal && docFilterVal !== 'all') {
+                params.set('doc_filter', docFilterVal);
+            }
+            const res = await axios.get(`/api/expedientes/search?${params.toString()}`);
+            setStep1Expedientes(res.data?.data || []);
+        } catch (err) {
+            console.error('Error cargando expedientes habilitados:', err);
+        } finally {
+            setLoadingStep1Exp(false);
+        }
+    };
 
-    const loadTypologiesForSubserie = async (subserieCode) => {
+    const handleStep1SearchChange = (val) => {
+        setStep1Search(val);
+        if (step1DebounceRef.current) clearTimeout(step1DebounceRef.current);
+        step1DebounceRef.current = setTimeout(() => {
+            fetchStep1Expedientes(val, step1DocFilter);
+        }, 260);
+    };
+
+    const handleStep1DocFilterChange = (newFilter) => {
+        setStep1DocFilter(newFilter);
+        fetchStep1Expedientes(step1Search, newFilter);
+    };
+
+    const loadTypologiesForSubserie = async (subserieCode, updateMultiState = true) => {
         const key = String(subserieCode || '__ALL__').trim() || '__ALL__';
         if (typologiesCacheRef.current[key]) {
             const cached = typologiesCacheRef.current[key];
-            setActiveTypologies(cached.list);
-            setAllowedStages(cached.allowedStages);
-            return cached.list;
+            if (updateMultiState) {
+                setActiveTypologies(cached.list);
+                setAllowedStages(cached.allowedStages);
+            }
+            return cached;
         }
         try {
             if (key !== '__ALL__') {
@@ -421,27 +515,472 @@ function BatchClassification() {
                 if (rawList.length > 0) {
                     const formatted = rawList.map((t, idx) => ({ ...t, trd_order: t.trd_order || idx + 1 }));
                     const allowed = res.data?.allowed_stages || null;
-                    typologiesCacheRef.current[key] = { list: formatted, allowedStages: allowed };
-                    setActiveTypologies(formatted);
-                    setAllowedStages(allowed);
-                    return formatted;
+                    const bundle = { list: formatted, allowedStages: allowed };
+                    typologiesCacheRef.current[key] = bundle;
+                    if (updateMultiState) {
+                        setActiveTypologies(formatted);
+                        setAllowedStages(allowed);
+                    }
+                    return bundle;
                 }
             }
         } catch (_) {}
 
-        setActiveTypologies(allFallbackTypologies);
-        setAllowedStages(null);
-        return allFallbackTypologies;
+        const fallbackBundle = { list: allFallbackTypologies, allowedStages: null };
+        if (updateMultiState) {
+            setActiveTypologies(allFallbackTypologies);
+            setAllowedStages(null);
+        }
+        return fallbackBundle;
     };
 
-    // Refresh typology dropdown whenever active item's primary expediente changes
+    // ═══════════════════════════════════════════════════════════════════════════
+    // PASO 1 → PASO 2: ABRIR EXPEDIENTE CON ARCHIVOS SOLTADOS O SELECCIONADOS
+    // ═══════════════════════════════════════════════════════════════════════════
+    const getDefaultDateForExpediente = (exp) => {
+        if (exp?.opening_date) {
+            const cleanDay = String(exp.opening_date).split('T')[0].split(' ')[0];
+            if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDay)) {
+                return `${cleanDay}T12:00`;
+            }
+        }
+        return new Date().toISOString().slice(0, 16);
+    };
+
+    const openStep2WithFiles = async (exp, rawFilesArray, sourceTrayIds = []) => {
+        if (!exp) return;
+
+        const rejected = [];
+        const validFiles = [];
+        const validTrayIds = [];
+
+        rawFilesArray.forEach((f, idx) => {
+            const v = validateUploadFile(f);
+            if (!v.ok) {
+                rejected.push(v.reason);
+            } else {
+                validFiles.push(f);
+                validTrayIds.push(sourceTrayIds[idx] || null);
+            }
+        });
+
+        if (rejected.length > 0) {
+            alert('Archivos omitidos:\n• ' + rejected.join('\n• '));
+        }
+        if (validFiles.length === 0) return;
+
+        const bundle = await loadTypologiesForSubserie(exp.subserie || '', false);
+        const typList = bundle.list || [];
+        setStep2Typologies(typList);
+        setStep2AllowedStages(bundle.allowedStages || null);
+        setStep2StageFilter('ALL');
+        setStep2TypSearch('');
+
+        const defaultDate = getDefaultDateForExpediente(exp);
+
+        const prepared = validFiles.map((file, idx) => {
+            const guessed = guessTypologyFromFilename(file.name, typList);
+            return {
+                id: `s2_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+                file,
+                url: URL.createObjectURL(file),
+                sourceTrayId: validTrayIds[idx] || null,
+                creationDate: defaultDate,
+                typologyName: guessed ? guessed.name : '',
+                assignedName: guessed ? buildPreviewFilename(guessed, guessed.name) : '',
+                assignedNameEdited: false,
+                origen: 'ELECTRONICO',
+                convertToPdf: false,
+                description: '',
+                aiStatus: 'idle',
+                aiReason: ''
+            };
+        });
+
+        setStep2Expediente(exp);
+        setStep2Files(prepared);
+        setStep2PreviewIdx(0);
+
+        // Initialize Split Ranges for file #1
+        const firstEntry = prepared[0];
+        setSplitRanges([
+            {
+                id: `rng_${Date.now()}_1`,
+                start: 1,
+                end: 1,
+                creationDate: defaultDate,
+                typologyName: firstEntry?.typologyName || '',
+                assignedName: firstEntry?.assignedName || '',
+                origen: 'ELECTRONICO',
+                description: ''
+            }
+        ]);
+
+        // Initialize Merge defaults
+        setMergedDate(defaultDate);
+        setMergedTypologyName(firstEntry?.typologyName || '');
+        setMergedAssignedName(firstEntry?.assignedName || '');
+        setMergedOrigen('ELECTRONICO');
+        setMergedDescription('');
+
+        // Default operation: 'individual' (user can switch to 'split' or 'merge' in 1 click)
+        setStep2Operation('individual');
+
+        // Load existing documents of this expediente
+        setLoadingStep2Docs(true);
+        axios.get(`/api/documents/expediente/${exp.id}`)
+            .then(r => {
+                const docs = r.data?.data || [];
+                expDocsCacheRef.current[exp.id] = docs;
+                setStep2ExistingDocs(docs);
+            })
+            .catch(() => setStep2ExistingDocs([]))
+            .finally(() => setLoadingStep2Docs(false));
+    };
+
+    const appendMoreFilesToStep2 = (fileList) => {
+        if (!step2Expediente || !fileList?.length) return;
+        const defaultDate = getDefaultDateForExpediente(step2Expediente);
+        const additions = [];
+        Array.from(fileList).forEach((file, idx) => {
+            const v = validateUploadFile(file);
+            if (!v.ok) return;
+            const guessed = guessTypologyFromFilename(file.name, step2Typologies);
+            additions.push({
+                id: `s2_add_${Date.now()}_${idx}`,
+                file,
+                url: URL.createObjectURL(file),
+                sourceTrayId: null,
+                creationDate: defaultDate,
+                typologyName: guessed ? guessed.name : '',
+                assignedName: guessed ? buildPreviewFilename(guessed, guessed.name) : '',
+                assignedNameEdited: false,
+                origen: 'ELECTRONICO',
+                convertToPdf: false,
+                description: '',
+                aiStatus: 'idle',
+                aiReason: ''
+            });
+        });
+        if (additions.length > 0) {
+            setStep2Files(prev => {
+                const next = [...prev, ...additions];
+                if (next.length >= 2 && step2Operation === 'split') {
+                    setStep2Operation('merge');
+                }
+                return next;
+            });
+        }
+    };
+
+    const handleDropOnExpedienteCard = (e, exp) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setDragOverExpId(null);
+
+        // Case A: Dragged from Left Tray (custom MIME data)
+        const trayJson = e.dataTransfer?.getData('application/x-sena-tray-ids');
+        if (trayJson) {
+            try {
+                const trayIds = JSON.parse(trayJson);
+                if (Array.isArray(trayIds) && trayIds.length > 0) {
+                    const matchedTrayItems = items.filter(it => trayIds.includes(it.id) && it.saveState !== 'saved');
+                    const extractedFiles = [];
+                    const extractedIds = [];
+                    matchedTrayItems.forEach(it => {
+                        it.files.forEach(f => {
+                            extractedFiles.push(f);
+                            extractedIds.push(it.id);
+                        });
+                    });
+                    if (extractedFiles.length > 0) {
+                        openStep2WithFiles(exp, extractedFiles, extractedIds);
+                        return;
+                    }
+                }
+            } catch (_) {}
+        }
+
+        // Case B: Dragged directly from Windows File Explorer / Desktop
+        if (e.dataTransfer?.files?.length > 0) {
+            openStep2WithFiles(exp, Array.from(e.dataTransfer.files), []);
+        }
+    };
+
+    const handleTrayDragStart = (e, item) => {
+        // If dragged item is checked, drag ALL checked pending items together; otherwise drag just this item
+        const checkedPending = items.filter(it => it.checked && it.saveState !== 'saved');
+        const idsToDrag = (item.checked && checkedPending.length > 1)
+            ? checkedPending.map(x => x.id)
+            : [item.id];
+        e.dataTransfer.setData('application/x-sena-tray-ids', JSON.stringify(idsToDrag));
+        e.dataTransfer.effectAllowed = 'copyMove';
+    };
+
+    const classifyStep2EntryWithAI = async (idx) => {
+        const entry = step2Files[idx];
+        if (!entry) return;
+        const fmt = getFormatMeta(entry.file.name);
+        if (!['pdf', 'word', 'excel', 'ppt', 'email', 'text', 'image'].includes(fmt.kind)) return;
+
+        setStep2Files(prev => prev.map((x, i) => i === idx ? { ...x, aiStatus: 'loading' } : x));
+        try {
+            const fd = new FormData();
+            fd.append('file', entry.file);
+            const sub = step2Expediente?.subserie || '';
+            const qs = sub ? `?subserie=${encodeURIComponent(sub)}` : '';
+            const res = await axios.post(`/api/ai/classify-document${qs}`, fd, {
+                headers: { 'Content-Type': 'multipart/form-data' }
+            });
+            const sug = res.data?.tipologia_sugerida;
+            const razon = res.data?.razon || '';
+            if (sug && sug !== 'Desconocida') {
+                const cleanSug = normTypKey(sug);
+                const matched = step2Typologies.find(t => {
+                    const ct = normTypKey(t.name);
+                    return ct === cleanSug || cleanSug.includes(ct) || ct.includes(cleanSug);
+                });
+                const chosenName = matched ? matched.name : sug;
+                const autoName = buildPreviewFilename(matched, chosenName);
+
+                setStep2Files(prev => prev.map((x, i) => i === idx ? {
+                    ...x,
+                    aiStatus: 'done',
+                    aiReason: razon,
+                    typologyName: chosenName,
+                    assignedName: x.assignedNameEdited ? x.assignedName : autoName
+                } : x));
+
+                if (step2Operation === 'merge' && idx === 0 && !mergedTypologyName) {
+                    setMergedTypologyName(chosenName);
+                    setMergedAssignedName(autoName);
+                }
+            } else {
+                setStep2Files(prev => prev.map((x, i) => i === idx ? { ...x, aiStatus: 'done', aiReason: razon || 'Sin coincidencia automática.' } : x));
+            }
+        } catch (err) {
+            setStep2Files(prev => prev.map((x, i) => i === idx ? { ...x, aiStatus: 'error', aiReason: err.message } : x));
+        }
+    };
+
+    const assignChecklistTypologyInStep2 = (typ) => {
+        if (!typ) return;
+        const autoName = buildPreviewFilename(typ, typ.name);
+
+        if (step2Operation === 'merge') {
+            setMergedTypologyName(typ.name);
+            setMergedAssignedName(autoName);
+            return;
+        }
+
+        if (step2Operation === 'split') {
+            setSplitRanges(prev => {
+                const emptyIdx = prev.findIndex(r => !r.typologyName);
+                const targetIdx = emptyIdx !== -1 ? emptyIdx : prev.length - 1;
+                return prev.map((r, i) => i === targetIdx ? { ...r, typologyName: typ.name, assignedName: autoName } : r);
+            });
+            return;
+        }
+
+        // Individual mode: apply to active previewed file, then advance to next unclassified file
+        const targetIdx = step2Files[step2PreviewIdx] ? step2PreviewIdx : 0;
+        setStep2Files(prev => prev.map((f, i) => i === targetIdx ? {
+            ...f,
+            typologyName: typ.name,
+            assignedName: f.assignedNameEdited ? f.assignedName : autoName
+        } : f));
+        const nextUnclassified = step2Files.findIndex((f, i) => i !== targetIdx && !f.typologyName);
+        if (nextUnclassified !== -1) setStep2PreviewIdx(nextUnclassified);
+    };
+
+    const moveStep2File = (idx, dir) => {
+        const target = idx + dir;
+        if (target < 0 || target >= step2Files.length) return;
+        setStep2Files(prev => {
+            const copy = [...prev];
+            const tmp = copy[idx];
+            copy[idx] = copy[target];
+            copy[target] = tmp;
+            return copy;
+        });
+        setStep2PreviewIdx(target);
+    };
+
+    const removeStep2File = (idx) => {
+        if (step2Files.length <= 1) {
+            setStep2Expediente(null);
+            setStep2Files([]);
+            return;
+        }
+        setStep2Files(prev => prev.filter((_, i) => i !== idx));
+        setStep2PreviewIdx(p => Math.max(0, Math.min(p, step2Files.length - 2)));
+    };
+
+    const saveStep2ToExpediente = async (returnToStep1 = true) => {
+        if (!step2Expediente || step2Files.length === 0) return;
+
+        // Validate according to selected operation
+        if (step2Operation === 'merge') {
+            if (step2Files.length < 2) {
+                alert('Para unir en 1 solo PDF debe tener al menos 2 archivos cargados. Use "+ Agregar otro archivo" o elija "Guardar Individual".');
+                return;
+            }
+            if (!mergedTypologyName) {
+                alert('Seleccione la Tipología Documental TRD para el PDF unido.');
+                return;
+            }
+            if (!mergedDate) {
+                alert('Indique la Fecha del Documento.');
+                return;
+            }
+        } else if (step2Operation === 'split') {
+            if (splitRanges.length === 0) {
+                alert('Agregue al menos un rango de páginas para dividir el documento.');
+                return;
+            }
+            for (let i = 0; i < splitRanges.length; i++) {
+                const r = splitRanges[i];
+                if (!r.typologyName) {
+                    alert(`Seleccione la Tipología TRD para el Rango #${i + 1} (págs. ${r.start}-${r.end}).`);
+                    return;
+                }
+                if (Number(r.start) < 1 || Number(r.end) < Number(r.start)) {
+                    alert(`El Rango #${i + 1} tiene páginas inválidas (${r.start} a ${r.end}).`);
+                    return;
+                }
+            }
+        } else {
+            for (const f of step2Files) {
+                if (!f.typologyName) {
+                    alert(`Seleccione la Tipología Documental TRD para "${f.file.name}".`);
+                    return;
+                }
+                if (!f.creationDate) {
+                    alert(`Indique la Fecha del Documento para "${f.file.name}".`);
+                    return;
+                }
+            }
+        }
+
+        setStep2Saving(true);
+        try {
+            let savedDocsCount = 0;
+
+            if (step2Operation === 'merge') {
+                const fd = new FormData();
+                step2Files.forEach(f => fd.append('files', f.file));
+                fd.append('expediente', JSON.stringify(step2Expediente));
+                fd.append('typology_name', mergedTypologyName);
+                fd.append('custom_filename', mergedAssignedName || '');
+                fd.append('document_date', mergedDate);
+                fd.append('origen', mergedOrigen || 'ELECTRONICO');
+                fd.append('description', mergedDescription || '');
+
+                await axios.post('/api/documents/merge-upload', fd, {
+                    headers: { 'Content-Type': 'multipart/form-data' }
+                });
+                savedDocsCount = 1;
+            } else if (step2Operation === 'split') {
+                const entry = step2Files[0];
+                const fd = new FormData();
+                fd.append('file', entry.file);
+                fd.append('expediente', JSON.stringify(step2Expediente));
+                fd.append('document_date', splitRanges[0]?.creationDate || entry.creationDate);
+                fd.append('origen', splitRanges[0]?.origen || 'ELECTRONICO');
+                fd.append('convert_to_pdf', 'true');
+                fd.append('split', 'true');
+                const typsPayload = splitRanges.map(r => ({
+                    name: r.typologyName,
+                    custom_filename: r.assignedName || '',
+                    range: `${r.start}-${r.end}`,
+                    description: r.description || '',
+                    document_date: r.creationDate || entry.creationDate,
+                    origen: r.origen || 'ELECTRONICO'
+                }));
+                fd.append('typology', JSON.stringify(typsPayload));
+
+                await axios.post('/api/documents/upload', fd, {
+                    headers: { 'Content-Type': 'multipart/form-data' }
+                });
+                savedDocsCount = splitRanges.length;
+            } else {
+                let cursor = 0;
+                const workerCount = Math.min(3, Math.max(1, step2Files.length));
+                await Promise.all(
+                    Array.from({ length: workerCount }, async () => {
+                        while (cursor < step2Files.length) {
+                            const entry = step2Files[cursor++];
+                            const fd = new FormData();
+                            fd.append('file', entry.file);
+                            fd.append('expediente', JSON.stringify(step2Expediente));
+                            fd.append('document_date', entry.creationDate);
+                            fd.append('origen', entry.origen || 'ELECTRONICO');
+                            fd.append('convert_to_pdf', entry.convertToPdf ? 'true' : 'false');
+                            fd.append('split', 'false');
+                            fd.append('typology', JSON.stringify([{
+                                name: entry.typologyName,
+                                custom_filename: entry.assignedName || '',
+                                range: '1',
+                                description: entry.description || ''
+                            }]));
+
+                            await axios.post('/api/documents/upload', fd, {
+                                headers: { 'Content-Type': 'multipart/form-data' }
+                            });
+                            savedDocsCount++;
+                        }
+                    })
+                );
+            }
+
+            // Mark or remove used Left Tray items
+            const usedTrayIds = new Set(step2Files.map(x => x.sourceTrayId).filter(Boolean));
+            if (usedTrayIds.size > 0) {
+                setItems(prev => prev.filter(it => !usedTrayIds.has(it.id)));
+            }
+
+            // Update Step 1 expediente doc_count optimistically & invalidate cache
+            delete expDocsCacheRef.current[step2Expediente.id];
+            setStep1Expedientes(prev => prev.map(e =>
+                Number(e.id) === Number(step2Expediente.id)
+                    ? { ...e, doc_count: Number(e.doc_count || 0) + savedDocsCount }
+                    : e
+            ));
+
+            setToastBanner({
+                expId: step2Expediente.id,
+                expCode: step2Expediente.expediente_code || `#${step2Expediente.id}`,
+                expTitle: step2Expediente.title || '',
+                count: savedDocsCount
+            });
+
+            if (returnToStep1) {
+                setStep2Expediente(null);
+                setStep2Files([]);
+            } else {
+                // Refresh existing docs inside Step 2 and clear queue for next drop
+                setStep2Files([]);
+                const r = await axios.get(`/api/documents/expediente/${step2Expediente.id}`);
+                setStep2ExistingDocs(r.data?.data || []);
+            }
+        } catch (err) {
+            alert('Error al guardar en el expediente: ' + (err.response?.data?.error || err.message));
+        } finally {
+            setStep2Saving(false);
+        }
+    };
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // MODO LOTE MULTI-EXPEDIENTE (FUNCIONES EXISTENTES PRESERVADAS AL 100%)
+    // ═══════════════════════════════════════════════════════════════════════════
+    const activeItem = items.find(x => x.id === activeId) || null;
+
     useEffect(() => {
         setActiveSubFileIdx(0);
         const primarySubserie = activeItem?.targetExpedientes?.[0]?.subserie || '';
-        loadTypologiesForSubserie(primarySubserie);
+        loadTypologiesForSubserie(primarySubserie, true);
     }, [activeId, activeItem?.targetExpedientes?.[0]?.subserie, allFallbackTypologies.length]);
 
-    // Load existing documents when 1 target expediente is selected so we can show missing TRD typologies
     const singleTargetExpId = activeItem?.targetExpedientes?.length === 1 ? activeItem.targetExpedientes[0].id : null;
     useEffect(() => {
         if (!singleTargetExpId) {
@@ -470,7 +1009,6 @@ function BatchClassification() {
         return () => { cancelled = true; };
     }, [singleTargetExpId]);
 
-    // Trigger expediente search
     const runExpedienteSearch = async (termVal) => {
         setSearchingExp(true);
         try {
@@ -495,18 +1033,21 @@ function BatchClassification() {
         }, 300);
     };
 
-    // Add multiple files to tray + run automatic pre-matching
     const addFilesToTray = async (fileList) => {
-        const allowedMime = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/tiff', 'image/x-tiff'];
+        const rejected = [];
         const validFiles = Array.from(fileList || []).filter(f => {
-            const ext = (f.name.split('.').pop() || '').toLowerCase();
-            return allowedMime.includes(f.type) || ['pdf', 'jpg', 'jpeg', 'png', 'tif', 'tiff'].includes(ext);
+            const v = validateUploadFile(f);
+            if (!v.ok) {
+                rejected.push(v.reason);
+                return false;
+            }
+            return true;
         });
 
-        if (validFiles.length === 0) {
-            alert('Seleccione archivos PDF o imágenes (JPG, PNG, TIFF).');
-            return;
+        if (rejected.length > 0) {
+            alert('Archivos omitidos:\n• ' + rejected.join('\n• '));
         }
+        if (validFiles.length === 0) return;
 
         const nowIso = new Date().toISOString().slice(0, 16);
         const newEntries = validFiles.map(f => {
@@ -524,10 +1065,11 @@ function BatchClassification() {
                 customFilenameEdited: false,
                 documentDate: nowIso,
                 origen: 'ELECTRONICO',
+                convertToPdf: false,
                 description: '',
-                aiStatus: 'idle', // idle | loading | done | error
+                aiStatus: 'idle',
                 aiReason: '',
-                saveState: 'pending', // pending | saving | saved | error
+                saveState: 'pending',
                 saveError: '',
                 savedDocs: []
             };
@@ -541,7 +1083,6 @@ function BatchClassification() {
             return merged;
         });
 
-        // Pre-match expedientes by tokens extracted from filenames!
         const tokenToEntryIds = {};
         const allTokens = [];
         for (const entry of newEntries) {
@@ -567,9 +1108,7 @@ function BatchClassification() {
                             const candidates = matches[tk];
                             if (Array.isArray(candidates) && candidates.length === 1) {
                                 const matchedExp = candidates[0];
-                                const defaultDate = matchedExp.opening_date
-                                    ? `${String(matchedExp.opening_date).split('T')[0].split(' ')[0]}T12:00`
-                                    : item.documentDate;
+                                const defaultDate = getDefaultDateForExpediente(matchedExp);
                                 return {
                                     ...item,
                                     targetExpedientes: [matchedExp],
@@ -594,12 +1133,9 @@ function BatchClassification() {
 
     const assignSingleExpedienteToActive = (exp) => {
         if (!activeItem || !exp) return;
-        const defaultDate = exp.opening_date
-            ? `${String(exp.opening_date).split('T')[0].split(' ')[0]}T12:00`
-            : activeItem.documentDate;
         updateActiveItem({
             targetExpedientes: [exp],
-            documentDate: defaultDate,
+            documentDate: getDefaultDateForExpediente(exp),
             saveState: activeItem.saveState === 'saved' ? 'saved' : 'pending'
         });
     };
@@ -644,7 +1180,6 @@ function BatchClassification() {
         }));
     };
 
-    // Merge 2+ checked tray items into 1 multi-page PDF item
     const mergeCheckedItemsIntoOne = () => {
         const checkedItems = items.filter(it => it.checked && it.saveState !== 'saved');
         if (checkedItems.length < 2) {
@@ -670,17 +1205,17 @@ function BatchClassification() {
         setActiveId(mergedEntry.id);
     };
 
-    // AI classification for 1 item
     const classifySingleItemWithAI = async (item) => {
-        const firstPdf = item.files.find(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
-        if (!firstPdf) return;
+        const firstReadable = item.files.find(f => ['pdf', 'word', 'excel', 'ppt', 'email', 'text', 'image'].includes(getFormatMeta(f.name).kind));
+        if (!firstReadable) return;
 
         setItems(prev => prev.map(x => x.id === item.id ? { ...x, aiStatus: 'loading' } : x));
         try {
             const subCode = item.targetExpedientes?.[0]?.subserie || '';
-            const typList = await loadTypologiesForSubserie(subCode);
+            const bundle = await loadTypologiesForSubserie(subCode, true);
+            const typList = bundle.list || [];
             const fd = new FormData();
-            fd.append('file', firstPdf);
+            fd.append('file', firstReadable);
             const qs = subCode ? `?subserie=${encodeURIComponent(subCode)}` : '';
             const res = await axios.post(`/api/ai/classify-document${qs}`, fd, {
                 headers: { 'Content-Type': 'multipart/form-data' }
@@ -688,9 +1223,9 @@ function BatchClassification() {
             const sug = res.data?.tipologia_sugerida;
             const razon = res.data?.razon || '';
             if (sug && sug !== 'Desconocida') {
-                const cleanSug = normalizeStr(sug).replace(/[^a-z0-9]/g, '');
+                const cleanSug = normTypKey(sug);
                 const matched = typList.find(t => {
-                    const cleanT = normalizeStr(t.name).replace(/[^a-z0-9]/g, '');
+                    const cleanT = normTypKey(t.name);
                     return cleanT === cleanSug || cleanSug.includes(cleanT) || cleanT.includes(cleanSug);
                 });
                 const chosenName = matched ? matched.name : sug;
@@ -722,7 +1257,6 @@ function BatchClassification() {
         setAiBatchRunning(false);
     };
 
-    // Save 1 item via POST /api/documents/classify-multi-expediente
     const saveSingleItem = async (item) => {
         if (!item || item.targetExpedientes.length === 0 || !item.typologyName) return false;
         setItems(prev => prev.map(x => x.id === item.id ? { ...x, saveState: 'saving', saveError: '' } : x));
@@ -733,6 +1267,7 @@ function BatchClassification() {
             fd.append('typology_name', item.typologyName);
             fd.append('document_date', item.documentDate || new Date().toISOString());
             fd.append('origen', item.origen || 'ELECTRONICO');
+            fd.append('convert_to_pdf', item.convertToPdf ? 'true' : 'false');
             fd.append('description', item.description || '');
             if (item.targetExpedientes.length === 1 && item.customFilenameEdited && item.customFilename) {
                 fd.append('custom_filename', item.customFilename);
@@ -741,7 +1276,6 @@ function BatchClassification() {
             const res = await axios.post('/api/documents/classify-multi-expediente', fd, {
                 headers: { 'Content-Type': 'multipart/form-data' }
             });
-            // Invalidate & refresh cached expediente docs for affected expedientes
             item.targetExpedientes.forEach(e => {
                 delete expDocsCacheRef.current[e.id];
             });
@@ -801,7 +1335,7 @@ function BatchClassification() {
         });
     };
 
-    // Derived counts & filtered lists
+    // Derived values
     const totalCount = items.length;
     const readyCount = items.filter(isItemReady).length;
     const savedCount = items.filter(it => it.saveState === 'saved').length;
@@ -815,6 +1349,37 @@ function BatchClassification() {
         return true;
     });
 
+    const uniqueStep1Subseries = Array.from(new Set(step1Expedientes.map(e => e.subserie).filter(Boolean))).sort();
+    const visibleStep1Expedientes = step1Expedientes.filter(e =>
+        step1SubserieFilter === 'ALL' ? true : e.subserie === step1SubserieFilter
+    );
+
+    // Step 2 filtered typologies & stages
+    const step2Stages = (() => {
+        const st = [];
+        step2Typologies.forEach(t => {
+            if (t.stage && !st.includes(t.stage)) {
+                if (!step2AllowedStages || step2AllowedStages.length === 0 || step2AllowedStages.includes(t.stage)) {
+                    st.push(t.stage);
+                }
+            }
+        });
+        return st;
+    })();
+
+    const filteredStep2Typologies = step2Typologies.filter(t => {
+        if (step2AllowedStages && step2AllowedStages.length > 0 && t.stage && !step2AllowedStages.includes(t.stage)) return false;
+        if (step2StageFilter !== 'ALL' && t.stage && t.stage !== step2StageFilter) return false;
+        if (step2TypSearch.trim()) {
+            return normalizeStr(t.name).includes(normalizeStr(step2TypSearch));
+        }
+        return true;
+    });
+
+    const savedStep2TypKeys = new Set((step2ExistingDocs || []).map(d => normTypKey(d.typology_name)));
+    const missingStep2Typologies = filteredStep2Typologies.filter(t => !savedStep2TypKeys.has(normTypKey(t.name)));
+
+    // Multi-expediente dropdown typologies
     const stagesInDropdown = (() => {
         const st = [];
         activeTypologies.forEach(t => {
@@ -836,741 +1401,1445 @@ function BatchClassification() {
         return true;
     });
 
-    return (
-        <div className="p-4 lg:p-6 max-w-[1650px] mx-auto space-y-4">
-            {/* TOP HEADER BAR */}
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                    <h1 className="text-2xl font-extrabold text-gray-900 flex items-center gap-2.5">
-                        <span className="bg-emerald-100 text-emerald-700 p-2 rounded-xl"><Layers size={22} /></span>
-                        Clasificación y Cargue Múltiple de Documentos
-                    </h1>
-                    <p className="text-xs text-gray-500 mt-1">
-                        Suba varios PDFs o imágenes a la vez, asigne su tipología TRD y vincúlelos a <strong>uno o múltiples expedientes relacionados</strong> buscando por cualquier metadato.
-                    </p>
-                </div>
+    const activeStep2Entry = step2Files[step2PreviewIdx] || step2Files[0] || null;
 
-                <div className="flex flex-wrap items-center gap-2.5">
-                    <input
-                        ref={fileInputRef}
-                        type="file"
-                        multiple
-                        accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff"
-                        className="hidden"
-                        onChange={(e) => {
-                            addFilesToTray(e.target.files);
-                            e.target.value = null;
-                        }}
-                    />
+    return (
+        <div className="w-full min-w-0 space-y-4">
+            {/* Hidden file inputs */}
+            <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept={UNIVERSAL_FILE_ACCEPT}
+                className="hidden"
+                onChange={(e) => {
+                    addFilesToTray(e.target.files);
+                    e.target.value = null;
+                }}
+            />
+            <input
+                ref={step2AddFilesInputRef}
+                type="file"
+                multiple
+                accept={UNIVERSAL_FILE_ACCEPT}
+                className="hidden"
+                onChange={(e) => {
+                    appendMoreFilesToStep2(e.target.files);
+                    e.target.value = null;
+                }}
+            />
+            <input
+                ref={cardPickInputRef}
+                type="file"
+                multiple
+                accept={UNIVERSAL_FILE_ACCEPT}
+                className="hidden"
+                onChange={(e) => {
+                    if (cardPickExpRef.current && e.target.files?.length) {
+                        openStep2WithFiles(cardPickExpRef.current, Array.from(e.target.files), []);
+                    }
+                    e.target.value = null;
+                }}
+            />
+
+            {/* TOP HEADER + MODE TABS */}
+            <div className="module-hero">
+                <div className="module-hero-inner">
+                    <div className="min-w-0">
+                        <h1 className="text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2.5 m-0">
+                            <Layers size={22} className="text-[#93C5FD] flex-shrink-0" />
+                            <span>Clasificación Masiva de Documentos</span>
+                        </h1>
+                        <p className="text-xs text-slate-200 mt-1 mb-0">
+                            <strong>Paso 1:</strong> Arrastre el documento sobre el expediente destino · <strong>Paso 2:</strong> Asigne Fecha, Tipología TRD y elija <strong>Dividir</strong> o <strong>Unir PDF</strong>.
+                        </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex rounded-xl bg-white/10 p-1 border border-white/20">
+                            <button
+                                type="button"
+                                onClick={() => setWorkflowMode('rapido_2_pasos')}
+                                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                                    workflowMode === 'rapido_2_pasos'
+                                        ? 'bg-white text-[#0C2146] shadow-sm'
+                                        : 'text-slate-100 hover:bg-white/15'
+                                }`}
+                            >
+                                Flujo Ágil (2 Pasos)
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setWorkflowMode('lote_multi')}
+                                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                                    workflowMode === 'lote_multi'
+                                        ? 'bg-white text-[#0C2146] shadow-sm'
+                                    : 'text-slate-700 hover:bg-white'
+                            }`}
+                        >
+                            <Share2 size={13} /> Lote Multi-Expediente (1 doc → varios)
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setWorkflowMode('sharepoint_import')}
+                            className={`px-3.5 py-2 rounded-lg text-xs font-extrabold transition-all flex items-center gap-1.5 ${
+                                workflowMode === 'sharepoint_import'
+                                    ? 'bg-sky-600 text-white shadow-sm'
+                                    : 'text-slate-700 hover:bg-white'
+                            }`}
+                        >
+                            🔗 Importar SharePoint
+                        </button>
+                    </div>
+
                     <button
                         type="button"
                         onClick={() => setShowInventoryPdfModal(true)}
-                        className="bg-[#00324D] hover:bg-[#00456b] text-white px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
+                        className="bg-white text-[#0C2146] hover:bg-[#EFF6FF] px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
                     >
-                        <FileDown size={15} /> Inventario PDF
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
-                    >
-                        <Upload size={15} /> Agregar Archivos
-                    </button>
-
-                    <button
-                        type="button"
-                        disabled={aiBatchRunning || items.length === 0}
-                        onClick={runBatchAIClassification}
-                        className="bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-all"
-                    >
-                        <Sparkles size={15} /> {aiBatchRunning ? 'Analizando con IA...' : 'Sugerir Tipologías (IA)'}
-                    </button>
-
-                    <button
-                        type="button"
-                        disabled={savingBatch || readyCount === 0}
-                        onClick={saveAllReadyItems}
-                        className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md transition-all"
-                    >
-                        <Save size={16} />
-                        {savingBatch
-                            ? `Guardando (${saveProgress.current}/${saveProgress.total})...`
-                            : `Guardar Documentos Listos (${readyCount})`}
+                        <FileDown size={15} className="text-[#003893]" /> Inventario PDF
                     </button>
                 </div>
+                </div>
+                <div className="tricolor-bar" />
             </div>
 
-            {/* KPI STRIP */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="bg-white border border-gray-200 rounded-xl px-4 py-2.5 flex items-center justify-between">
-                    <span className="text-xs font-bold text-gray-500">En Bandeja</span>
-                    <span className="text-lg font-extrabold text-gray-800">{totalCount}</span>
-                </div>
-                <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex items-center justify-between">
-                    <span className="text-xs font-bold text-amber-800">Por Clasificar</span>
-                    <span className="text-lg font-extrabold text-amber-700">{unassignedCount}</span>
-                </div>
-                <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 flex items-center justify-between">
-                    <span className="text-xs font-bold text-blue-800">Listos para Guardar</span>
-                    <span className="text-lg font-extrabold text-blue-700">{readyCount}</span>
-                </div>
-                <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 flex items-center justify-between">
-                    <span className="text-xs font-bold text-emerald-800">Guardados</span>
-                    <span className="text-lg font-extrabold text-emerald-700">{savedCount}</span>
-                </div>
-            </div>
-
-            {/* 3-COLUMN WORKSPACE */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                {/* LEFT COLUMN: LOTE DE ARCHIVOS */}
-                <div className="lg:col-span-3 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col max-h-[760px]">
-                    <div
-                        onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-                        onDragLeave={() => setIsDragging(false)}
-                        onDrop={(e) => {
-                            e.preventDefault();
-                            setIsDragging(false);
-                            if (e.dataTransfer?.files?.length) addFilesToTray(e.dataTransfer.files);
-                        }}
-                        onClick={() => fileInputRef.current?.click()}
-                        className={`m-3 p-3.5 border-2 border-dashed rounded-xl text-center cursor-pointer transition-all ${
-                            isDragging ? 'border-emerald-500 bg-emerald-50' : 'border-gray-300 bg-gray-50 hover:border-emerald-400 hover:bg-emerald-50/40'
-                        }`}
+            {/* SUCCESS TOAST BANNER */}
+            {toastBanner && (
+                <div className="bg-blue-50 border-2 border-blue-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                    <div className="flex items-center gap-2 text-xs text-blue-950 font-semibold">
+                        <CheckCircle2 size={18} className="text-blue-600 shrink-0" />
+                        <span>
+                            ¡Se guardaron <strong>{toastBanner.count} documento(s)</strong> exitosamente en el expediente <strong>{toastBanner.expCode}</strong> ({toastBanner.expTitle})!
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setToastBanner(null)}
+                        className="text-xs font-bold text-blue-800 hover:text-blue-950 underline"
                     >
-                        <Upload size={22} className="mx-auto text-emerald-600 mb-1" />
-                        <p className="text-xs font-bold text-gray-700">Arrastre aquí múltiples PDFs o Imágenes</p>
-                        <p className="text-[10px] text-gray-400">Pre-detección automática si el nombre incluye Cédula o Código</p>
+                        Cerrar aviso
+                    </button>
+                </div>
+            )}
+
+            {/* ═════════════════════════════════════════════════════════════════════════
+                MODO 1: FLUJO ÁGIL EN 2 PASOS (ARRASTRAR AL EXPEDIENTE → FECHA/TIPOLOGÍA/DIVIDIR/UNIR)
+               ═════════════════════════════════════════════════════════════════════════ */}
+            {workflowMode === 'rapido_2_pasos' && (
+                <>
+                    {/* STEPPER BAR */}
+                    <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                            <div className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-extrabold ${
+                                !step2Expediente
+                                    ? 'bg-[#003893] text-white shadow-sm'
+                                    : 'bg-blue-50 text-blue-800 border border-blue-200 cursor-pointer'
+                            }`}
+                            onClick={() => step2Expediente && setStep2Expediente(null)}
+                            >
+                                <span className="w-5 h-5 rounded-full bg-white/25 flex items-center justify-center text-[11px] font-black">1</span>
+                                Paso 1: Expedientes Habilitados (Arrastre aquí el documento)
+                            </div>
+
+                            <span className="text-gray-400 font-bold">➔</span>
+
+                            <div className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-extrabold ${
+                                step2Expediente
+                                    ? 'bg-[#0C2146] text-white shadow-sm'
+                                    : 'bg-gray-100 text-gray-400'
+                            }`}>
+                                <span className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center text-[11px] font-black">2</span>
+                                Paso 2: Fecha, Tipología TRD y Dividir / Unir PDF
+                            </div>
+                        </div>
+
+                        {!step2Expediente && (
+                            <div className="text-[11px] text-gray-500 font-medium">
+                                💡 Puede arrastrar archivos <strong>directo desde su PC</strong> sobre la tarjeta del expediente o usar la bandeja izquierda.
+                            </div>
+                        )}
                     </div>
 
-                    {/* Filter Tabs */}
-                    <div className="px-3 pb-2 flex flex-wrap gap-1 border-b border-gray-100">
-                        {[
-                            { id: 'todos', label: `Todos (${totalCount})` },
-                            { id: 'pendientes', label: `Sin asignar (${unassignedCount})` },
-                            { id: 'listos', label: `Listos (${readyCount})` },
-                            { id: 'guardados', label: `Guardados (${savedCount})` }
-                        ].map(tab => (
+                    {/* ── VISTA PASO 1: BANDEJA DE ARCHIVOS + TARJETAS DE EXPEDIENTES HABILITADOS ── */}
+                    {!step2Expediente ? (
+                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                            {/* COLUMNA IZQUIERDA (4/12): BANDEJA OPCIONAL DE DOCUMENTOS PARA ARRASTRAR */}
+                            <div className="xl:col-span-4 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col xl:sticky xl:top-4">
+                                <div className="bg-gradient-to-r from-[#0C2146] to-[#0b4a6f] text-white px-4 py-3 flex items-center justify-between">
+                                    <div>
+                                        <h2 className="text-sm font-extrabold flex items-center gap-1.5">
+                                            📥 Bandeja de Archivos ({items.filter(x => x.saveState !== 'saved').length})
+                                        </h2>
+                                        <p className="text-[11px] text-blue-200 mt-0.5">
+                                            Cargue varios documentos aquí y arrástrelos hacia el expediente derecho
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => fileInputRef.current?.click()}
+                                        className="bg-[#003893] hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1 shadow-sm"
+                                    >
+                                        <Plus size={13} /> Subir
+                                    </button>
+                                </div>
+
+                                <div
+                                    onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+                                    onDragLeave={() => setIsDragging(false)}
+                                    onDrop={(e) => {
+                                        e.preventDefault();
+                                        setIsDragging(false);
+                                        if (e.dataTransfer?.files?.length) {
+                                            addFilesToTray(e.dataTransfer.files);
+                                        }
+                                    }}
+                                    onClick={() => fileInputRef.current?.click()}
+                                    className={`m-3 p-3.5 border-2 border-dashed rounded-xl text-center cursor-pointer transition-all ${
+                                        isDragging ? 'border-blue-500 bg-blue-50' : 'border-gray-300 bg-gray-50 hover:bg-gray-100'
+                                    }`}
+                                >
+                                    <Upload size={20} className="mx-auto text-blue-600 mb-1" />
+                                    <p className="text-xs font-bold text-gray-700">Suelte sus archivos aquí (PDF, Word, Excel, PPT, Imagen, ZIP)</p>
+                                    <p className="text-[11px] text-gray-500">Luego arrastre cada archivo a su expediente a la derecha 👉</p>
+                                </div>
+
+                                {items.filter(x => x.saveState !== 'saved').length > 0 && (
+                                    <div className="px-3 pb-2 flex items-center justify-between text-[11px] border-b border-gray-100">
+                                        <label className="flex items-center gap-1.5 font-bold text-gray-600 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={checkedCount > 0 && checkedCount === items.filter(x => x.saveState !== 'saved').length}
+                                                onChange={(e) => {
+                                                    const chk = e.target.checked;
+                                                    setItems(prev => prev.map(it => it.saveState === 'saved' ? it : { ...it, checked: chk }));
+                                                }}
+                                                className="rounded text-blue-600"
+                                            />
+                                            Marcar varios ({checkedCount}) para arrastrar juntos
+                                        </label>
+                                        <button
+                                            type="button"
+                                            onClick={() => setItems([])}
+                                            className="text-red-500 hover:text-red-700 font-bold"
+                                        >
+                                            Vaciar
+                                        </button>
+                                    </div>
+                                )}
+
+                                <div className="flex-1 overflow-y-auto max-h-[540px] divide-y divide-gray-100">
+                                    {items.filter(x => x.saveState !== 'saved').length === 0 ? (
+                                        <div className="p-8 text-center text-gray-400 text-xs space-y-1">
+                                            <FileText size={28} className="mx-auto opacity-30" />
+                                            <p className="font-semibold text-gray-500">Bandeja vacía</p>
+                                            <p>Suba archivos aquí o arrástrelos directamente desde su carpeta de Windows sobre cualquier expediente de la derecha.</p>
+                                        </div>
+                                    ) : (
+                                        items.filter(x => x.saveState !== 'saved').map(it => {
+                                            const fmt = getFormatMeta(it.files[0]?.name || '');
+                                            return (
+                                                <div
+                                                    key={it.id}
+                                                    draggable
+                                                    onDragStart={(e) => handleTrayDragStart(e, it)}
+                                                    className={`p-3 flex items-center gap-2.5 cursor-grab active:cursor-grabbing hover:bg-blue-50/60 transition-colors ${
+                                                        it.checked ? 'bg-blue-50/80' : ''
+                                                    }`}
+                                                    title="Arrastre este documento sobre la tarjeta del expediente a la derecha"
+                                                >
+                                                    <GripVertical size={15} className="text-gray-400 shrink-0" />
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={it.checked}
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        onChange={(e) => setItems(prev => prev.map(x => x.id === it.id ? { ...x, checked: e.target.checked } : x))}
+                                                        className="rounded text-blue-600 shrink-0"
+                                                    />
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="flex items-center gap-1.5">
+                                                            <span className="text-xs font-bold text-gray-800 truncate">
+                                                                {fmt.emoji} {it.displayName}
+                                                            </span>
+                                                            <span className={`text-[9px] px-1.5 py-0.5 rounded border font-extrabold uppercase shrink-0 ${fmt.badgeClass}`}>
+                                                                {fmt.label}
+                                                            </span>
+                                                        </div>
+                                                        {it.targetExpedientes.length === 1 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => openStep2WithFiles(it.targetExpedientes[0], it.files, [it.id])}
+                                                                className="mt-1 text-[10px] font-extrabold text-blue-700 bg-blue-100 hover:bg-blue-200 px-2 py-0.5 rounded-md inline-flex items-center gap-1"
+                                                            >
+                                                                ⚡ Coincidencia detectada: {it.targetExpedientes[0].title || it.targetExpedientes[0].expediente_code} (Abrir Paso 2 ➔)
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeItem(it.id)}
+                                                        className="text-gray-300 hover:text-red-500 p-1 shrink-0"
+                                                    >
+                                                        <Trash2 size={14} />
+                                                    </button>
+                                                </div>
+                                            );
+                                        })
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* COLUMNA DERECHA (8/12): TARJETAS DE EXPEDIENTES HABILITADOS (DROP TARGETS) */}
+                            <div className="xl:col-span-8 space-y-3">
+                                {/* Barra de Búsqueda Instantánea y Filtros de Expedientes */}
+                                <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <h2 className="text-sm font-extrabold text-gray-900 flex items-center gap-2">
+                                            <Folder size={18} className="text-[#003893]" />
+                                            Expedientes Habilitados ({visibleStep1Expedientes.length})
+                                        </h2>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {[
+                                                { id: 'all', label: '📋 Todos' },
+                                                { id: 'without_docs', label: '⚠️ Sin documentos' },
+                                                { id: 'with_docs', label: '✅ Con documentos' }
+                                            ].map(f => (
+                                                <button
+                                                    key={f.id}
+                                                    type="button"
+                                                    onClick={() => handleStep1DocFilterChange(f.id)}
+                                                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                                                        step1DocFilter === f.id
+                                                            ? 'bg-[#0C2146] text-white shadow-sm'
+                                                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                                    }`}
+                                                >
+                                                    {f.label}
+                                                </button>
+                                            ))}
+                                            <button
+                                                type="button"
+                                                onClick={() => fetchStep1Expedientes(step1Search, step1DocFilter)}
+                                                className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600"
+                                                title="Refrescar expedientes"
+                                            >
+                                                <RefreshCw size={14} />
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                                        <div className="md:col-span-8 relative">
+                                            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                            <input
+                                                type="text"
+                                                value={step1Search}
+                                                onChange={(e) => handleStep1SearchChange(e.target.value)}
+                                                placeholder="Buscar expediente por Cédula, Nombre Aprendiz/Contratista, Ficha, Código 2026EX... o Subserie..."
+                                                className="w-full border border-gray-300 rounded-xl pl-9 pr-8 py-2 text-xs font-medium focus:ring-2 focus:ring-blue-500 outline-none"
+                                            />
+                                            {step1Search && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleStep1SearchChange('')}
+                                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500"
+                                                >
+                                                    <X size={14} />
+                                                </button>
+                                            )}
+                                        </div>
+                                        <div className="md:col-span-4">
+                                            <select
+                                                value={step1SubserieFilter}
+                                                onChange={(e) => setStep1SubserieFilter(e.target.value)}
+                                                className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs font-semibold bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                                            >
+                                                <option value="ALL">Todas las Series / Subseries ({uniqueStep1Subseries.length})</option>
+                                                {uniqueStep1Subseries.map(sub => (
+                                                    <option key={sub} value={sub}>{sub}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Cuadrícula de Expedientes donde se arrastra el documento */}
+                                {loadingStep1Exp ? (
+                                    <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center text-sm text-gray-500 font-semibold">
+                                        Cargando sus expedientes habilitados...
+                                    </div>
+                                ) : visibleStep1Expedientes.length === 0 ? (
+                                    <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center space-y-2">
+                                        <Folder size={36} className="mx-auto text-gray-300" />
+                                        <p className="text-sm font-bold text-gray-700">No se encontraron expedientes con ese criterio</p>
+                                        <p className="text-xs text-gray-500">Pruebe buscando por número de documento, ficha o limpie el filtro.</p>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[700px] overflow-y-auto pr-1">
+                                        {visibleStep1Expedientes.map(exp => {
+                                            const isHovered = dragOverExpId === exp.id;
+                                            const docCount = Number(exp.doc_count || 0);
+                                            const metaInfo = extractExpedienteMetaSummary(exp);
+                                            const checkedTrayItems = items.filter(x => x.checked && x.saveState !== 'saved');
+
+                                            return (
+                                                <div
+                                                    key={exp.id}
+                                                    onDragOver={(e) => {
+                                                        e.preventDefault();
+                                                        if (dragOverExpId !== exp.id) setDragOverExpId(exp.id);
+                                                    }}
+                                                    onDragLeave={() => setDragOverExpId(null)}
+                                                    onDrop={(e) => handleDropOnExpedienteCard(e, exp)}
+                                                    className={`rounded-2xl border-2 p-3.5 transition-all flex flex-col justify-between gap-2.5 ${
+                                                        isHovered
+                                                            ? 'border-dashed border-[#003893] bg-blue-50 ring-4 ring-blue-200 scale-[1.01]'
+                                                            : 'border-gray-200 bg-white hover:border-blue-400 hover:shadow-md'
+                                                    }`}
+                                                >
+                                                    <div>
+                                                        <div className="flex items-start justify-between gap-2">
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                <span className="text-[11px] font-black bg-[#0C2146] text-white px-2 py-0.5 rounded-md">
+                                                                    {exp.expediente_code || `#${exp.id}`}
+                                                                </span>
+                                                                {exp.subserie && (
+                                                                    <span className="text-[10px] font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md border border-slate-200">
+                                                                        {exp.subserie}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+                                                                docCount > 0
+                                                                    ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                                                    : 'bg-amber-100 text-amber-800 border border-amber-200'
+                                                            }`}>
+                                                                {docCount > 0 ? `✅ ${docCount} doc(s)` : '⚠️ Sin docs'}
+                                                            </span>
+                                                        </div>
+
+                                                        <h3 className="text-sm font-extrabold text-gray-900 mt-2 leading-snug line-clamp-2">
+                                                            {exp.title || 'Expediente Sin Título'}
+                                                        </h3>
+
+                                                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] text-gray-600">
+                                                            {metaInfo.ficha && (
+                                                                <span className="bg-blue-50 text-blue-800 border border-blue-100 px-2 py-0.5 rounded font-semibold">
+                                                                    Ficha/Contrato: {metaInfo.ficha}
+                                                                </span>
+                                                            )}
+                                                            {metaInfo.docNum && (
+                                                                <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded font-semibold">
+                                                                    ID: {metaInfo.docNum}
+                                                                </span>
+                                                            )}
+                                                            {exp.opening_date && (
+                                                                <span className="text-gray-400">
+                                                                    Apertura: {String(exp.opening_date).split('T')[0]}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+
+                                                    {/* Drop Zone Footer + Quick Action Buttons */}
+                                                    <div className={`rounded-xl border border-dashed px-3 py-2 flex flex-wrap items-center justify-between gap-2 transition-colors ${
+                                                        isHovered ? 'border-blue-600 bg-blue-100/70' : 'border-blue-300 bg-blue-50/50'
+                                                    }`}>
+                                                        <span className="text-[11px] font-bold text-blue-900">
+                                                            {isHovered
+                                                                ? '📥 ¡Suelte ahora para ir al Paso 2!'
+                                                                : '📥 Arrastre y suelte el documento aquí'}
+                                                        </span>
+
+                                                        <div className="flex items-center gap-1.5">
+                                                            {checkedTrayItems.length > 0 && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        const fList = [];
+                                                                        const idList = [];
+                                                                        checkedTrayItems.forEach(it => {
+                                                                            it.files.forEach(f => {
+                                                                                fList.push(f);
+                                                                                idList.push(it.id);
+                                                                            });
+                                                                        });
+                                                                        openStep2WithFiles(exp, fList, idList);
+                                                                    }}
+                                                                    className="bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg shadow-sm"
+                                                                >
+                                                                    Pasar marcados ({checkedTrayItems.length})
+                                                                </button>
+                                                            )}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    cardPickExpRef.current = exp;
+                                                                    cardPickInputRef.current?.click();
+                                                                }}
+                                                                className="bg-[#003893] hover:bg-blue-700 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-sm"
+                                                            >
+                                                                <Upload size={12} /> Elegir archivo
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    ) : (
+                        /* ── VISTA PASO 2: FECHA, TIPOLOGÍA TRD Y DIVIDIR / UNIR PDF + VISOR GRANDE ── */
+                        <div className="space-y-4">
+                            {/* Cabecera del Expediente Seleccionado */}
+                            <div className="bg-gradient-to-r from-[#0C2146] to-[#0b4a6f] text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-md">
+                                <div className="space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="bg-[#003893] text-white text-xs font-black px-2.5 py-0.5 rounded-lg">
+                                            PASO 2 · CONFIGURACIÓN DEL DOCUMENTO
+                                        </span>
+                                        <span className="bg-white/15 px-2.5 py-0.5 rounded-lg text-xs font-bold">
+                                            {step2Expediente.expediente_code || `#${step2Expediente.id}`}
+                                        </span>
+                                        {step2Expediente.subserie && (
+                                            <span className="bg-white/10 px-2.5 py-0.5 rounded-lg text-xs">
+                                                Subserie: {step2Expediente.subserie}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <h2 className="text-lg font-extrabold">{step2Expediente.title}</h2>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => step2AddFilesInputRef.current?.click()}
+                                        className="bg-blue-500 hover:bg-blue-600 text-white px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-sm"
+                                    >
+                                        <Plus size={15} /> Agregar otro archivo (ej. para Unir)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setStep2Expediente(null);
+                                            setStep2Files([]);
+                                        }}
+                                        className="bg-white/15 hover:bg-white/25 text-white px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5"
+                                    >
+                                        <ArrowLeft size={15} /> Volver a Expedientes (Paso 1)
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Dos Columnas Amplias: 5/12 Controles (Modo, Fecha, Tipología, Dividir/Unir) | 7/12 Visor Grande */}
+                            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                                {/* IZQUIERDA (5/12): OPERACIÓN + FECHA + TIPOLOGÍA */}
+                                <div className="xl:col-span-5 bg-white rounded-2xl shadow-sm border border-gray-200 p-4 space-y-4">
+                                    {/* 1. Selector de Operación: Individual vs Dividir PDF vs Unir PDF */}
+                                    <div>
+                                        <label className="block text-[11px] font-extrabold text-gray-600 uppercase mb-2">
+                                            1. ¿Qué desea hacer con el documento?
+                                        </label>
+                                        <div className="grid grid-cols-3 gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setStep2Operation('individual')}
+                                                className={`p-2.5 rounded-xl border-2 text-xs font-extrabold flex flex-col items-center gap-1 transition-all ${
+                                                    step2Operation === 'individual'
+                                                        ? 'border-[#003893] bg-blue-50 text-blue-900 shadow-sm'
+                                                        : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+                                                }`}
+                                            >
+                                                <FileText size={17} />
+                                                <span>Guardar Individual ({step2Files.length})</span>
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                disabled={step2Files.length !== 1}
+                                                onClick={() => setStep2Operation('split')}
+                                                title={step2Files.length !== 1 ? 'Disponible cuando hay 1 solo archivo en cola' : 'Dividir un PDF en varios documentos por rangos de páginas'}
+                                                className={`p-2.5 rounded-xl border-2 text-xs font-extrabold flex flex-col items-center gap-1 transition-all disabled:opacity-40 ${
+                                                    step2Operation === 'split'
+                                                        ? 'border-amber-500 bg-amber-50 text-amber-950 shadow-sm'
+                                                        : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+                                                }`}
+                                            >
+                                                <Scissors size={17} />
+                                                <span>✂️ Dividir PDF</span>
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                onClick={() => setStep2Operation('merge')}
+                                                className={`p-2.5 rounded-xl border-2 text-xs font-extrabold flex flex-col items-center gap-1 transition-all ${
+                                                    step2Operation === 'merge'
+                                                        ? 'border-blue-600 bg-blue-50 text-blue-950 shadow-sm'
+                                                        : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+                                                }`}
+                                            >
+                                                <Merge size={17} />
+                                                <span>🔗 Unir en 1 PDF</span>
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* Guía rápida de Tipologías Faltantes del Expediente (Asignación en 1 clic) */}
+                                    <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-2">
+                                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                                            <span className="font-extrabold text-amber-950">
+                                                📋 Tipologías Pendientes del Expediente ({missingStep2Typologies.length} faltantes)
+                                            </span>
+                                            <span className="font-bold text-blue-800 bg-blue-100 px-2 py-0.5 rounded-full text-[10px]">
+                                                ✅ {step2ExistingDocs.length} doc(s) ya en expediente
+                                            </span>
+                                        </div>
+
+                                        {step2Stages.length > 0 && (
+                                            <div className="flex flex-wrap gap-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setStep2StageFilter('ALL')}
+                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${step2StageFilter === 'ALL' ? 'bg-indigo-600 text-white' : 'bg-white border text-gray-600'}`}
+                                                >
+                                                    Todas
+                                                </button>
+                                                {step2Stages.map(st => (
+                                                    <button
+                                                        key={st}
+                                                        type="button"
+                                                        onClick={() => setStep2StageFilter(st)}
+                                                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${step2StageFilter === st ? 'bg-indigo-600 text-white' : 'bg-white border text-gray-600'}`}
+                                                    >
+                                                        {st}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        <input
+                                            type="text"
+                                            value={step2TypSearch}
+                                            onChange={(e) => setStep2TypSearch(e.target.value)}
+                                            placeholder="🔎 Filtrar tipología rápido (ej. identidad, acta, solicitud, certificado)..."
+                                            className="w-full border border-amber-300 bg-white rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500"
+                                        />
+
+                                        {loadingStep2Docs ? (
+                                            <p className="text-[11px] text-gray-400">Verificando documentos actuales del expediente...</p>
+                                        ) : missingStep2Typologies.length > 0 ? (
+                                            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
+                                                {missingStep2Typologies.map((t, idx) => (
+                                                    <button
+                                                        key={t.id || idx}
+                                                        type="button"
+                                                        onClick={() => assignChecklistTypologyInStep2(t)}
+                                                        className="text-left text-[11px] font-bold px-2.5 py-1 rounded-lg border bg-white hover:bg-blue-600 hover:text-white hover:border-blue-700 text-gray-800 border-amber-300 transition-colors"
+                                                        title="Clic para asignar esta tipología"
+                                                    >
+                                                        #{String(t.trd_order || idx + 1).padStart(2, '0')} {t.name}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <p className="text-[11px] font-bold text-blue-700">
+                                                🎉 Todas las tipologías de este filtro ya tienen soporte cargado (aún puede elegir cualquiera en la lista inferior).
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    {/* ── FORMULARIO MODO INDIVIDUAL ── */}
+                                    {step2Operation === 'individual' && (
+                                        <div className="space-y-3 max-h-[430px] overflow-y-auto pr-1">
+                                            {step2Files.map((entry, idx) => {
+                                                const fmt = getFormatMeta(entry.file.name);
+                                                return (
+                                                    <div
+                                                        key={entry.id}
+                                                        onClick={() => setStep2PreviewIdx(idx)}
+                                                        className={`rounded-xl border-2 p-3 space-y-2.5 transition-all cursor-pointer ${
+                                                            step2PreviewIdx === idx
+                                                                ? 'border-blue-500 bg-blue-50/40 shadow-sm'
+                                                                : 'border-gray-200 bg-white'
+                                                        }`}
+                                                    >
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                                                                <span className="text-xs font-extrabold text-gray-900 truncate">
+                                                                    {fmt.emoji} {entry.file.name}
+                                                                </span>
+                                                                <span className={`text-[9px] px-1.5 py-0.5 rounded border font-extrabold uppercase shrink-0 ${fmt.badgeClass}`}>
+                                                                    {entry.convertToPdf ? `${fmt.label} → PDF` : fmt.label}
+                                                                </span>
+                                                            </div>
+                                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => { e.stopPropagation(); classifyStep2EntryWithAI(idx); }}
+                                                                    disabled={entry.aiStatus === 'loading'}
+                                                                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1"
+                                                                >
+                                                                    <Sparkles size={11} /> {entry.aiStatus === 'loading' ? 'IA...' : 'Sugerir IA'}
+                                                                </button>
+                                                                {step2Files.length > 1 && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={(e) => { e.stopPropagation(); removeStep2File(idx); }}
+                                                                        className="text-gray-400 hover:text-red-500"
+                                                                    >
+                                                                        <Trash2 size={14} />
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        </div>
+
+                                                        {fmt.canConvertToPdf && !fmt.autoPdf && (
+                                                            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-blue-700 cursor-pointer" onClick={(e) => e.stopPropagation()}>
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={Boolean(entry.convertToPdf)}
+                                                                    onChange={(e) => {
+                                                                        const chk = e.target.checked;
+                                                                        setStep2Files(prev => prev.map((x, i) => i === idx ? { ...x, convertToPdf: chk } : x));
+                                                                    }}
+                                                                    className="rounded text-blue-600"
+                                                                />
+                                                                Convertir {fmt.label} a PDF automáticamente al guardar
+                                                            </label>
+                                                        )}
+
+                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" onClick={(e) => e.stopPropagation()}>
+                                                            <div>
+                                                                <label className="block text-[10px] font-extrabold text-gray-500 uppercase mb-1">
+                                                                    📅 Fecha del Documento *
+                                                                </label>
+                                                                <input
+                                                                    type="datetime-local"
+                                                                    value={entry.creationDate}
+                                                                    onChange={(e) => {
+                                                                        const v = e.target.value;
+                                                                        setStep2Files(prev => prev.map((x, i) => i === idx ? { ...x, creationDate: v } : x));
+                                                                    }}
+                                                                    className="w-full border border-gray-300 rounded-lg p-2 text-xs bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                                                                />
+                                                            </div>
+                                                            <div>
+                                                                <label className="block text-[10px] font-extrabold text-gray-500 uppercase mb-1">
+                                                                    Soporte / Origen
+                                                                </label>
+                                                                <select
+                                                                    value={entry.origen}
+                                                                    onChange={(e) => {
+                                                                        const v = e.target.value;
+                                                                        setStep2Files(prev => prev.map((x, i) => i === idx ? { ...x, origen: v } : x));
+                                                                    }}
+                                                                    className="w-full border border-gray-300 rounded-lg p-2 text-xs font-bold bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                                                                >
+                                                                    <option value="ELECTRONICO">ELECTRÓNICO</option>
+                                                                    <option value="FISICO">FÍSICO / DIGITALIZADO</option>
+                                                                </select>
+                                                            </div>
+                                                        </div>
+
+                                                        <div onClick={(e) => e.stopPropagation()}>
+                                                            <label className="block text-[10px] font-extrabold text-gray-500 uppercase mb-1">
+                                                                🏷️ Tipología Documental TRD *
+                                                            </label>
+                                                            <select
+                                                                value={entry.typologyName}
+                                                                onChange={(e) => {
+                                                                    const val = e.target.value;
+                                                                    const matched = step2Typologies.find(t => t.name === val);
+                                                                    const autoName = buildPreviewFilename(matched, val);
+                                                                    setStep2Files(prev => prev.map((x, i) => i === idx ? {
+                                                                        ...x,
+                                                                        typologyName: val,
+                                                                        assignedName: x.assignedNameEdited ? x.assignedName : autoName
+                                                                    } : x));
+                                                                }}
+                                                                className={`w-full border rounded-lg p-2 text-xs font-semibold bg-white focus:ring-2 focus:ring-blue-500 outline-none ${
+                                                                    !entry.typologyName ? 'border-amber-400 bg-amber-50/40' : 'border-gray-300'
+                                                                }`}
+                                                            >
+                                                                <option value="">-- Seleccione Tipología Oficial TRD ({filteredStep2Typologies.length}) --</option>
+                                                                {entry.typologyName && !filteredStep2Typologies.some(t => t.name === entry.typologyName) && (
+                                                                    <option value={entry.typologyName}>{entry.typologyName}</option>
+                                                                )}
+                                                                {filteredStep2Typologies.map((t, tIdx) => {
+                                                                    const loaded = savedStep2TypKeys.has(normTypKey(t.name));
+                                                                    return (
+                                                                        <option key={t.id || tIdx} value={t.name}>
+                                                                            {String(t.trd_order || tIdx + 1).padStart(2, '0')} - {t.name}{t.stage ? ` [${t.stage}]` : ''}{loaded ? ' ✅ [Ya cargado]' : ''}
+                                                                        </option>
+                                                                    );
+                                                                })}
+                                                            </select>
+                                                        </div>
+
+                                                        {entry.typologyName && (
+                                                            <div onClick={(e) => e.stopPropagation()}>
+                                                                <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">
+                                                                    Nombre TRD Asignado
+                                                                </label>
+                                                                <input
+                                                                    type="text"
+                                                                    value={entry.assignedName}
+                                                                    onChange={(e) => {
+                                                                        const v = e.target.value;
+                                                                        setStep2Files(prev => prev.map((x, i) => i === idx ? { ...x, assignedName: v, assignedNameEdited: true } : x));
+                                                                    }}
+                                                                    className="w-full border border-blue-300 rounded-lg p-1.5 text-xs font-semibold bg-white"
+                                                                />
+                                                            </div>
+                                                        )}
+
+                                                        {entry.aiReason && (
+                                                            <p className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-100 rounded-lg p-2">
+                                                                ✨ <strong>IA:</strong> {entry.aiReason}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+
+                                    {/* ── FORMULARIO MODO DIVIDIR PDF POR RANGOS ── */}
+                                    {step2Operation === 'split' && (
+                                        <div className="space-y-3 bg-amber-50/40 border border-amber-200 rounded-xl p-3">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-xs font-extrabold text-amber-950">
+                                                    ✂️ Rangos de Páginas ({splitRanges.length} documento{splitRanges.length !== 1 ? 's' : ''} resultante{splitRanges.length !== 1 ? 's' : ''})
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const lastEnd = Number(splitRanges[splitRanges.length - 1]?.end || 1);
+                                                        const defaultDate = splitRanges[0]?.creationDate || getDefaultDateForExpediente(step2Expediente);
+                                                        setSplitRanges(prev => [
+                                                            ...prev,
+                                                            {
+                                                                id: `rng_${Date.now()}_${prev.length + 1}`,
+                                                                start: lastEnd + 1,
+                                                                end: lastEnd + 1,
+                                                                creationDate: defaultDate,
+                                                                typologyName: '',
+                                                                assignedName: '',
+                                                                origen: 'ELECTRONICO',
+                                                                description: ''
+                                                            }
+                                                        ]);
+                                                    }}
+                                                    className="bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg flex items-center gap-1"
+                                                >
+                                                    <Plus size={12} /> Agregar Rango
+                                                </button>
+                                            </div>
+
+                                            <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                                                {splitRanges.map((rng, rIdx) => (
+                                                    <div key={rng.id} className="bg-white border border-amber-300 rounded-xl p-3 space-y-2 shadow-sm">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <span className="text-xs font-black text-amber-900">Rango #{rIdx + 1}</span>
+                                                            <div className="flex items-center gap-1.5 text-xs">
+                                                                <span className="text-[11px] font-bold text-gray-600">De pág:</span>
+                                                                <input
+                                                                    type="number"
+                                                                    min="1"
+                                                                    value={rng.start}
+                                                                    onChange={(e) => {
+                                                                        const v = Math.max(1, Number(e.target.value || 1));
+                                                                        setSplitRanges(prev => prev.map((x, i) => i === rIdx ? { ...x, start: v, end: Math.max(v, Number(x.end || v)) } : x));
+                                                                    }}
+                                                                    className="w-16 border border-gray-300 rounded p-1 text-center font-extrabold"
+                                                                />
+                                                                <span className="text-[11px] font-bold text-gray-600">a pág:</span>
+                                                                <input
+                                                                    type="number"
+                                                                    min={rng.start}
+                                                                    value={rng.end}
+                                                                    onChange={(e) => {
+                                                                        const v = Math.max(Number(rng.start || 1), Number(e.target.value || 1));
+                                                                        setSplitRanges(prev => prev.map((x, i) => i === rIdx ? { ...x, end: v } : x));
+                                                                    }}
+                                                                    className="w-16 border border-gray-300 rounded p-1 text-center font-extrabold"
+                                                                />
+                                                                {splitRanges.length > 1 && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setSplitRanges(prev => prev.filter((_, i) => i !== rIdx))}
+                                                                        className="text-gray-400 hover:text-red-500 ml-1"
+                                                                    >
+                                                                        <Trash2 size={14} />
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        </div>
+
+                                                        <div>
+                                                            <label className="block text-[10px] font-extrabold text-gray-500 uppercase mb-1">📅 Fecha del Documento *</label>
+                                                            <input
+                                                                type="datetime-local"
+                                                                value={rng.creationDate}
+                                                                onChange={(e) => {
+                                                                    const v = e.target.value;
+                                                                    setSplitRanges(prev => prev.map((x, i) => i === rIdx ? { ...x, creationDate: v } : x));
+                                                                }}
+                                                                className="w-full border border-gray-300 rounded-lg p-1.5 text-xs"
+                                                            />
+                                                        </div>
+
+                                                        <div>
+                                                            <label className="block text-[10px] font-extrabold text-gray-500 uppercase mb-1">🏷️ Tipología TRD del Rango *</label>
+                                                            <select
+                                                                value={rng.typologyName}
+                                                                onChange={(e) => {
+                                                                    const val = e.target.value;
+                                                                    const matched = step2Typologies.find(t => t.name === val);
+                                                                    const autoName = buildPreviewFilename(matched, val);
+                                                                    setSplitRanges(prev => prev.map((x, i) => i === rIdx ? { ...x, typologyName: val, assignedName: autoName } : x));
+                                                                }}
+                                                                className="w-full border border-gray-300 rounded-lg p-1.5 text-xs font-semibold bg-white"
+                                                            >
+                                                                <option value="">-- Seleccione Tipología TRD --</option>
+                                                                {filteredStep2Typologies.map((t, tIdx) => (
+                                                                    <option key={t.id || tIdx} value={t.name}>
+                                                                        {String(t.trd_order || tIdx + 1).padStart(2, '0')} - {t.name}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* ── FORMULARIO MODO UNIR EN 1 SOLO PDF ── */}
+                                    {step2Operation === 'merge' && (
+                                        <div className="space-y-3 bg-blue-50/50 border border-blue-200 rounded-xl p-3.5">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-xs font-extrabold text-blue-950">
+                                                    🔗 Archivos a Unir en Orden ({step2Files.length})
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => step2AddFilesInputRef.current?.click()}
+                                                    className="bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg flex items-center gap-1"
+                                                >
+                                                    <Plus size={12} /> Agregar archivo
+                                                </button>
+                                            </div>
+
+                                            {step2Files.length < 2 && (
+                                                <p className="text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-200 rounded-lg p-2">
+                                                    ⚠️ Actualmente hay 1 archivo. Haga clic en <strong>"+ Agregar archivo"</strong> para sumar el segundo PDF/Word/Imagen y unirlos en un único PDF.
+                                                </p>
+                                            )}
+
+                                            <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                                                {step2Files.map((f, idx) => (
+                                                    <div
+                                                        key={f.id}
+                                                        onClick={() => setStep2PreviewIdx(idx)}
+                                                        className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-xs cursor-pointer ${
+                                                            step2PreviewIdx === idx ? 'bg-white border-blue-500 font-bold' : 'bg-white/70 border-gray-200'
+                                                        }`}
+                                                    >
+                                                        <span className="truncate flex-1">#{idx + 1} · {f.file.name}</span>
+                                                        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                                            <button type="button" disabled={idx === 0} onClick={() => moveStep2File(idx, -1)} className="p-1 bg-gray-100 rounded disabled:opacity-30"><ArrowUp size={12} /></button>
+                                                            <button type="button" disabled={idx === step2Files.length - 1} onClick={() => moveStep2File(idx, 1)} className="p-1 bg-gray-100 rounded disabled:opacity-30"><ArrowDown size={12} /></button>
+                                                            <button type="button" onClick={() => removeStep2File(idx)} className="p-1 text-red-500"><Trash2 size={13} /></button>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                                <div>
+                                                    <label className="block text-[10px] font-extrabold text-gray-600 uppercase mb-1">📅 Fecha del Documento Unido *</label>
+                                                    <input
+                                                        type="datetime-local"
+                                                        value={mergedDate}
+                                                        onChange={(e) => setMergedDate(e.target.value)}
+                                                        className="w-full border border-gray-300 rounded-lg p-2 text-xs bg-white"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-[10px] font-extrabold text-gray-600 uppercase mb-1">Soporte / Origen</label>
+                                                    <select
+                                                        value={mergedOrigen}
+                                                        onChange={(e) => setMergedOrigen(e.target.value)}
+                                                        className="w-full border border-gray-300 rounded-lg p-2 text-xs font-bold bg-white"
+                                                    >
+                                                        <option value="ELECTRONICO">ELECTRÓNICO</option>
+                                                        <option value="FISICO">FÍSICO / DIGITALIZADO</option>
+                                                    </select>
+                                                </div>
+                                            </div>
+
+                                            <div>
+                                                <label className="block text-[10px] font-extrabold text-gray-600 uppercase mb-1">🏷️ Tipología TRD del Documento Unido *</label>
+                                                <select
+                                                    value={mergedTypologyName}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        const matched = step2Typologies.find(t => t.name === val);
+                                                        setMergedTypologyName(val);
+                                                        setMergedAssignedName(buildPreviewFilename(matched, val));
+                                                    }}
+                                                    className="w-full border border-gray-300 rounded-lg p-2 text-xs font-semibold bg-white"
+                                                >
+                                                    <option value="">-- Seleccione Tipología Oficial TRD --</option>
+                                                    {filteredStep2Typologies.map((t, tIdx) => (
+                                                        <option key={t.id || tIdx} value={t.name}>
+                                                            {String(t.trd_order || tIdx + 1).padStart(2, '0')} - {t.name}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+
+                                            {mergedTypologyName && (
+                                                <div>
+                                                    <label className="block text-[10px] font-extrabold text-gray-600 uppercase mb-1">Nombre TRD del PDF Unido</label>
+                                                    <input
+                                                        type="text"
+                                                        value={mergedAssignedName}
+                                                        onChange={(e) => setMergedAssignedName(e.target.value)}
+                                                        className="w-full border border-blue-300 rounded-lg p-1.5 text-xs font-semibold bg-white"
+                                                    />
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* BOTONES DE GUARDADO EN EL EXPEDIENTE */}
+                                    <div className="pt-2 border-t border-gray-200 flex flex-col sm:flex-row gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={step2Saving}
+                                            onClick={() => saveStep2ToExpediente(true)}
+                                            className="flex-1 bg-[#003893] hover:bg-blue-700 disabled:opacity-50 text-white py-3 px-4 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 shadow-md transition-all"
+                                        >
+                                            <Save size={16} />
+                                            {step2Saving ? 'Guardando en Expediente...' : '💾 Guardar en Expediente y Volver al Paso 1'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={step2Saving}
+                                            onClick={() => {
+                                                cardPickExpRef.current = step2Expediente;
+                                                saveStep2ToExpediente(false).then(() => {
+                                                    cardPickInputRef.current?.click();
+                                                });
+                                            }}
+                                            className="bg-[#0C2146] hover:bg-[#0b4a6f] disabled:opacity-50 text-white py-3 px-3.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all"
+                                            title="Guarda este documento y abre el selector para cargar otro soporte en este mismo expediente"
+                                        >
+                                            <Plus size={14} /> Guardar y Cargar Otro Aquí
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* DERECHA (7/12): GRAN VISOR DE DOCUMENTO EN VIVO */}
+                                <div className="xl:col-span-7 xl:sticky xl:top-4">
+                                    {activeStep2Entry ? (
+                                        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                                            <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+                                                <span className="text-xs font-extrabold text-gray-800 truncate flex items-center gap-1.5">
+                                                    <Eye size={15} className="text-blue-600 shrink-0" />
+                                                    Vista Previa: {activeStep2Entry.file.name}
+                                                </span>
+                                                {step2Files.length > 1 && (
+                                                    <div className="flex items-center gap-1">
+                                                        {step2Files.map((f, i) => (
+                                                            <button
+                                                                key={f.id}
+                                                                type="button"
+                                                                onClick={() => setStep2PreviewIdx(i)}
+                                                                className={`px-2.5 py-0.5 rounded-md text-[11px] font-extrabold ${
+                                                                    step2PreviewIdx === i
+                                                                        ? 'bg-blue-600 text-white'
+                                                                        : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                                                                }`}
+                                                            >
+                                                                Archivo #{i + 1}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            {['pdf', 'image'].includes(getFormatMeta(activeStep2Entry.file.name).kind) ? (
+                                                <BatchDocumentViewer
+                                                    fileObj={activeStep2Entry.file}
+                                                    fileUrl={activeStep2Entry.url}
+                                                    showSearchAction={false}
+                                                    onAppendDescriptionText={(txt) => {
+                                                        if (step2Operation === 'merge') {
+                                                            setMergedDescription(prev => prev ? `${prev}\n${txt}` : txt);
+                                                        } else {
+                                                            setStep2Files(prev => prev.map((x, i) => i === step2PreviewIdx ? {
+                                                                ...x,
+                                                                description: x.description ? `${x.description}\n${txt}` : txt
+                                                            } : x));
+                                                        }
+                                                    }}
+                                                />
+                                            ) : (
+                                                <UniversalDocumentViewer
+                                                    rawFile={activeStep2Entry.file}
+                                                    fileUrl={activeStep2Entry.url}
+                                                    fileName={activeStep2Entry.file.name}
+                                                    height={680}
+                                                    showOcrTools={false}
+                                                />
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <div className="bg-white rounded-2xl border-2 border-dashed border-gray-200 h-[480px] flex flex-col items-center justify-center text-gray-400 p-6 text-center">
+                                            <Upload size={36} className="mb-2 text-blue-500" />
+                                            <p className="text-sm font-bold text-gray-700">Expediente listo para otro documento</p>
+                                            <button
+                                                type="button"
+                                                onClick={() => step2AddFilesInputRef.current?.click()}
+                                                className="mt-3 bg-[#003893] text-white px-4 py-2 rounded-xl text-xs font-extrabold"
+                                            >
+                                                Seleccionar Archivo
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </>
+            )}
+
+            {/* ═════════════════════════════════════════════════════════════════════════
+                MODO 2: LOTE MULTI-EXPEDIENTE (RELACIONAR 1 ARCHIVO A MÚLTIPLES EXPEDIENTES)
+               ═════════════════════════════════════════════════════════════════════════ */}
+            {workflowMode === 'lote_multi' && (
+                <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-gray-200 rounded-xl p-3">
+                        <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
+                            <span className="text-gray-700">En Bandeja: <strong>{totalCount}</strong></span>
+                            <span className="text-amber-700">Por Clasificar: <strong>{unassignedCount}</strong></span>
+                            <span className="text-blue-700">Listos: <strong>{readyCount}</strong></span>
+                            <span className="text-blue-700">Guardados: <strong>{savedCount}</strong></span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
                             <button
-                                key={tab.id}
                                 type="button"
-                                onClick={() => setTrayFilter(tab.id)}
-                                className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-colors ${
-                                    trayFilter === tab.id ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                onClick={() => fileInputRef.current?.click()}
+                                className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5"
+                            >
+                                <Upload size={14} /> Agregar Archivos al Lote
+                            </button>
+                            <button
+                                type="button"
+                                disabled={aiBatchRunning || items.length === 0}
+                                onClick={runBatchAIClassification}
+                                className="bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                                <Sparkles size={14} /> {aiBatchRunning ? 'Analizando con IA...' : 'Sugerir Tipologías (IA)'}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={savingBatch || readyCount === 0}
+                                onClick={saveAllReadyItems}
+                                className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow"
+                            >
+                                <Save size={15} />
+                                {savingBatch ? `Guardando (${saveProgress.current}/${saveProgress.total})...` : `Guardar Listos (${readyCount})`}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                        {/* LEFT COLUMN */}
+                        <div className="lg:col-span-4 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col">
+                            <div
+                                onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+                                onDragLeave={() => setIsDragging(false)}
+                                onDrop={(e) => {
+                                    e.preventDefault();
+                                    setIsDragging(false);
+                                    if (e.dataTransfer?.files?.length) addFilesToTray(e.dataTransfer.files);
+                                }}
+                                onClick={() => fileInputRef.current?.click()}
+                                className={`m-3 p-4 border-2 border-dashed rounded-xl text-center cursor-pointer transition-all ${
+                                    isDragging ? 'border-blue-500 bg-blue-50' : 'border-gray-300 bg-gray-50 hover:bg-gray-100'
                                 }`}
                             >
-                                {tab.label}
-                            </button>
-                        ))}
-                    </div>
+                                <Upload size={22} className="mx-auto text-blue-600 mb-1" />
+                                <p className="text-xs font-bold text-gray-700">Arrastre sus archivos aquí o haga clic</p>
+                            </div>
 
-                    {/* Bulk Selection Actions */}
-                    {items.length > 0 && (
-                        <div className="px-3 py-2 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                            <label className="flex items-center gap-1.5 font-semibold text-gray-700 cursor-pointer">
-                                <input
-                                    type="checkbox"
-                                    checked={checkedCount > 0 && checkedCount === items.filter(x => x.saveState !== 'saved').length}
-                                    onChange={(e) => {
-                                        const chk = e.target.checked;
-                                        setItems(prev => prev.map(x => x.saveState === 'saved' ? x : { ...x, checked: chk }));
-                                    }}
-                                />
-                                <span>Marcar ({checkedCount})</span>
-                            </label>
-                            <div className="flex items-center gap-1">
+                            <div className="px-3 pb-2 flex items-center justify-between gap-1 border-b border-gray-100">
+                                <div className="flex items-center gap-1 text-[11px] font-bold">
+                                    {[
+                                        { id: 'todos', label: `Todos (${totalCount})` },
+                                        { id: 'pendientes', label: `Pend. (${unassignedCount})` },
+                                        { id: 'listos', label: `Listos (${readyCount})` },
+                                        { id: 'guardados', label: `OK (${savedCount})` }
+                                    ].map(t => (
+                                        <button
+                                            key={t.id}
+                                            type="button"
+                                            onClick={() => setTrayFilter(t.id)}
+                                            className={`px-2 py-1 rounded-lg transition-colors ${
+                                                trayFilter === t.id ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-100'
+                                            }`}
+                                        >
+                                            {t.label}
+                                        </button>
+                                    ))}
+                                </div>
                                 {checkedCount >= 2 && (
                                     <button
                                         type="button"
                                         onClick={mergeCheckedItemsIntoOne}
-                                        className="bg-amber-100 hover:bg-amber-200 text-amber-900 px-2 py-0.5 rounded font-bold text-[10px]"
-                                        title="Unir los archivos marcados en un único PDF multipágina"
+                                        className="text-[11px] font-bold bg-purple-100 text-purple-800 hover:bg-purple-200 px-2 py-1 rounded-lg"
                                     >
-                                        🔗 Unir en 1 PDF
-                                    </button>
-                                )}
-                                {savedCount > 0 && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setItems(prev => prev.filter(x => x.saveState !== 'saved'))}
-                                        className="text-gray-500 hover:text-red-600 font-semibold text-[10px]"
-                                    >
-                                        Limpiar guardados
+                                        🔗 Unir ({checkedCount})
                                     </button>
                                 )}
                             </div>
-                        </div>
-                    )}
 
-                    {/* File List */}
-                    <div className="flex-1 overflow-y-auto divide-y divide-gray-100 p-2 space-y-1.5">
-                        {visibleTrayItems.length === 0 ? (
-                            <p className="text-xs text-gray-400 text-center py-10 italic">No hay archivos en esta vista.</p>
-                        ) : (
-                            visibleTrayItems.map((it) => {
-                                const selected = it.id === activeId;
-                                const ready = isItemReady(it);
-                                return (
-                                    <div
-                                        key={it.id}
-                                        onClick={() => setActiveId(it.id)}
-                                        className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
-                                            selected
-                                                ? 'border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-100'
-                                                : it.saveState === 'saved'
-                                                    ? 'border-green-200 bg-green-50/30'
-                                                    : 'border-gray-200 bg-white hover:border-gray-300'
-                                        }`}
-                                    >
-                                        <div className="flex items-start gap-2">
+                            <div className="divide-y divide-gray-100 max-h-[620px] overflow-y-auto">
+                                {visibleTrayItems.map((it) => {
+                                    const selected = it.id === activeId;
+                                    const ready = isItemReady(it);
+                                    const firstFmt = getFormatMeta(it.files[0]?.name || '');
+                                    return (
+                                        <div
+                                            key={it.id}
+                                            onClick={() => setActiveId(it.id)}
+                                            className={`p-3 cursor-pointer transition-all flex items-start gap-2.5 ${
+                                                selected ? 'bg-blue-50/80 border-l-4 border-blue-600' : 'hover:bg-gray-50'
+                                            }`}
+                                        >
                                             {it.saveState !== 'saved' && (
                                                 <input
                                                     type="checkbox"
-                                                    checked={Boolean(it.checked)}
+                                                    checked={it.checked}
                                                     onClick={(e) => e.stopPropagation()}
                                                     onChange={(e) => {
                                                         const chk = e.target.checked;
                                                         setItems(prev => prev.map(x => x.id === it.id ? { ...x, checked: chk } : x));
                                                     }}
-                                                    className="mt-0.5"
+                                                    className="mt-1 rounded text-blue-600"
                                                 />
                                             )}
-                                            <div className="flex-1 min-w-0">
-                                                <p className="text-xs font-bold text-gray-800 truncate" title={it.displayName}>
-                                                    {it.files.length > 1 ? '📚 ' : '📄 '}{it.displayName}
-                                                </p>
-                                                <div className="flex flex-wrap gap-1 mt-1">
+                                            <div className="min-w-0 flex-1">
+                                                <span className="text-xs font-bold text-gray-800 truncate block">
+                                                    {firstFmt.emoji} {it.displayName}
+                                                </span>
+                                                <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
                                                     {it.saveState === 'saved' ? (
-                                                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-green-600 text-white flex items-center gap-0.5">
-                                                            <CheckCircle2 size={10} /> Guardado
-                                                        </span>
+                                                        <span className="bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">Guardado</span>
                                                     ) : ready ? (
-                                                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-blue-100 text-blue-800">
-                                                            ✓ Listo
-                                                        </span>
+                                                        <span className="bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">Listo</span>
                                                     ) : (
-                                                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800">
-                                                            Pendiente
-                                                        </span>
-                                                    )}
-
-                                                    {it.targetExpedientes.length === 1 && (
-                                                        <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-900 truncate max-w-[150px]">
-                                                            📁 {it.targetExpedientes[0].title || it.targetExpedientes[0].expediente_code}
-                                                        </span>
-                                                    )}
-                                                    {it.targetExpedientes.length > 1 && (
-                                                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-purple-100 text-purple-900">
-                                                            🔗 {it.targetExpedientes.length} expedientes
-                                                        </span>
-                                                    )}
-                                                    {it.typologyName && (
-                                                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-gray-100 text-gray-700 truncate max-w-[160px]">
-                                                            🏷️ {it.typologyName}
-                                                        </span>
+                                                        <span className="bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded-full">Falta clasificar</span>
                                                     )}
                                                 </div>
-                                                {it.saveError && (
-                                                    <p className="text-[10px] text-red-600 font-semibold mt-1 flex items-center gap-1">
-                                                        <AlertCircle size={11} /> {it.saveError}
-                                                    </p>
-                                                )}
                                             </div>
                                             <button
                                                 type="button"
                                                 onClick={(e) => { e.stopPropagation(); removeItem(it.id); }}
-                                                className="text-gray-400 hover:text-red-600 p-0.5"
-                                                title="Quitar de la bandeja"
+                                                className="text-gray-300 hover:text-red-500 p-1"
                                             >
-                                                <X size={14} />
+                                                <Trash2 size={14} />
                                             </button>
                                         </div>
-                                    </div>
-                                );
-                            })
-                        )}
-                    </div>
-                </div>
-
-                {/* CENTER COLUMN: ASIGNADOR UNIVERSAL MULTI-EXPEDIENTE + TIPOLOGÍA */}
-                <div className="lg:col-span-5 space-y-4">
-                    {!activeItem ? (
-                        <div className="bg-white rounded-2xl border-2 border-dashed border-gray-200 p-12 text-center text-gray-400">
-                            <Upload size={42} className="mx-auto mb-3 opacity-40" />
-                            <h3 className="text-base font-bold text-gray-600">Suba o seleccione un archivo en la bandeja izquierda</h3>
-                            <p className="text-xs mt-1">Aquí podrá asignarle el expediente (o varios expedientes relacionados) y su tipología TRD.</p>
+                                    );
+                                })}
+                            </div>
                         </div>
-                    ) : (
-                        <>
-                            {/* STEP 1: ASSIGN 1 OR MULTIPLE EXPEDIENTES */}
-                            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 space-y-3">
-                                <div className="flex items-center justify-between gap-2">
-                                    <h2 className="text-sm font-extrabold text-gray-800 flex items-center gap-1.5">
-                                        <Folder size={17} className="text-emerald-600" />
-                                        1. Asignar Expediente(s) — Búsqueda por Cualquier Metadato
-                                    </h2>
-                                    {checkedCount > 0 && activeItem.targetExpedientes.length > 0 && (
-                                        <button
-                                            type="button"
-                                            onClick={applyExpedientesToChecked}
-                                            className="text-[11px] font-bold bg-emerald-100 hover:bg-emerald-200 text-emerald-900 px-2.5 py-1 rounded-lg transition-colors"
-                                        >
-                                            📌 Aplicar a los {checkedCount} marcados
-                                        </button>
-                                    )}
+
+                        {/* CENTER COLUMN */}
+                        <div className="lg:col-span-4 space-y-4">
+                            {!activeItem ? (
+                                <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center text-gray-400">
+                                    <Folder size={36} className="mx-auto mb-2 opacity-40" />
+                                    <p className="text-sm font-semibold">Seleccione un documento de la bandeja</p>
                                 </div>
-
-                                {/* Currently Linked Expedientes Chips */}
-                                <div className={`p-3 rounded-xl border ${activeItem.targetExpedientes.length > 1 ? 'bg-purple-50/60 border-purple-200' : 'bg-gray-50 border-gray-200'}`}>
-                                    <div className="flex items-center justify-between mb-1.5">
-                                        <span className="text-[11px] font-bold uppercase text-gray-600">
-                                            {activeItem.targetExpedientes.length === 0
-                                                ? '⚠️ Sin expediente asignado aún'
-                                                : activeItem.targetExpedientes.length === 1
-                                                    ? '✅ Expediente Asignado (1)'
-                                                    : `🔗 Documento Compartido y Relacionado en ${activeItem.targetExpedientes.length} Expedientes`}
-                                        </span>
-                                        {activeItem.targetExpedientes.length > 0 && (
-                                            <button
-                                                type="button"
-                                                onClick={() => updateActiveItem({ targetExpedientes: [] })}
-                                                className="text-[11px] text-red-600 hover:underline font-semibold"
-                                            >
-                                                Quitar todos
-                                            </button>
-                                        )}
-                                    </div>
-
-                                    {activeItem.targetExpedientes.length > 0 ? (
-                                        <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                                            {activeItem.targetExpedientes.map(exp => (
-                                                <span
-                                                    key={exp.id}
-                                                    className="inline-flex items-center gap-1.5 bg-white border border-emerald-300 text-gray-800 rounded-lg px-2.5 py-1 text-xs font-bold shadow-sm"
-                                                >
-                                                    <span className="truncate max-w-[240px]">
-                                                        {exp.title || exp.subseries_name || `ID-${exp.id}`}
-                                                    </span>
-                                                    {exp.expediente_code && (
-                                                        <span className="text-[10px] text-emerald-700 font-semibold">({exp.expediente_code})</span>
-                                                    )}
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => updateActiveItem({
-                                                            targetExpedientes: activeItem.targetExpedientes.filter(x => Number(x.id) !== Number(exp.id))
-                                                        })}
-                                                        className="text-gray-400 hover:text-red-600"
-                                                    >
-                                                        <X size={13} />
-                                                    </button>
-                                                </span>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <p className="text-xs text-gray-400 italic">
-                                            Busque abajo por Cédula/TI, Nombre del Aprendiz, Ficha, Código 2026EX..., Programa o Caja.
-                                        </p>
-                                    )}
-                                </div>
-
-                                {/* Search Input */}
-                                <form
-                                    onSubmit={(e) => { e.preventDefault(); runExpedienteSearch(expSearchTerm); }}
-                                    className="flex gap-2"
-                                >
-                                    <div className="relative flex-1">
-                                        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                        <input
-                                            type="text"
-                                            value={expSearchTerm}
-                                            onChange={(e) => handleExpSearchInput(e.target.value)}
-                                            placeholder="Escriba Cédula, Nombre, Número de Ficha, Código 2026EX o Programa..."
-                                            className="w-full border border-gray-300 rounded-xl pl-9 pr-8 py-2 text-xs focus:ring-2 focus:ring-emerald-500 outline-none"
-                                        />
-                                        {expSearchTerm && (
-                                            <button
-                                                type="button"
-                                                onClick={() => { setExpSearchTerm(''); setExpResults([]); }}
-                                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500"
-                                            >
-                                                <X size={14} />
-                                            </button>
-                                        )}
-                                    </div>
-                                    <button
-                                        type="submit"
-                                        disabled={searchingExp}
-                                        className="bg-gray-800 hover:bg-gray-900 text-white px-4 py-2 rounded-xl text-xs font-bold shrink-0"
-                                    >
-                                        {searchingExp ? '...' : 'Buscar'}
-                                    </button>
-                                </form>
-
-                                {/* Search Results */}
-                                {expResults.length > 0 && (
-                                    <div className="space-y-1.5">
-                                        <div className="flex items-center justify-between px-1">
-                                            <span className="text-[11px] font-bold text-gray-500">{expResults.length} expediente(s) encontrados</span>
-                                            {expResults.length > 1 && (
+                            ) : (
+                                <>
+                                    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 space-y-3">
+                                        <div className="flex items-center justify-between">
+                                            <h2 className="text-sm font-extrabold text-gray-800 flex items-center gap-2">
+                                                <Share2 size={16} className="text-blue-600" />
+                                                1. Expediente(s) Destino ({activeItem.targetExpedientes.length})
+                                            </h2>
+                                            {checkedCount > 0 && activeItem.targetExpedientes.length > 0 && (
                                                 <button
                                                     type="button"
-                                                    onClick={addAllResultsToActive}
-                                                    className="text-[11px] font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-0.5 rounded-lg flex items-center gap-1 transition-colors"
-                                                    title="Relacionar este documento en todos los expedientes encontrados (ej: toda una Ficha)"
+                                                    onClick={applyExpedientesToChecked}
+                                                    className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg"
                                                 >
-                                                    <Share2 size={12} /> Relacionar en los {expResults.length} encontrados
+                                                    Aplicar a marcados ({checkedCount})
                                                 </button>
                                             )}
                                         </div>
-                                        <div className="max-h-52 overflow-y-auto divide-y divide-gray-100 border border-gray-200 rounded-xl bg-white">
-                                            {expResults.map(exp => {
-                                                const isLinked = activeItem.targetExpedientes.some(e => Number(e.id) === Number(exp.id));
-                                                const metaPills = [1, 2, 3, 4, 5, 6, 7, 8]
-                                                    .map(i => exp.metadata_values?.[`valor${i}`])
-                                                    .filter(v => v && String(v).trim() !== '' && String(v).trim() !== '-');
-                                                return (
-                                                    <div key={exp.id} className="p-2.5 hover:bg-emerald-50/40 flex items-center justify-between gap-2">
-                                                        <div className="min-w-0 flex-1">
-                                                            <div className="text-xs font-bold text-gray-900 truncate">
-                                                                {exp.title || exp.subseries_name || `ID-${exp.id}`}
-                                                            </div>
-                                                            <div className="text-[10px] text-gray-500">
-                                                                <strong className="text-gray-700">{exp.expediente_code || `ID-${exp.id}`}</strong>
-                                                                {exp.subserie ? ` · Subserie ${exp.subserie}` : ''}
-                                                            </div>
-                                                            {metaPills.length > 0 && (
-                                                                <div className="flex flex-wrap gap-1 mt-1">
-                                                                    {metaPills.slice(0, 4).map((m, idx) => (
-                                                                        <span key={idx} className="bg-gray-100 text-gray-700 border border-gray-200 rounded px-1.5 py-0.2 text-[10px] truncate max-w-[160px]">
-                                                                            {String(m)}
-                                                                        </span>
-                                                                    ))}
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                        <div className="flex items-center gap-1 shrink-0">
-                                                            {isLinked ? (
-                                                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-1 rounded-lg flex items-center gap-1">
-                                                                    <Check size={11} /> Vinculado
-                                                                </span>
-                                                            ) : (
-                                                                <>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => assignSingleExpedienteToActive(exp)}
-                                                                        className="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg text-[11px] font-bold"
-                                                                        title="Asignar como único expediente de este archivo"
-                                                                    >
-                                                                        Asignar
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => addRelatedExpedienteToActive(exp)}
-                                                                        className="bg-purple-100 hover:bg-purple-200 text-purple-800 border border-purple-200 px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-0.5"
-                                                                        title="Agregar como expediente adicional compartido"
-                                                                    >
-                                                                        <Plus size={12} /> Relacionar
-                                                                    </button>
-                                                                </>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
 
-                            {/* STEP 2: TRD TYPOLOGY & METADATA */}
-                            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 space-y-3">
-                                <div className="flex items-center justify-between gap-2">
-                                    <h2 className="text-sm font-extrabold text-gray-800 flex items-center gap-1.5">
-                                        <FileText size={17} className="text-blue-600" />
-                                        2. Tipología Documental TRD y Datos del Archivo
-                                    </h2>
-                                    <div className="flex items-center gap-1.5">
-                                        <button
-                                            type="button"
-                                            disabled={activeItem.aiStatus === 'loading'}
-                                            onClick={() => classifySingleItemWithAI(activeItem)}
-                                            className="text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-2.5 py-1 rounded-lg flex items-center gap-1"
-                                        >
-                                            <Sparkles size={12} /> {activeItem.aiStatus === 'loading' ? 'Analizando...' : 'IA'}
-                                        </button>
-                                        {checkedCount > 0 && activeItem.typologyName && (
-                                            <button
-                                                type="button"
-                                                onClick={applyTypologyToChecked}
-                                                className="text-[11px] font-bold bg-blue-100 hover:bg-blue-200 text-blue-900 px-2.5 py-1 rounded-lg"
-                                            >
-                                                📌 Aplicar tipología a {checkedCount}
-                                            </button>
+                                        {activeItem.targetExpedientes.length > 0 && (
+                                            <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 bg-blue-50/60 border border-blue-200 rounded-xl">
+                                                {activeItem.targetExpedientes.map(exp => (
+                                                    <span key={exp.id} className="inline-flex items-center gap-1.5 bg-white border border-blue-300 text-gray-800 text-[11px] font-semibold px-2.5 py-1 rounded-lg">
+                                                        <span className="truncate max-w-[200px]">{exp.title || exp.expediente_code}</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => updateActiveItem({ targetExpedientes: activeItem.targetExpedientes.filter(e => Number(e.id) !== Number(exp.id)) })}
+                                                            className="text-gray-400 hover:text-red-500"
+                                                        >
+                                                            <X size={12} />
+                                                        </button>
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        <div className="relative">
+                                            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                            <input
+                                                type="text"
+                                                value={expSearchTerm}
+                                                onChange={(e) => handleExpSearchInput(e.target.value)}
+                                                placeholder="Buscar expediente por Cédula, Aprendiz, Ficha (ej: 2977751)..."
+                                                className="w-full border border-gray-300 rounded-xl pl-9 pr-8 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none"
+                                            />
+                                        </div>
+
+                                        {expResults.length > 0 && (
+                                            <div className="border border-gray-200 rounded-xl overflow-hidden">
+                                                <div className="bg-gray-50 px-3 py-1.5 border-b flex items-center justify-between text-[11px]">
+                                                    <span className="font-bold text-gray-600">{expResults.length} resultado(s)</span>
+                                                    <button type="button" onClick={addAllResultsToActive} className="font-bold text-indigo-700 hover:underline">
+                                                        + Relacionar todos ({expResults.length})
+                                                    </button>
+                                                </div>
+                                                <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
+                                                    {expResults.map(exp => (
+                                                        <div key={exp.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-gray-50">
+                                                            <div className="min-w-0 flex-1">
+                                                                <div className="font-bold text-gray-800 truncate">{exp.title || exp.expediente_code}</div>
+                                                                <div className="text-[10px] text-gray-500">{exp.expediente_code} · {exp.subserie}</div>
+                                                            </div>
+                                                            <div className="flex items-center gap-1">
+                                                                <button type="button" onClick={() => assignSingleExpedienteToActive(exp)} className="px-2 py-1 rounded bg-blue-600 text-white text-[10px] font-bold">Único</button>
+                                                                <button type="button" onClick={() => addRelatedExpedienteToActive(exp)} className="px-2 py-1 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">+ Sumar</button>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
                                         )}
                                     </div>
-                                </div>
 
-                                {stagesInDropdown.length > 0 && (
-                                    <div className="flex flex-wrap gap-1">
-                                        <button
-                                            type="button"
-                                            onClick={() => setStageFilter('ALL')}
-                                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${stageFilter === 'ALL' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
-                                        >
-                                            Todas las etapas
-                                        </button>
-                                        {stagesInDropdown.map(st => (
-                                            <button
-                                                key={st}
-                                                type="button"
-                                                onClick={() => setStageFilter(st)}
-                                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${stageFilter === st ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
-                                            >
-                                                {st}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-
-                                {/* Interactive Pending TRD Typologies Helper when 1 expediente is selected */}
-                                {singleTargetExpId && filteredDropdownTypologies.length > 0 && (() => {
-                                    const normKey = (s) => normalizeStr(s).replace(/^\d+[\s._-]*/, '').replace(/[^a-z0-9]/g, '');
-                                    const savedSet = new Set((activeExpDocs || []).map(d => normKey(d.typology_name)).filter(Boolean));
-                                    const stagedSet = new Set(
-                                        items
-                                            .filter(it => it.id !== activeItem.id && it.saveState !== 'saved' && it.typologyName && it.targetExpedientes.some(e => Number(e.id) === Number(singleTargetExpId)))
-                                            .map(it => normKey(it.typologyName))
-                                    );
-                                    const missingTyps = filteredDropdownTypologies.filter(t => {
-                                        const k = normKey(t.name);
-                                        return !savedSet.has(k) && !stagedSet.has(k);
-                                    });
-                                    const loadedCount = filteredDropdownTypologies.filter(t => savedSet.has(normKey(t.name))).length;
-                                    return (
-                                        <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-2.5 space-y-2">
-                                            <div className="flex items-center justify-between gap-2 text-[11px]">
-                                                <span className="font-extrabold text-amber-900">
-                                                    📋 Pendientes en este Expediente ({missingTyps.length} faltantes de {filteredDropdownTypologies.length})
-                                                </span>
-                                                <span className="font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full text-[10px]">
-                                                    ✅ {loadedCount}/{filteredDropdownTypologies.length} guardadas
-                                                </span>
-                                            </div>
-                                            {loadingExpDocs ? (
-                                                <p className="text-[11px] text-gray-400">Consultando documentos del expediente...</p>
-                                            ) : missingTyps.length === 0 ? (
-                                                <p className="text-[11px] font-bold text-green-700">
-                                                    🎉 Todas las tipologías de este filtro ya están cargadas o asignadas en bandeja.
-                                                </p>
-                                            ) : (
-                                                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
-                                                    {missingTyps.map((t, idx) => {
-                                                        const isSelected = activeItem.typologyName === t.name;
-                                                        return (
-                                                            <button
-                                                                key={t.id || idx}
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    updateActiveItem({
-                                                                        typologyName: t.name,
-                                                                        customFilename: activeItem.customFilenameEdited
-                                                                            ? activeItem.customFilename
-                                                                            : buildPreviewFilename(t, t.name)
-                                                                    });
-                                                                }}
-                                                                className={`text-left text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-all ${
-                                                                    isSelected
-                                                                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
-                                                                        : 'bg-white hover:bg-amber-100 text-gray-800 border-amber-300'
-                                                                }`}
-                                                                title={`Clic para asignar "${t.name}"`}
-                                                            >
-                                                                #{String(t.trd_order || idx + 1).padStart(2, '0')} {t.name}
-                                                            </button>
-                                                        );
-                                                    })}
-                                                </div>
+                                    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 space-y-3">
+                                        <div className="flex items-center justify-between">
+                                            <h2 className="text-sm font-extrabold text-gray-800">2. Tipología TRD y Fecha</h2>
+                                            {checkedCount > 0 && activeItem.typologyName && (
+                                                <button type="button" onClick={applyTypologyToChecked} className="text-[11px] font-bold text-blue-700 bg-blue-50 px-2 py-1 rounded-lg">
+                                                    Aplicar a marcados ({checkedCount})
+                                                </button>
                                             )}
                                         </div>
-                                    );
-                                })()}
 
-                                <div className="space-y-1.5">
-                                    <input
-                                        type="text"
-                                        value={typologyFilterText}
-                                        onChange={(e) => setTypologyFilterText(e.target.value)}
-                                        placeholder="Filtrar tipologías por palabra clave (ej: identidad, diploma, acta, certificado)..."
-                                        className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-xs bg-gray-50 focus:bg-white focus:ring-1 focus:ring-blue-500 outline-none"
-                                    />
-                                    <select
-                                        value={activeItem.typologyName || ''}
-                                        onChange={(e) => {
-                                            const val = e.target.value;
-                                            const matched = activeTypologies.find(t => t.name === val);
-                                            updateActiveItem({
-                                                typologyName: val,
-                                                customFilename: activeItem.customFilenameEdited
-                                                    ? activeItem.customFilename
-                                                    : buildPreviewFilename(matched, val)
-                                            });
-                                        }}
-                                        className="w-full border border-gray-300 rounded-xl p-2.5 text-xs font-semibold bg-white focus:ring-2 focus:ring-blue-500 outline-none"
-                                    >
-                                        <option value="">-- Seleccione la Tipología Oficial TRD ({filteredDropdownTypologies.length}) --</option>
-                                        {activeItem.typologyName && !filteredDropdownTypologies.some(t => t.name === activeItem.typologyName) && (
-                                            <option value={activeItem.typologyName}>{activeItem.typologyName}</option>
-                                        )}
-                                        {filteredDropdownTypologies.map((t, idx) => {
-                                            const alreadyLoaded = singleTargetExpId && (activeExpDocs || []).some(
-                                                d => normalizeStr(d.typology_name).replace(/^\d+[\s._-]*/, '').replace(/[^a-z0-9]/g, '') ===
-                                                     normalizeStr(t.name).replace(/^\d+[\s._-]*/, '').replace(/[^a-z0-9]/g, '')
-                                            );
-                                            return (
+                                        <select
+                                            value={activeItem.typologyName || ''}
+                                            onChange={(e) => {
+                                                const val = e.target.value;
+                                                const matched = activeTypologies.find(t => t.name === val);
+                                                updateActiveItem({
+                                                    typologyName: val,
+                                                    customFilename: activeItem.customFilenameEdited ? activeItem.customFilename : buildPreviewFilename(matched, val)
+                                                });
+                                            }}
+                                            className="w-full border border-gray-300 rounded-xl p-2.5 text-xs font-semibold bg-white"
+                                        >
+                                            <option value="">-- Seleccione Tipología Oficial TRD ({filteredDropdownTypologies.length}) --</option>
+                                            {filteredDropdownTypologies.map((t, idx) => (
                                                 <option key={t.id || idx} value={t.name}>
-                                                    {String(t.trd_order || idx + 1).padStart(2, '0')} - {t.name}{t.stage ? ` [${t.stage}]` : ''}{alreadyLoaded ? ' ✅ [Ya cargado]' : ''}
+                                                    {String(t.trd_order || idx + 1).padStart(2, '0')} - {t.name}
                                                 </option>
-                                            );
-                                        })}
-                                    </select>
-                                </div>
+                                            ))}
+                                        </select>
 
-                                {activeItem.aiReason && (
-                                    <p className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-100 rounded-lg p-2">
-                                        ✨ <strong>IA:</strong> {activeItem.aiReason}
-                                    </p>
-                                )}
-
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Fecha Creación Documento</label>
                                         <input
                                             type="datetime-local"
                                             value={activeItem.documentDate}
                                             onChange={(e) => updateActiveItem({ documentDate: e.target.value })}
-                                            className="w-full border border-gray-300 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-blue-500"
+                                            className="w-full border border-gray-300 rounded-lg p-2 text-xs"
                                         />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Soporte / Origen</label>
-                                        <select
-                                            value={activeItem.origen}
-                                            onChange={(e) => updateActiveItem({ origen: e.target.value })}
-                                            className="w-full border border-gray-300 rounded-lg p-2 text-xs font-bold bg-white outline-none focus:ring-2 focus:ring-blue-500"
+
+                                        <button
+                                            type="button"
+                                            disabled={!isItemReady(activeItem) || activeItem.saveState === 'saving'}
+                                            onClick={() => saveSingleItem(activeItem)}
+                                            className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 shadow"
                                         >
-                                            <option value="ELECTRONICO">ELECTRÓNICO</option>
-                                            <option value="FISICO">FÍSICO / DIGITALIZADO</option>
-                                        </select>
+                                            <Save size={16} />
+                                            {activeItem.saveState === 'saving'
+                                                ? 'Guardando...'
+                                                : `Guardar en ${activeItem.targetExpedientes.length} Expediente(s)`}
+                                        </button>
                                     </div>
-                                </div>
-
-                                <div>
-                                    <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">
-                                        {activeItem.targetExpedientes.length > 1
-                                            ? 'Nombre TRD Automático (se secuencia individualmente en cada expediente)'
-                                            : 'Nombre del Archivo Destino (Sin .pdf)'}
-                                    </label>
-                                    <input
-                                        type="text"
-                                        disabled={activeItem.targetExpedientes.length > 1}
-                                        value={activeItem.customFilename}
-                                        onChange={(e) => updateActiveItem({ customFilename: e.target.value, customFilenameEdited: true })}
-                                        placeholder="Se generará con consecutivo TRD (ej: 01_Documento_Identidad)"
-                                        className="w-full border border-gray-300 rounded-lg p-2 text-xs disabled:bg-gray-100 outline-none focus:ring-2 focus:ring-blue-500"
-                                    />
-                                </div>
-
-                                <div>
-                                    <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Descripción / Texto OCR (Opcional)</label>
-                                    <textarea
-                                        rows="2"
-                                        value={activeItem.description}
-                                        onChange={(e) => updateActiveItem({ description: e.target.value })}
-                                        placeholder="Observaciones o texto extraído desde el visor derecho..."
-                                        className="w-full border border-gray-300 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-blue-500"
-                                    />
-                                </div>
-
-                                {activeItem.saveState === 'saved' ? (
-                                    <div className="bg-green-50 border border-green-200 rounded-xl p-3 text-xs text-green-900 space-y-1">
-                                        <div className="font-extrabold flex items-center gap-1.5">
-                                            <CheckCircle2 size={16} className="text-green-600" />
-                                            Guardado en {activeItem.savedDocs.length} expediente(s)
-                                        </div>
-                                        {activeItem.savedDocs.slice(0, 4).map(sd => (
-                                            <div key={sd.id} className="text-[11px] text-green-800 truncate">
-                                                • {sd.expediente_title || sd.expediente_code}: <strong>{sd.filename}</strong>
-                                            </div>
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <button
-                                        type="button"
-                                        disabled={!isItemReady(activeItem) || activeItem.saveState === 'saving'}
-                                        onClick={() => saveSingleItem(activeItem)}
-                                        className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 shadow transition-all"
-                                    >
-                                        <Save size={16} />
-                                        {activeItem.saveState === 'saving'
-                                            ? 'Guardando...'
-                                            : activeItem.targetExpedientes.length > 1
-                                                ? `Guardar y Relacionar en ${activeItem.targetExpedientes.length} Expedientes`
-                                                : 'Guardar este Documento Ahora'}
-                                    </button>
-                                )}
-                            </div>
-                        </>
-                    )}
-                </div>
-
-                {/* RIGHT COLUMN: VISOR EN VIVO + OCR */}
-                <div className="lg:col-span-4 sticky top-4">
-                    {activeItem ? (
-                        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-                            <div className="px-3 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-gray-800 truncate flex items-center gap-1.5">
-                                    <Eye size={14} className="text-emerald-600 shrink-0" />
-                                    {activeItem.files[activeSubFileIdx]?.name || activeItem.displayName}
-                                </span>
-                                {activeItem.files.length > 1 && (
-                                    <div className="flex items-center gap-1 shrink-0 text-[11px]">
-                                        {activeItem.files.map((_, idx) => (
-                                            <button
-                                                key={idx}
-                                                type="button"
-                                                onClick={() => setActiveSubFileIdx(idx)}
-                                                className={`px-2 py-0.5 rounded font-bold ${activeSubFileIdx === idx ? 'bg-emerald-600 text-white' : 'bg-gray-200 text-gray-700'}`}
-                                            >
-                                                #{idx + 1}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                            <BatchDocumentViewer
-                                fileObj={activeItem.files[activeSubFileIdx]}
-                                fileUrl={activeItem.urls[activeSubFileIdx]}
-                                onSearchExpedienteText={(txt) => {
-                                    setExpSearchTerm(txt);
-                                    runExpedienteSearch(txt);
-                                }}
-                                onAppendDescriptionText={(txt) => {
-                                    const cur = activeItem.description || '';
-                                    updateActiveItem({ description: cur ? `${cur}\n${txt}` : txt });
-                                }}
-                            />
+                                </>
+                            )}
                         </div>
-                    ) : (
-                        <div className="bg-white rounded-2xl border-2 border-dashed border-gray-200 h-[420px] flex flex-col items-center justify-center text-gray-400 p-6 text-center">
-                            <Eye size={40} className="mb-2 opacity-30" />
-                            <p className="text-sm font-semibold">Visor de Documentos e Imágenes con OCR</p>
-                            <p className="text-xs mt-1 max-w-xs">
-                                Seleccione cualquier archivo del lote para previsualizarlo y extraer Cédula o Nombre arrastrando el mouse.
-                            </p>
+
+                        {/* RIGHT COLUMN */}
+                        <div className="lg:col-span-4 sticky top-4">
+                            {activeItem ? (
+                                <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                                    {['pdf', 'image'].includes(getFormatMeta(activeItem.files[activeSubFileIdx]?.name || '').kind) ? (
+                                        <BatchDocumentViewer
+                                            fileObj={activeItem.files[activeSubFileIdx]}
+                                            fileUrl={activeItem.urls[activeSubFileIdx]}
+                                            onSearchExpedienteText={(txt) => {
+                                                setExpSearchTerm(txt);
+                                                runExpedienteSearch(txt);
+                                            }}
+                                            onAppendDescriptionText={(txt) => {
+                                                const cur = activeItem.description || '';
+                                                updateActiveItem({ description: cur ? `${cur}\n${txt}` : txt });
+                                            }}
+                                        />
+                                    ) : (
+                                        <UniversalDocumentViewer
+                                            rawFile={activeItem.files[activeSubFileIdx]}
+                                            fileUrl={activeItem.urls[activeSubFileIdx]}
+                                            fileName={activeItem.files[activeSubFileIdx]?.name || activeItem.displayName}
+                                            height={660}
+                                            showOcrTools={false}
+                                        />
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="bg-white rounded-2xl border-2 border-dashed border-gray-200 h-[420px] flex flex-col items-center justify-center text-gray-400 p-6 text-center">
+                                    <Eye size={40} className="mb-2 opacity-30" />
+                                    <p className="text-sm font-semibold">Visor de Documentos</p>
+                                </div>
+                            )}
                         </div>
-                    )}
-                </div>
-            </div>
+                    </div>
+                </>
+            )}
+
+            {workflowMode === 'sharepoint_import' && (
+                <SharePointImporter
+                    allExpedientes={step1Expedientes}
+                    allTypologies={allFallbackTypologies}
+                    onImportCompleted={() => fetchStep1Expedientes(step1Search, step1DocFilter)}
+                />
+            )}
 
             <InventoryPdfModal
                 isOpen={showInventoryPdfModal}

@@ -16,7 +16,8 @@ const pool = new Pool({
     database: dbName,
     password: dbPassword,
     port: dbPort,
-    connectionTimeoutMillis: 5000,
+    max: parseInt(process.env.DB_POOL_MAX || '30', 10),
+    connectionTimeoutMillis: 10000,
     idleTimeoutMillis: 30000
 });
 

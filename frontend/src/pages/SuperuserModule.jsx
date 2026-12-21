@@ -3,8 +3,16 @@ import axios from 'axios';
 import { 
   Database, Trash2, Edit2, Save, X, Calendar, AlertTriangle, RefreshCw, 
   ShieldAlert, CheckCircle2, Activity, Wifi, Clock, UserCheck, FileText, Search, Users, Download,
-  Server, Cpu, HardDrive, Zap, PlayCircle, ShieldCheck
+  Server, Cpu, HardDrive, Zap, PlayCircle, ShieldCheck, Copy, Sparkles, Archive, Award
 } from 'lucide-react';
+import {
+  RendimientoPanel,
+  BotsYDuplicadosPanel,
+  CruceYClasificadorPanel,
+  ArchivoFisicoPanel,
+  PazYSalvoPanel,
+  BackupsPanel
+} from '../components/SuperadminSuitePanels';
 
 const API_URL = '/api/superuser';
 
@@ -133,7 +141,7 @@ const SuperuserModule = () => {
           <p className="text-sm text-gray-500 mb-6">
             El Módulo de Gestión Superadmin está reservado para administradores del sistema. Tu usuario es <strong>{currentUser.name || currentUser.username || 'Jesús'}</strong> (Rol: <strong>{currentUser.role || 'usuario'}</strong>).
           </p>
-          <a href="/dashboard" className="inline-block bg-purple-600 hover:bg-purple-700 text-white font-bold px-6 py-2.5 rounded-xl text-sm transition-colors">
+          <a href="/dashboard" className="inline-block bg-[#003893] hover:bg-[#0C2146] text-white font-bold px-6 py-2.5 rounded-xl text-sm transition-colors">
             Volver al Dashboard
           </a>
         </div>
@@ -396,39 +404,47 @@ const SuperuserModule = () => {
   };
 
   return (
-    <div className="p-6 bg-gray-50 min-h-screen">
-      <div className="max-w-7xl mx-auto">
-        <header className="flex justify-between items-center mb-8">
-          <div className="flex items-center gap-3">
-            <div className="bg-purple-600 p-2 rounded-lg text-white">
-              <Database size={28} />
-            </div>
-            <h1 className="text-2xl font-bold text-gray-800">Módulo de Gestión Superadmin</h1>
-          </div>
-
-          <div className="flex items-center gap-3 bg-white p-3 rounded-xl shadow-sm border border-purple-200">
-            <ShieldCheck size={20} className="text-purple-600" />
-            <div className="text-xs">
-              <div className="font-bold text-gray-800">Licencia Criptográfica (Estrategia 180)</div>
-              <div className="text-gray-500">
-                Vence: <strong className="text-purple-700">{expirationDate || '2027-01-31'}</strong>
-                {licenseDaysRemaining !== null ? ` (${licenseDaysRemaining} días)` : ''}
+    <div className="w-full min-w-0">
+      <div className="w-full min-w-0">
+        <div className="module-hero">
+          <div className="module-hero-inner">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="bg-white/15 p-2.5 rounded-xl text-white border border-white/20 flex-shrink-0">
+                <Database size={22} />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-xl sm:text-2xl font-extrabold text-white m-0">Gestión Superadmin y Servidor</h1>
+                <p className="text-xs sm:text-[13px] text-slate-200 mt-0.5 mb-0">
+                  Monitoreo en vivo de CPU, RAM, procesos PM2 y licencia criptográfica.
+                </p>
               </div>
             </div>
-            <button
-              onClick={() => setMasterKeyModal(true)}
-              className="bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
-            >
-              Firmar / Renovar
-            </button>
+
+            <div className="flex items-center gap-3 bg-white/12 border border-white/25 px-3.5 py-2.5 rounded-xl">
+              <ShieldCheck size={18} className="text-[#38BDF8] flex-shrink-0" />
+              <div className="text-xs text-white">
+                <div className="font-bold">Licencia Criptográfica</div>
+                <div className="text-slate-200">
+                  Vence: <strong className="text-white">{expirationDate || '2027-01-31'}</strong>
+                  {licenseDaysRemaining !== null ? ` (${licenseDaysRemaining} días)` : ''}
+                </div>
+              </div>
+              <button
+                onClick={() => setMasterKeyModal(true)}
+                className="bg-white text-[#0C2146] hover:bg-[#EFF6FF] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+              >
+                Firmar / Renovar
+              </button>
+            </div>
           </div>
-        </header>
+          <div className="tricolor-bar" />
+        </div>
 
         {masterKeyModal && (
           <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-purple-100">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-blue-100">
               <div className="flex justify-between items-center mb-3">
-                <span className="bg-purple-100 text-purple-800 text-xs font-bold px-2.5 py-1 rounded-full">
+                <span className="bg-blue-100 text-[#0C2146] text-xs font-bold px-2.5 py-1 rounded-full">
                   PROTOCOLO Ed25519 • ESTRATEGIA 180
                 </span>
                 <button onClick={() => setMasterKeyModal(false)} className="text-gray-400 hover:text-gray-600">
@@ -444,14 +460,14 @@ const SuperuserModule = () => {
                 <button
                   type="button"
                   onClick={() => setAuthMode('master')}
-                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold border ${authMode === 'master' ? 'bg-purple-50 border-purple-600 text-purple-700' : 'border-gray-200 text-gray-600'}`}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold border ${authMode === 'master' ? 'bg-blue-50 border-[#003893] text-[#0C2146]' : 'border-gray-200 text-gray-600'}`}
                 >
                   Con Clave Maestra
                 </button>
                 <button
                   type="button"
                   onClick={() => setAuthMode('token')}
-                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold border ${authMode === 'token' ? 'bg-purple-50 border-purple-600 text-purple-700' : 'border-gray-200 text-gray-600'}`}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold border ${authMode === 'token' ? 'bg-blue-50 border-[#003893] text-[#0C2146]' : 'border-gray-200 text-gray-600'}`}
                 >
                   Pegar Token (OneDrive)
                 </button>
@@ -467,7 +483,7 @@ const SuperuserModule = () => {
                         value={expirationDate}
                         onChange={(e) => setExpirationDate(e.target.value)}
                         required
-                        className="w-full border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                        className="w-full border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-[#1D4ED8] outline-none"
                       />
                     </div>
                     <div>
@@ -478,7 +494,7 @@ const SuperuserModule = () => {
                         onChange={(e) => setMasterKeyValue(e.target.value)}
                         placeholder="Ingrese su Clave Maestra privada"
                         required
-                        className="w-full border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                        className="w-full border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-[#1D4ED8] outline-none"
                       />
                     </div>
                   </>
@@ -491,7 +507,7 @@ const SuperuserModule = () => {
                       onChange={(e) => setTokenValue(e.target.value)}
                       placeholder="Pegue el código EST180... desde su carpeta de OneDrive"
                       required
-                      className="w-full border rounded-lg px-3 py-2 text-xs font-mono focus:ring-2 focus:ring-purple-500 outline-none"
+                      className="w-full border rounded-lg px-3 py-2 text-xs font-mono focus:ring-2 focus:ring-[#1D4ED8] outline-none"
                     />
                   </div>
                 )}
@@ -505,7 +521,7 @@ const SuperuserModule = () => {
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-lg text-xs font-bold bg-purple-600 text-white hover:bg-purple-700"
+                    className="px-4 py-2 rounded-lg text-xs font-bold bg-[#003893] text-white hover:bg-[#0C2146]"
                   >
                     Firmar y Aplicar
                   </button>
@@ -516,9 +532,9 @@ const SuperuserModule = () => {
         )}
 
         {message.text && (
-          <div className={`mb-4 p-4 rounded-lg flex items-center gap-3 ${message.type === 'error' ? 'bg-red-100 text-red-700 border border-red-200' : 'bg-green-100 text-green-700 border border-green-200'
+          <div className={`mb-4 p-4 rounded-lg flex items-center gap-3 ${message.type === 'error' ? 'bg-red-100 text-red-700 border border-red-200' : 'bg-blue-100 text-blue-700 border border-blue-200'
             }`}>
-            {message.type === 'error' ? <AlertTriangle size={20} /> : <div className="w-2 h-2 rounded-full bg-green-500" />}
+            {message.type === 'error' ? <AlertTriangle size={20} /> : <div className="w-2 h-2 rounded-full bg-blue-500" />}
             {message.text}
           </div>
         )}
@@ -567,15 +583,15 @@ const SuperuserModule = () => {
                   onClick={() => { setActiveSection('server_monitor'); fetchServerStatus(); }}
                   className={`w-full text-left px-3 py-2.5 rounded-lg text-sm transition-all flex items-center justify-between ${
                     activeSection === 'server_monitor'
-                      ? 'bg-purple-600 text-white font-semibold shadow-sm'
-                      : 'text-gray-700 hover:bg-purple-50 font-medium'
+                      ? 'bg-[#003893] text-white font-semibold shadow-sm'
+                      : 'text-gray-700 hover:bg-blue-50 font-medium'
                   }`}
                 >
                   <div className="flex items-center gap-2">
-                    <Server size={16} className={activeSection === 'server_monitor' ? 'text-white' : 'text-purple-600'} />
+                    <Server size={16} className={activeSection === 'server_monitor' ? 'text-white' : 'text-[#003893]'} />
                     <span>Estado del Servidor</span>
                   </div>
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${activeSection === 'server_monitor' ? 'bg-white/20 text-white' : 'bg-purple-100 text-purple-700'}`}>
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${activeSection === 'server_monitor' ? 'bg-white/20 text-white' : 'bg-blue-100 text-[#0C2146]'}`}>
                     En Vivo
                   </span>
                 </button>
@@ -583,31 +599,31 @@ const SuperuserModule = () => {
                   onClick={() => { setActiveSection('bitacora'); fetchAuditLogs(); }}
                   className={`w-full text-left px-3 py-2.5 rounded-lg text-sm transition-all flex items-center justify-between ${
                     activeSection === 'bitacora'
-                      ? 'bg-purple-50 text-purple-700 font-semibold shadow-sm'
+                      ? 'bg-blue-50 text-[#0C2146] font-semibold shadow-sm'
                       : 'text-gray-600 hover:bg-gray-50'
                   }`}
                 >
                   <div className="flex items-center gap-2">
-                    <Activity size={16} className={activeSection === 'bitacora' ? 'text-purple-600' : 'text-gray-400'} />
+                    <Activity size={16} className={activeSection === 'bitacora' ? 'text-[#003893]' : 'text-gray-400'} />
                     <span>Bitácora de Actividad</span>
                   </div>
-                  <span className="text-[10px] bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded-full font-bold">Bitácora</span>
+                  <span className="text-[10px] bg-blue-100 text-[#0C2146] px-1.5 py-0.5 rounded-full font-bold">Bitácora</span>
                 </button>
                 <button
                   onClick={() => { setActiveSection('online_users'); fetchOnlineUsers(); }}
                   className={`w-full text-left px-3 py-2.5 rounded-lg text-sm transition-all flex items-center justify-between ${
                     activeSection === 'online_users'
-                      ? 'bg-purple-50 text-purple-700 font-semibold shadow-sm'
+                      ? 'bg-blue-50 text-[#0C2146] font-semibold shadow-sm'
                       : 'text-gray-600 hover:bg-gray-50'
                   }`}
                 >
                   <div className="flex items-center gap-2">
-                    <Wifi size={16} className={activeSection === 'online_users' ? 'text-purple-600' : 'text-gray-400'} />
+                    <Wifi size={16} className={activeSection === 'online_users' ? 'text-[#003893]' : 'text-gray-400'} />
                     <span>Usuarios Conectados</span>
                   </div>
                   <span className="flex h-2 w-2 relative">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500"></span>
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
                   </span>
                 </button>
                 <button
@@ -630,16 +646,49 @@ const SuperuserModule = () => {
                   onClick={() => { setActiveSection('reportes'); }}
                   className={`w-full text-left px-3 py-2.5 rounded-lg text-sm transition-all flex items-center justify-between ${
                     activeSection === 'reportes'
-                      ? 'bg-purple-50 text-purple-700 font-semibold shadow-sm'
+                      ? 'bg-blue-50 text-[#0C2146] font-semibold shadow-sm'
                       : 'text-gray-600 hover:bg-gray-50'
                   }`}
                 >
                   <div className="flex items-center gap-2">
-                    <FileText size={16} className={activeSection === 'reportes' ? 'text-purple-600' : 'text-gray-400'} />
+                    <FileText size={16} className={activeSection === 'reportes' ? 'text-[#003893]' : 'text-gray-400'} />
                     <span>Reportes Excel</span>
                   </div>
-                  <span className="text-[10px] bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full font-bold">Nuevo</span>
+                  <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-bold">Nuevo</span>
                 </button>
+              </div>
+            </div>
+
+            {/* Suite Exclusiva Superadmin (6 pilares) */}
+            <div>
+              <h3 className="text-xs font-semibold text-[#003893] uppercase tracking-wider mb-2 px-2">Suite Superadmin</h3>
+              <div className="space-y-1">
+                {[
+                  { id: 'suite_rendimiento', label: 'Rendimiento e Índices', icon: Zap },
+                  { id: 'suite_duplicados', label: 'Duplicados y Agenda', icon: Copy },
+                  { id: 'suite_cruce_ia', label: 'Cruce OnBase e IA', icon: Sparkles },
+                  { id: 'suite_archivo', label: 'Archivo Físico / PPT', icon: Archive },
+                  { id: 'suite_paz_salvo', label: 'Paz y Salvo / Alertas', icon: Award },
+                  { id: 'suite_backups', label: 'Backups PostgreSQL', icon: HardDrive },
+                ].map(item => {
+                  const Icon = item.icon;
+                  const active = activeSection === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveSection(item.id)}
+                      className={`w-full text-left px-3 py-2 rounded-lg text-xs transition-all flex items-center gap-2 cursor-pointer ${
+                        active
+                          ? 'bg-[#003893] text-white font-bold shadow-sm'
+                          : 'text-slate-700 hover:bg-[#EFF6FF] font-semibold'
+                      }`}
+                    >
+                      <Icon size={15} className={active ? 'text-[#38BDF8]' : 'text-[#003893]'} />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -647,7 +696,7 @@ const SuperuserModule = () => {
             <div>
               <div className="flex justify-between items-center mb-2 px-2">
                 <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Explorador de Datos</h3>
-                <button onClick={fetchTables} className="text-gray-400 hover:text-purple-600 transition-colors">
+                <button onClick={fetchTables} className="text-gray-400 hover:text-[#003893] transition-colors">
                   <RefreshCw size={12} />
                 </button>
               </div>
@@ -658,11 +707,11 @@ const SuperuserModule = () => {
                     onClick={() => handleTableSelect(table)}
                     className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-all flex items-center gap-2 ${
                       activeSection === 'explorer' && selectedTable === table
-                        ? 'bg-purple-50 text-purple-700 font-semibold shadow-sm'
+                        ? 'bg-blue-50 text-[#0C2146] font-semibold shadow-sm'
                         : 'text-gray-600 hover:bg-gray-50'
                     }`}
                   >
-                    <Database size={14} className={activeSection === 'explorer' && selectedTable === table ? 'text-purple-600' : 'text-gray-400'} />
+                    <Database size={14} className={activeSection === 'explorer' && selectedTable === table ? 'text-[#003893]' : 'text-gray-400'} />
                     <span className="truncate">{table}</span>
                   </button>
                 ))}
@@ -671,8 +720,15 @@ const SuperuserModule = () => {
           </div>
 
           {/* Main Content - Dynamic Section Panels */}
-          <div className="md:col-span-3 bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-            
+          <div className="md:col-span-3 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+
+            {activeSection === 'suite_rendimiento' && <RendimientoPanel />}
+            {activeSection === 'suite_duplicados' && <BotsYDuplicadosPanel />}
+            {activeSection === 'suite_cruce_ia' && <CruceYClasificadorPanel />}
+            {activeSection === 'suite_archivo' && <ArchivoFisicoPanel />}
+            {activeSection === 'suite_paz_salvo' && <PazYSalvoPanel />}
+            {activeSection === 'suite_backups' && <BackupsPanel />}
+
             {/* NOVEDADES: EXPEDIENTES ASIGNADOS CON 0 DOCUMENTOS */}
             {activeSection === 'novedades_sin_docs' && (
               <div className="p-6 space-y-6">
@@ -695,7 +751,7 @@ const SuperuserModule = () => {
                     </button>
                     <button
                       onClick={downloadAssignedEmptyExcel}
-                      className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-sm"
+                      className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-sm"
                     >
                       <Download size={14} /> Descargar Reporte Excel
                     </button>
@@ -723,7 +779,7 @@ const SuperuserModule = () => {
                           onClick={() => { setSelectedEmptyUserId('all'); fetchAssignedEmptyAlert('all'); }}
                           className={`cursor-pointer ${selectedEmptyUserId === 'all' ? 'bg-amber-50 font-bold' : 'hover:bg-gray-50'}`}
                         >
-                          <td className="p-3 text-purple-800 font-extrabold" colSpan={2}>
+                          <td className="p-3 text-[#0C2146] font-extrabold" colSpan={2}>
                             📊 Ver Todos los Funcionarios con Novedad ({assignedEmptyAlert.by_user.length})
                           </td>
                           <td className="p-3 text-center">—</td>
@@ -742,7 +798,7 @@ const SuperuserModule = () => {
                             </td>
                             <td className="p-3 text-gray-600">{u.position || '—'} · {u.area || ''}</td>
                             <td className="p-3 text-center font-bold text-gray-800">{u.total_asignados}</td>
-                            <td className="p-3 text-center font-bold text-green-700">{u.con_documentos}</td>
+                            <td className="p-3 text-center font-bold text-blue-700">{u.con_documentos}</td>
                             <td className="p-3 text-center">
                               <span className="bg-red-100 text-red-800 font-extrabold px-2.5 py-1 rounded-full">
                                 {u.sin_documentos} sin cargar
@@ -817,11 +873,11 @@ const SuperuserModule = () => {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="flex h-3 w-3 relative">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-3 w-3 bg-green-500"></span>
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-3 w-3 bg-blue-500"></span>
                       </span>
                       <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-                        <Server size={20} className="text-purple-600" />
+                        <Server size={20} className="text-[#003893]" />
                         Monitoreo del Servidor del Sistema
                       </h2>
                     </div>
@@ -836,7 +892,7 @@ const SuperuserModule = () => {
                         type="checkbox" 
                         checked={autoRefreshServer} 
                         onChange={(e) => setAutoRefreshServer(e.target.checked)}
-                        className="rounded text-purple-600 focus:ring-purple-500" 
+                        className="rounded text-[#003893] focus:ring-[#1D4ED8]" 
                       />
                       <span>Auto-refresco (5s)</span>
                     </label>
@@ -844,7 +900,7 @@ const SuperuserModule = () => {
                     <button
                       onClick={() => fetchServerStatus()}
                       disabled={serverLoading}
-                      className="flex items-center gap-1.5 bg-purple-600 hover:bg-purple-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-all"
+                      className="flex items-center gap-1.5 bg-[#003893] hover:bg-[#0C2146] text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-all"
                     >
                       <RefreshCw size={13} className={serverLoading ? 'animate-spin' : ''} />
                       <span>{serverLoading ? 'Actualizando...' : 'Refrescar'}</span>
@@ -854,7 +910,7 @@ const SuperuserModule = () => {
 
                 {serverLoading && !serverStatus ? (
                   <div className="p-16 text-center text-gray-400">
-                    <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-purple-600 mx-auto mb-4"></div>
+                    <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#003893] mx-auto mb-4"></div>
                     <p className="text-sm font-medium">Obteniendo telemetría del servidor...</p>
                   </div>
                 ) : serverStatus ? (
@@ -864,8 +920,8 @@ const SuperuserModule = () => {
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                       
                       {/* 1. CPU */}
-                      <div className="bg-gradient-to-br from-purple-50 to-white p-4 rounded-xl border border-purple-100 shadow-sm">
-                        <div className="flex items-center justify-between text-purple-700 mb-2">
+                      <div className="bg-gradient-to-br from-blue-50 to-white p-4 rounded-xl border border-blue-100 shadow-sm">
+                        <div className="flex items-center justify-between text-[#0C2146] mb-2">
                           <span className="text-xs font-bold uppercase tracking-wider">CPU / Procesador</span>
                           <Cpu size={18} />
                         </div>
@@ -875,9 +931,9 @@ const SuperuserModule = () => {
                         <div className="text-xs text-gray-500 mt-1 truncate" title={serverStatus.os?.cpuModel}>
                           {serverStatus.os?.cpuModel}
                         </div>
-                        <div className="mt-3 pt-2 border-t border-purple-100 flex justify-between text-[11px] text-gray-500">
+                        <div className="mt-3 pt-2 border-t border-blue-100 flex justify-between text-[11px] text-gray-500">
                           <span>Carga (1m / 5m):</span>
-                          <span className="font-mono font-semibold text-purple-700">
+                          <span className="font-mono font-semibold text-[#0C2146]">
                             {serverStatus.os?.loadAvg ? `${serverStatus.os.loadAvg[0].toFixed(2)} / ${serverStatus.os.loadAvg[1].toFixed(2)}` : 'N/A'}
                           </span>
                         </div>
@@ -908,8 +964,8 @@ const SuperuserModule = () => {
                       </div>
 
                       {/* 3. Base de Datos PostgreSQL */}
-                      <div className="bg-gradient-to-br from-emerald-50 to-white p-4 rounded-xl border border-emerald-100 shadow-sm">
-                        <div className="flex items-center justify-between text-emerald-700 mb-2">
+                      <div className="bg-gradient-to-br from-blue-50 to-white p-4 rounded-xl border border-blue-100 shadow-sm">
+                        <div className="flex items-center justify-between text-blue-700 mb-2">
                           <span className="text-xs font-bold uppercase tracking-wider">PostgreSQL</span>
                           <Database size={18} />
                         </div>
@@ -919,9 +975,9 @@ const SuperuserModule = () => {
                         <div className="text-xs text-gray-500 mt-1">
                           Expedientes registrados
                         </div>
-                        <div className="mt-3 pt-2 border-t border-emerald-100 flex justify-between text-[11px] text-gray-500">
+                        <div className="mt-3 pt-2 border-t border-blue-100 flex justify-between text-[11px] text-gray-500">
                           <span>Documentos:</span>
-                          <span className="font-semibold text-emerald-700">
+                          <span className="font-semibold text-blue-700">
                             {serverStatus.stats?.docsCargados} cargados / {serverStatus.stats?.totalDocumentos} tot.
                           </span>
                         </div>
@@ -957,21 +1013,21 @@ const SuperuserModule = () => {
                       {/* Servicios Vitales */}
                       <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
                         <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-3 flex items-center gap-2">
-                          <ShieldCheck size={16} className="text-green-600" />
+                          <ShieldCheck size={16} className="text-blue-600" />
                           Servicios del Sistema
                         </h3>
                         <div className="space-y-2.5">
                           {serverStatus.services?.map((svc, sIdx) => (
                             <div key={sIdx} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-100">
                               <div className="flex items-center gap-2.5">
-                                <span className={`w-2.5 h-2.5 rounded-full ${svc.status === 'healthy' ? 'bg-green-500' : 'bg-red-500'}`} />
+                                <span className={`w-2.5 h-2.5 rounded-full ${svc.status === 'healthy' ? 'bg-blue-500' : 'bg-red-500'}`} />
                                 <div>
                                   <div className="text-xs font-bold text-gray-800">{svc.name}</div>
                                   <div className="text-[11px] text-gray-500">{svc.details}</div>
                                 </div>
                               </div>
                               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
-                                svc.status === 'healthy' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+                                svc.status === 'healthy' ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'
                               }`}>
                                 {svc.status === 'healthy' ? 'OPERATIVO' : 'FALLA'}
                               </span>
@@ -984,7 +1040,7 @@ const SuperuserModule = () => {
                           <button
                             onClick={() => handleServerAction('vacuum_db')}
                             disabled={actionLoading === 'vacuum_db_'}
-                            className="text-xs text-purple-700 hover:text-purple-900 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5"
+                            className="text-xs text-[#0C2146] hover:text-purple-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5"
                           >
                             <Database size={13} />
                             <span>{actionLoading === 'vacuum_db_' ? 'Optimizando...' : 'Optimizar Base de Datos (VACUUM)'}</span>
@@ -1044,7 +1100,7 @@ const SuperuserModule = () => {
                     <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
                       <div className="flex items-center justify-between mb-3">
                         <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500 flex items-center gap-2">
-                          <Zap size={16} className="text-purple-600" />
+                          <Zap size={16} className="text-[#003893]" />
                           Procesos en Segundo Plano (PM2 Cluster)
                         </h3>
                         <span className="text-[11px] text-gray-400">
@@ -1073,9 +1129,9 @@ const SuperuserModule = () => {
                                   <td className="p-2.5 font-bold text-gray-800">{p.name}</td>
                                   <td className="p-2.5">
                                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                      p.status === 'online' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+                                      p.status === 'online' ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'
                                     }`}>
-                                      <span className={`w-1.5 h-1.5 rounded-full ${p.status === 'online' ? 'bg-green-500' : 'bg-red-500'}`} />
+                                      <span className={`w-1.5 h-1.5 rounded-full ${p.status === 'online' ? 'bg-blue-500' : 'bg-red-500'}`} />
                                       {p.status}
                                     </span>
                                   </td>
@@ -1086,7 +1142,7 @@ const SuperuserModule = () => {
                                     <button
                                       onClick={() => handleServerAction('restart_process', p.name)}
                                       disabled={actionLoading === `restart_process_${p.name}`}
-                                      className="text-[11px] font-semibold text-purple-700 hover:text-purple-900 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1 rounded transition-colors inline-flex items-center gap-1"
+                                      className="text-[11px] font-semibold text-[#0C2146] hover:text-purple-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded transition-colors inline-flex items-center gap-1"
                                       title={`Reiniciar proceso ${p.name}`}
                                     >
                                       <RefreshCw size={11} className={actionLoading === `restart_process_${p.name}` ? 'animate-spin' : ''} />
@@ -1116,7 +1172,7 @@ const SuperuserModule = () => {
                 <div className="p-4 border-b border-gray-100 bg-gray-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
                     <h2 className="font-semibold text-gray-700 flex items-center gap-2">
-                      <Activity size={18} className="text-purple-600" />
+                      <Activity size={18} className="text-[#003893]" />
                       Bitácora de Actividad del Sistema
                     </h2>
                     <p className="text-xs text-gray-500 mt-0.5">Historial detallado de los últimos 500 cambios de estado realizados.</p>
@@ -1128,14 +1184,14 @@ const SuperuserModule = () => {
                         placeholder="Buscar en la bitácora..."
                         value={logsSearch}
                         onChange={(e) => setLogsSearch(e.target.value)}
-                        className="pl-8 pr-3 py-1.5 text-xs border rounded-lg w-full sm:w-[220px] focus:ring-2 focus:ring-purple-500 outline-none"
+                        className="pl-8 pr-3 py-1.5 text-xs border rounded-lg w-full sm:w-[220px] focus:ring-2 focus:ring-[#1D4ED8] outline-none"
                       />
                       <Search size={14} className="absolute left-2.5 top-2.5 text-gray-400" />
                     </div>
                     <button 
                       onClick={fetchAuditLogs} 
                       disabled={logsLoading}
-                      className="p-1.5 text-gray-400 hover:text-purple-600 border rounded-lg hover:bg-gray-50 transition-colors"
+                      className="p-1.5 text-gray-400 hover:text-[#003893] border rounded-lg hover:bg-gray-50 transition-colors"
                     >
                       <RefreshCw size={14} className={logsLoading ? 'animate-spin' : ''} />
                     </button>
@@ -1145,7 +1201,7 @@ const SuperuserModule = () => {
                 <div className="overflow-x-auto max-h-[70vh] overflow-y-auto">
                   {logsLoading ? (
                     <div className="p-12 text-center text-gray-400">
-                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-600 mx-auto mb-4"></div>
+                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#003893] mx-auto mb-4"></div>
                       Cargando bitácora...
                     </div>
                   ) : filteredLogs.length === 0 ? (
@@ -1171,11 +1227,11 @@ const SuperuserModule = () => {
                             </td>
                             <td className="px-4 py-3">
                               <div className="font-medium text-gray-800">{log.user_name}</div>
-                              <div className="text-[10px] text-purple-600 font-semibold uppercase">{log.user_role}</div>
+                              <div className="text-[10px] text-[#003893] font-semibold uppercase">{log.user_role}</div>
                             </td>
                             <td className="px-4 py-3 font-mono text-xs text-gray-700 whitespace-nowrap">
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold mr-1.5 ${
-                                log.action.startsWith('POST') ? 'bg-green-100 text-green-700' :
+                                log.action.startsWith('POST') ? 'bg-blue-100 text-blue-700' :
                                 log.action.startsWith('PUT') ? 'bg-blue-100 text-blue-700' :
                                 'bg-red-100 text-red-700'
                               }`}>
@@ -1217,7 +1273,7 @@ const SuperuserModule = () => {
                 <div className="p-4 border-b border-gray-100 bg-gray-50 flex items-center justify-between">
                   <div>
                     <h2 className="font-semibold text-gray-700 flex items-center gap-2">
-                      <Users size={18} className="text-purple-600" />
+                      <Users size={18} className="text-[#003893]" />
                       Monitoreo de Usuarios en Tiempo Real
                     </h2>
                     <p className="text-xs text-gray-500 mt-0.5">Control de actividad y estado de conexión de los usuarios registrados.</p>
@@ -1225,7 +1281,7 @@ const SuperuserModule = () => {
                   <button 
                     onClick={fetchOnlineUsers} 
                     disabled={onlineLoading}
-                    className="p-1.5 text-gray-400 hover:text-purple-600 border rounded-lg hover:bg-gray-50 transition-colors"
+                    className="p-1.5 text-gray-400 hover:text-[#003893] border rounded-lg hover:bg-gray-50 transition-colors"
                   >
                     <RefreshCw size={14} className={onlineLoading ? 'animate-spin' : ''} />
                   </button>
@@ -1234,7 +1290,7 @@ const SuperuserModule = () => {
                 <div className="p-6">
                   {onlineLoading ? (
                     <div className="p-12 text-center text-gray-400">
-                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-600 mx-auto mb-4"></div>
+                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#003893] mx-auto mb-4"></div>
                       Cargando estados de conexión...
                     </div>
                   ) : (
@@ -1250,10 +1306,10 @@ const SuperuserModule = () => {
                               
                               {/* Indicador de conexión */}
                               {user.is_online ? (
-                                <span className="inline-flex items-center gap-1 bg-green-50 border border-green-200 text-green-700 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0">
+                                <span className="inline-flex items-center gap-1 bg-blue-50 border border-blue-200 text-blue-700 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0">
                                   <span className="flex h-1.5 w-1.5 relative">
-                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
-                                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-green-500"></span>
+                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-blue-500"></span>
                                   </span>
                                   Activo
                                 </span>
@@ -1267,7 +1323,7 @@ const SuperuserModule = () => {
                             <div className="space-y-1 text-xs text-gray-600 border-t border-gray-100 pt-2.5">
                               <div className="flex justify-between">
                                 <span className="text-gray-400">Rol:</span>
-                                <span className="font-semibold uppercase text-purple-600">{user.role}</span>
+                                <span className="font-semibold uppercase text-[#003893]">{user.role}</span>
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-gray-400">Cédula:</span>
@@ -1289,7 +1345,7 @@ const SuperuserModule = () => {
                               <Clock size={12} />
                               <span>Última Actividad:</span>
                             </div>
-                            <span className={`font-medium ${user.is_online ? 'text-green-600 font-bold' : 'text-gray-600'}`}>
+                            <span className={`font-medium ${user.is_online ? 'text-blue-600 font-bold' : 'text-gray-600'}`}>
                               {formatRelativeTime(user.last_activity)}
                             </span>
                           </div>
@@ -1306,15 +1362,15 @@ const SuperuserModule = () => {
               <div>
                 <div className="p-4 border-b border-gray-100 bg-gray-50">
                   <h2 className="font-semibold text-gray-700 flex items-center gap-2">
-                    <Database size={18} className="text-purple-600" />
-                    Explorador de Datos: <span className="text-purple-600">{selectedTable}</span>
+                    <Database size={18} className="text-[#003893]" />
+                    Explorador de Datos: <span className="text-[#003893]">{selectedTable}</span>
                   </h2>
                 </div>
 
                 <div className="overflow-x-auto">
                   {loading ? (
                     <div className="p-12 text-center text-gray-400">
-                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-600 mx-auto mb-4"></div>
+                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#003893] mx-auto mb-4"></div>
                       Cargando datos...
                     </div>
                   ) : (
@@ -1335,7 +1391,7 @@ const SuperuserModule = () => {
                                 {editingRow === row.id ? (
                                   col === 'id' ? row[col] : (
                                     <input
-                                      className="border rounded px-2 py-1 w-full focus:ring-1 focus:ring-purple-500 outline-none"
+                                      className="border rounded px-2 py-1 w-full focus:ring-1 focus:ring-[#1D4ED8] outline-none"
                                       value={editValues[col] || ''}
                                       onChange={(e) => setEditValues({ ...editValues, [col]: e.target.value })}
                                     />
@@ -1349,7 +1405,7 @@ const SuperuserModule = () => {
                               <div className="flex gap-2">
                                 {editingRow === row.id ? (
                                   <>
-                                    <button onClick={handleUpdate} className="p-1 text-green-600 hover:bg-green-50 rounded transition-colors">
+                                    <button onClick={handleUpdate} className="p-1 text-blue-600 hover:bg-blue-50 rounded transition-colors">
                                       <Save size={18} />
                                     </button>
                                     <button onClick={() => setEditingRow(null)} className="p-1 text-gray-500 hover:bg-gray-50 rounded transition-colors">
@@ -1387,7 +1443,7 @@ const SuperuserModule = () => {
               <div className="p-6">
                 <div className="border-b border-gray-100 pb-4 mb-6">
                   <h2 className="font-semibold text-gray-700 flex items-center gap-2 text-lg">
-                    <FileText size={20} className="text-purple-600" />
+                    <FileText size={20} className="text-[#003893]" />
                     Generación de Reportes Excel
                   </h2>
                   <p className="text-xs text-gray-500 mt-0.5">
@@ -1400,12 +1456,12 @@ const SuperuserModule = () => {
                   <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between">
                     <div>
                       <div className="flex items-center gap-3 mb-4">
-                        <div className="bg-purple-100 p-2.5 rounded-xl text-purple-700">
+                        <div className="bg-blue-100 p-2.5 rounded-xl text-[#0C2146]">
                           <CheckCircle2 size={24} />
                         </div>
                         <div>
                           <h3 className="font-bold text-gray-800 text-sm leading-snug">Expedientes Cargados en AES</h3>
-                          <p className="text-xs text-purple-600 font-semibold uppercase">OnBase / AES</p>
+                          <p className="text-xs text-[#003893] font-semibold uppercase">OnBase / AES</p>
                         </div>
                       </div>
                       <p className="text-xs text-gray-500 mb-6 leading-relaxed">
@@ -1420,7 +1476,7 @@ const SuperuserModule = () => {
                             type="date"
                             value={reportDate}
                             onChange={(e) => setReportDate(e.target.value)}
-                            className="border border-gray-200 rounded-lg px-3 py-2 text-xs w-full focus:ring-2 focus:ring-purple-500 outline-none"
+                            className="border border-gray-200 rounded-lg px-3 py-2 text-xs w-full focus:ring-2 focus:ring-[#1D4ED8] outline-none"
                           />
                           {reportDate && (
                             <button
@@ -1438,7 +1494,7 @@ const SuperuserModule = () => {
                     <button
                       onClick={downloadAesReport}
                       disabled={loadingAesReport}
-                      className="w-full flex items-center justify-center gap-2 bg-purple-600 hover:bg-purple-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-colors shadow-sm"
+                      className="w-full flex items-center justify-center gap-2 bg-[#003893] hover:bg-[#0C2146] text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-colors shadow-sm"
                     >
                       {loadingAesReport ? (
                         <>
@@ -1458,12 +1514,12 @@ const SuperuserModule = () => {
                   <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between">
                     <div>
                       <div className="flex items-center gap-3 mb-4">
-                        <div className="bg-green-100 p-2.5 rounded-xl text-green-700">
+                        <div className="bg-blue-100 p-2.5 rounded-xl text-blue-700">
                           <AlertTriangle size={24} />
                         </div>
                         <div>
                           <h3 className="font-bold text-gray-800 text-sm leading-snug">Expedientes Sin Código (Para Regional)</h3>
-                          <p className="text-xs text-green-600 font-semibold uppercase">Plantilla de Creación</p>
+                          <p className="text-xs text-blue-600 font-semibold uppercase">Plantilla de Creación</p>
                         </div>
                       </div>
                       <p className="text-xs text-gray-500 mb-6 leading-relaxed">
@@ -1475,7 +1531,7 @@ const SuperuserModule = () => {
                       <button
                         onClick={downloadNoCodeReport}
                         disabled={loadingNoCodeReport}
-                        className="w-full flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-colors shadow-sm"
+                        className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-colors shadow-sm"
                       >
                         {loadingNoCodeReport ? (
                           <>
@@ -1564,14 +1620,14 @@ const SuperuserModule = () => {
 
                 {/* Resultado */}
                 {resultadoLimpieza && (
-                  <div className="mt-4 bg-green-50 border border-green-200 rounded-lg p-4 flex items-start gap-3">
-                    <CheckCircle2 size={20} className="text-green-600 shrink-0 mt-0.5" />
+                  <div className="mt-4 bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-start gap-3">
+                    <CheckCircle2 size={20} className="text-blue-600 shrink-0 mt-0.5" />
                     <div>
-                      <p className="text-sm font-semibold text-green-700">Limpieza completada</p>
-                      <p className="text-sm text-green-600 mt-1">
+                      <p className="text-sm font-semibold text-blue-700">Limpieza completada</p>
+                      <p className="text-sm text-blue-600 mt-1">
                         <strong>{resultadoLimpieza.expedientes}</strong> expedientes eliminados<br />
                         <strong>{resultadoLimpieza.documentos}</strong> documentos eliminados<br />
-                        <span className="text-xs text-green-500">IDs reiniciados desde 1</span>
+                        <span className="text-xs text-blue-500">IDs reiniciados desde 1</span>
                       </p>
                     </div>
                   </div>

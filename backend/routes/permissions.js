@@ -3,8 +3,8 @@ const router = express.Router();
 const { pool } = require('../database_pg');
 const { requireAuth, requireAdmin } = require('../middleware/authMiddleware');
 
-const BASE_USER_MODULES = ['dashboard', 'documents', 'clasificacion-masiva', 'query'];
-const ASSIGNABLE_USER_MODULES = ['dashboard', 'documents', 'clasificacion-masiva', 'query', 'historias-academicas', 'seguimiento', 'formatos', 'trd_query'];
+const BASE_USER_MODULES = ['dashboard', 'documents', 'clasificacion-masiva', 'query', 'seguimiento', 'formatos'];
+const ASSIGNABLE_USER_MODULES = ['dashboard', 'expedientes', 'documents', 'clasificacion-masiva', 'query', 'historias-academicas', 'seguimiento', 'formatos', 'trd_query', 'cargue-aes'];
 const ALL_KNOWN_MODULES = [
     'dashboard', 'trd', 'expedientes', 'documents', 'clasificacion-masiva', 'query',
     'historias-academicas', 'mass-upload', 'cargue-aes', 'letters', 'onedrive', 'config-aes',
@@ -12,8 +12,17 @@ const ALL_KNOWN_MODULES = [
     'deserciones', 'seguimiento', 'comunicaciones-producidas'
 ];
 
+let permsSchemaReady = false;
 let permsSchemaPromise = null;
+const rolePermsMemCache = new Map();
+const PERMS_CACHE_TTL_MS = 60000;
+
+function invalidatePermsCache() {
+    rolePermsMemCache.clear();
+}
+
 function ensurePermissionsTables() {
+    if (permsSchemaReady) return Promise.resolve();
     if (permsSchemaPromise) return permsSchemaPromise;
     permsSchemaPromise = (async () => {
         try {
@@ -40,7 +49,9 @@ function ensurePermissionsTables() {
                  VALUES ('admin', 'historias-academicas', 1)
                  ON CONFLICT (role_name, module_id) DO UPDATE SET can_view = 1`
             );
+            permsSchemaReady = true;
         } catch (e) {
+            permsSchemaPromise = null;
             console.error('[PERMISSIONS] Error ensuring user_module_permissions:', e.message);
         }
     })();
@@ -111,6 +122,7 @@ router.post('/user-modules/assign', requireAuth, requireAdmin, async (req, res) 
                 [uid, module_id, effectiveVal, req.user?.id || null]
             );
         }
+        invalidatePermsCache();
         res.json({
             success: true,
             updated: ids.length,
@@ -125,9 +137,17 @@ router.post('/user-modules/assign', requireAuth, requireAdmin, async (req, res) 
 
 // Get effective permissions for current user / role (merges role_permissions + user_module_permissions)
 router.get('/:role', requireAuth, async (req, res) => {
+    const role = req.params.role;
+    const uid = req.user?.id || 'anon';
+    const cacheKey = (role === 'admin' || role === 'superadmin') ? `role:${role}` : `user:${uid}:${role}`;
+    const now = Date.now();
+    const hit = rolePermsMemCache.get(cacheKey);
+    if (hit && (now - hit.ts) < PERMS_CACHE_TTL_MS) {
+        return res.json({ data: hit.data });
+    }
+
     try {
         await ensurePermissionsTables();
-        const role = req.params.role;
         if (role === 'admin' || role === 'superadmin') {
             const result = await pool.query(
                 'SELECT module_id, can_view FROM role_permissions WHERE role_name = $1',
@@ -137,9 +157,19 @@ router.get('/:role', requireAuth, async (req, res) => {
             ALL_KNOWN_MODULES.forEach(m => map.set(m, 1));
             (result.rows || []).forEach(r => map.set(r.module_id, Number(r.can_view)));
             map.set('historias-academicas', 1);
-            return res.json({
-                data: Array.from(map.entries()).map(([module_id, can_view]) => ({ module_id, can_view }))
-            });
+            const data = Array.from(map.entries()).map(([module_id, can_view]) => ({ module_id, can_view }));
+            rolePermsMemCache.set(cacheKey, { ts: now, data });
+            return res.json({ data });
+        }
+
+        if (role === 'instructor_fuid' || req.user?.role === 'instructor_fuid') {
+            const fuidOnlyModules = new Set(['dashboard', 'formatos']);
+            const data = ALL_KNOWN_MODULES.map(m => ({
+                module_id: m,
+                can_view: fuidOnlyModules.has(m) ? 1 : 0
+            }));
+            rolePermsMemCache.set(cacheKey, { ts: now, data });
+            return res.json({ data });
         }
 
         // Standard 'user' role: merge role_permissions (for assignable modules) + per-user overrides
@@ -165,22 +195,27 @@ router.get('/:role', requireAuth, async (req, res) => {
             });
         }
 
-        return res.json({
-            data: ALL_KNOWN_MODULES.map(m => {
-                let allowed = 0;
-                if (userMap.has(m)) {
-                    allowed = userMap.get(m);
-                } else if (roleMap.has(m)) {
-                    allowed = roleMap.get(m);
-                }
-                if (!ASSIGNABLE_USER_MODULES.includes(m)) {
-                    allowed = 0;
-                }
-                return { module_id: m, can_view: allowed ? 1 : 0 };
-            })
+        const data = ALL_KNOWN_MODULES.map(m => {
+            let allowed = 0;
+            if (userMap.has(m)) {
+                allowed = userMap.get(m);
+            } else if (roleMap.has(m)) {
+                allowed = roleMap.get(m);
+            }
+            if (!ASSIGNABLE_USER_MODULES.includes(m)) {
+                allowed = 0;
+            }
+            return { module_id: m, can_view: allowed ? 1 : 0 };
         });
+        rolePermsMemCache.set(cacheKey, { ts: now, data });
+        return res.json({ data });
     } catch (err) {
         console.error('Error fetching role permissions:', err);
+        if (role === 'admin' || role === 'superadmin') {
+            return res.json({
+                data: ALL_KNOWN_MODULES.map(module_id => ({ module_id, can_view: 1 }))
+            });
+        }
         res.status(500).json({ error: 'Database error' });
     }
 });
@@ -199,6 +234,7 @@ router.post('/update', requireAuth, requireAdmin, async (req, res) => {
              ON CONFLICT(role_name, module_id) DO UPDATE SET can_view = EXCLUDED.can_view`,
             [role, module_id, effectiveCanView]
         );
+        invalidatePermsCache();
         res.json({ success: true, can_view: effectiveCanView });
     } catch (err) {
         console.error('Error updating permission:', err);
@@ -222,6 +258,7 @@ router.post('/reset', requireAuth, requireAdmin, async (req, res) => {
                 );
             }
         }
+        invalidatePermsCache();
         res.json({ success: true });
     } catch (err) {
         console.error('Error resetting permissions:', err);

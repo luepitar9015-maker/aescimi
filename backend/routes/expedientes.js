@@ -3,9 +3,58 @@ const router = express.Router();
 const db = require('../database');
 const xlsx = require('xlsx');
 
+// Bloquear acceso al módulo de expedientes para perfiles exclusivos de descarga FUID
+router.use((req, res, next) => {
+    if (req.user?.role === 'instructor_fuid') {
+        return res.status(403).json({
+            error: 'Su perfil únicamente está autorizado para consultar y descargar el Formato Único de Inventario Documental (FUID).'
+        });
+    }
+    next();
+});
+
+const ROMAN_GROUP_MAP = {
+    I: '1', II: '2', III: '3', IV: '4', V: '5',
+    VI: '6', VII: '7', VIII: '8', IX: '9', X: '10',
+    XI: '11', XII: '12', XIII: '13', XIV: '14', XV: '15',
+    XVI: '16', XVII: '17', XVIII: '18', XIX: '19', XX: '20'
+};
+
+const normalizeRomanGroups = (val) => {
+    if (typeof val !== 'string') return val;
+    return val.replace(/\bGRUPO\s+(XX|XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I)\b/gi, (_, rom) => {
+        const num = ROMAN_GROUP_MAP[String(rom).toUpperCase()];
+        return num ? `GRUPO ${num}` : _;
+    });
+};
+
+const normalizeEquivToken = (val) => {
+    if (val === undefined || val === null) return '';
+    return normalizeRomanGroups(String(val))
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+};
+
+const invalidateSeguimientoCacheSafe = () => {
+    try {
+        const seg = require('./seguimiento');
+        if (seg && typeof seg.invalidateEstadisticasCache === 'function') {
+            seg.invalidateEstadisticasCache();
+        }
+    } catch (_) {}
+};
+
 const correctMetadata = (metadata) => {
     if (!metadata) return {};
     let meta = { ...metadata };
+    for (const k of Object.keys(meta)) {
+        if (typeof meta[k] === 'string') {
+            meta[k] = normalizeRomanGroups(meta[k].trim());
+        }
+    }
     let v1 = meta.valor1 || '';
     let v3 = meta.valor3 || '';
 
@@ -158,42 +207,29 @@ router.get('/inventario-fuid', (req, res) => {
     `;
 
     if (req.user && req.user.role !== 'admin' && req.user.role !== 'superadmin') {
-        const allowedQ = `
-            SELECT series_id, subseries_id FROM user_trd_permissions 
-            WHERE user_id = $1 AND can_view = 1
+        const userFilteredQuery = `
+            SELECT 
+                e.id, 
+                e.expediente_code, 
+                e.title, 
+                e.box_id, 
+                e.storage_type,
+                e.subserie,
+                TO_CHAR(MIN(COALESCE(d.document_date, d.created_at)), 'YYYY-MM-DD') as fecha_inicio,
+                TO_CHAR(MAX(COALESCE(d.document_date, d.created_at)), 'YYYY-MM-DD') as fecha_fin,
+                COUNT(d.id) as doc_count
+            FROM expedientes e
+            INNER JOIN documents d ON d.expediente_id = e.id AND d.user_id = $1
+            LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
+            LEFT JOIN trd_series s ON (e.subserie = s.series_code OR e.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
+            ${groupOrder}
         `;
-        db.all(allowedQ, [req.user.id], (err, perms) => {
-            if (err) return res.status(500).json({ error: 'Error verificando permisos.' });
-
-            const seriesIds = (perms || []).map(p => p.series_id).filter(Boolean);
-            const subseriesIds = (perms || []).map(p => p.subseries_id).filter(Boolean);
-
-            const paramSeriesIds = seriesIds.length > 0 ? seriesIds : [-1];
-            const paramSubseriesIds = subseriesIds.length > 0 ? subseriesIds : [-1];
-
-            const filteredQuery = `
-                ${baseQuery}
-                WHERE (
-                    e.id IN (SELECT expediente_id FROM expediente_assignments WHERE user_id = $3)
-                    OR s.id = ANY($1::int[])
-                    OR sub.id = ANY($2::int[])
-                    OR (s.series_name IS NOT NULL AND s.series_name IN (
-                        SELECT ps.series_name FROM trd_series ps WHERE ps.id = ANY($1::int[]) AND ps.series_name IS NOT NULL
-                    ))
-                    OR (sub.subseries_name IS NOT NULL AND sub.subseries_name IN (
-                        SELECT pss.subseries_name FROM trd_subseries pss WHERE pss.id = ANY($2::int[]) AND pss.subseries_name IS NOT NULL
-                    ))
-                )
-                ${groupOrder}
-            `;
-
-            db.all(filteredQuery, [paramSeriesIds, paramSubseriesIds, req.user.id], (err, rows) => {
-                if (err) {
-                    console.error("FUID query error (filtered):", err);
-                    return res.status(500).json({ error: 'Error al obtener inventario.' });
-                }
-                res.json({ data: rows });
-            });
+        db.all(userFilteredQuery, [req.user.id], (err, rows) => {
+            if (err) {
+                console.error("FUID query error (user strict):", err);
+                return res.status(500).json({ error: 'Error al obtener inventario.' });
+            }
+            res.json({ data: rows || [] });
         });
         return;
     }
@@ -522,8 +558,8 @@ router.get('/detail/:id', (req, res) => {
     });
 });
 
-// POST create single expediente
-router.post('/', (req, res) => {
+// POST create single expediente (con validación anti-duplicados por código y metadatos equivalentes)
+router.post('/', async (req, res) => {
     const { 
         expediente_code, 
         box_id, 
@@ -534,12 +570,62 @@ router.post('/', (req, res) => {
         dependencia,
         storage_type, 
         title, 
-        metadata_values 
-    } = req.body;
+        metadata_values,
+        force_create
+    } = req.body || {};
+
+    const cleanMeta = correctMetadata(metadata_values || {});
+    const cleanCode = expediente_code ? String(expediente_code).trim() : null;
+    const cleanTitle = normalizeRomanGroups(String(title || '').trim());
+
+    try {
+        const { pool } = require('../database_pg');
+        if (cleanCode) {
+            const dupCode = await pool.query(
+                `SELECT id, title, expediente_code FROM expedientes WHERE UPPER(TRIM(expediente_code)) = UPPER($1) LIMIT 1`,
+                [cleanCode]
+            );
+            if (dupCode.rowCount > 0) {
+                const ex = dupCode.rows[0];
+                return res.status(409).json({
+                    error: `Ya existe un expediente con el código ${ex.expediente_code} (ID-${ex.id}: ${ex.title}).`,
+                    duplicate_id: ex.id
+                });
+            }
+        }
+
+        if (!force_create && subserie) {
+            const nv1 = normalizeEquivToken(cleanMeta.valor1);
+            const nv2 = normalizeEquivToken(cleanMeta.valor2);
+            const nv3 = normalizeEquivToken(cleanMeta.valor3);
+            if (nv1 && (nv2 || nv3 || nv1.length >= 5)) {
+                const candidates = await pool.query(
+                    `SELECT id, expediente_code, title, metadata_values FROM expedientes WHERE subserie = $1`,
+                    [subserie]
+                );
+                for (const c of candidates.rows) {
+                    let cm = {};
+                    try { cm = typeof c.metadata_values === 'string' ? JSON.parse(c.metadata_values) : (c.metadata_values || {}); } catch (_) {}
+                    if (
+                        normalizeEquivToken(cm.valor1) === nv1 &&
+                        normalizeEquivToken(cm.valor2) === nv2 &&
+                        normalizeEquivToken(cm.valor3) === nv3
+                    ) {
+                        return res.status(409).json({
+                            error: `Posible duplicado detectado en la misma subserie: ya existe ID-${c.id} (${c.expediente_code || 'Sin código AES'} · "${c.title}") con los mismos metadatos clave.`,
+                            duplicate_id: c.id
+                        });
+                    }
+                }
+            }
+        }
+    } catch (chkErr) {
+        console.warn('[EXPEDIENTES POST] Aviso verificando duplicados previos:', chkErr.message);
+    }
 
     const query = `INSERT INTO expedientes (expediente_code, box_id, opening_date, subserie, regional, centro, dependencia, storage_type, title, metadata_values) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
     const params = [
-        expediente_code, 
+        cleanCode, 
         box_id, 
         opening_date, 
         subserie, 
@@ -547,18 +633,19 @@ router.post('/', (req, res) => {
         centro,
         dependencia,
         storage_type, 
-        title, 
-        JSON.stringify(correctMetadata(metadata_values || {}))
+        cleanTitle, 
+        JSON.stringify(cleanMeta)
     ];
 
     db.run(query, params, function(err) {
         if (err) {
             return res.status(400).json({ error: err.message });
         }
+        invalidateSeguimientoCacheSafe();
         res.json({ 
             message: 'Expediente creado exitosamente', 
             id: this.lastID,
-            expediente: { id: this.lastID, ...req.body }
+            expediente: { id: this.lastID, ...req.body, title: cleanTitle, metadata_values: cleanMeta }
         });
     });
 });
@@ -1326,36 +1413,65 @@ router.put('/:id', (req, res) => {
     });
 });
 
-// DELETE expediente
-router.delete('/:id', (req, res) => {
-    const { id } = req.params;
-    
-    // Opcional: Verificar permisos si no es admin
-    if (req.user && req.user.role !== 'admin' && req.user.role !== 'superadmin') {
-        const checkQ = `
-            SELECT 1 FROM expedientes e
-            LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-            LEFT JOIN trd_series s ON (e.subserie = s.series_code OR e.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
-            JOIN user_trd_permissions p ON p.user_id = ? AND p.can_edit = 1 AND (p.series_id = s.id OR p.subseries_id = sub.id)
-            WHERE e.id = ?
-        `;
-        db.get(checkQ, [req.user.id, id], (err, row) => {
-            if (err) return res.status(500).json({ error: 'Error verificando permisos' });
-            if (!row) return res.status(403).json({ error: 'No tiene permisos para eliminar este expediente' });
-            
-            db.run("DELETE FROM expedientes WHERE id = ?", [id], function(err) {
-                if (err) return res.status(500).json({ error: err.message });
-                res.json({ success: true, message: 'Expediente eliminado correctamente' });
-            });
-        });
-        return;
+// DELETE expediente (con protección de documentos y limpieza en cascada de asignaciones, paquetes y caché)
+router.delete('/:id', async (req, res) => {
+    const expId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(expId)) {
+        return res.status(400).json({ error: 'ID de expediente inválido' });
     }
 
-    db.run("DELETE FROM expedientes WHERE id = ?", [id], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        if (this.changes === 0) return res.status(404).json({ error: 'Expediente no encontrado' });
-        res.json({ success: true, message: 'Expediente eliminado correctamente' });
-    });
+    const { pool } = require('../database_pg');
+    try {
+        if (req.user && req.user.role !== 'admin' && req.user.role !== 'superadmin') {
+            const permRes = await pool.query(`
+                SELECT 1 FROM expedientes e
+                LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
+                LEFT JOIN trd_series s ON (e.subserie = s.series_code OR e.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
+                JOIN user_trd_permissions p ON p.user_id = $1 AND p.can_edit = 1 AND (p.series_id = s.id OR p.subseries_id = sub.id)
+                WHERE e.id = $2
+                LIMIT 1
+            `, [req.user.id, expId]);
+            if (permRes.rowCount === 0) {
+                return res.status(403).json({ error: 'No tiene permisos para eliminar este expediente' });
+            }
+        }
+
+        const docCnt = await pool.query('SELECT COUNT(*)::int AS c FROM documents WHERE expediente_id = $1', [expId]);
+        if ((docCnt.rows[0]?.c || 0) > 0) {
+            return res.status(400).json({
+                error: `Protegido: el expediente contiene ${docCnt.rows[0].c} documento(s) cargado(s) y no puede eliminarse sin reasignarlos o borrarlos antes.`
+            });
+        }
+
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            await client.query('DELETE FROM expediente_assignments WHERE expediente_id = $1', [expId]);
+            await client.query('DELETE FROM paquete_items WHERE expediente_id = $1', [expId]);
+            await client.query(`
+                UPDATE expediente_ready_notifications
+                SET expediente_ids = array_remove(expediente_ids, $1),
+                    total_expedientes = GREATEST(0, cardinality(array_remove(expediente_ids, $1)))
+                WHERE $1 = ANY(expediente_ids)
+            `, [expId]).catch(() => {});
+            const delRes = await client.query('DELETE FROM expedientes WHERE id = $1 RETURNING id', [expId]);
+            if (delRes.rowCount === 0) {
+                await client.query('ROLLBACK');
+                return res.status(404).json({ error: 'Expediente no encontrado' });
+            }
+            await client.query('COMMIT');
+        } catch (txErr) {
+            await client.query('ROLLBACK').catch(() => {});
+            throw txErr;
+        } finally {
+            client.release();
+        }
+
+        invalidateSeguimientoCacheSafe();
+        return res.json({ success: true, message: 'Expediente eliminado correctamente y contadores actualizados' });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
 });
 
 // GET run-deduplicate manually

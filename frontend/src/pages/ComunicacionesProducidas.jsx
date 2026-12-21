@@ -20,7 +20,7 @@ function StepBar({ currentStep, success }) {
         return (
           <div key={i} style={{ flex: 1, textAlign: 'center' }}>
             <div style={{
-              background: done ? '#22c55e' : active ? '#3b82f6' : '#e5e7eb',
+              background: done ? '#2563EB' : active ? '#3b82f6' : '#e5e7eb',
               color: done || active ? '#fff' : '#6b7280',
               borderRadius: '50%', width: 34, height: 34,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -294,31 +294,36 @@ function ComunicacionesProducidas() {
   const inputStyle = { width: '100%', padding: '8px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 13, outline: 'none', marginBottom: 12, boxSizing: 'border-box' };
 
   return (
-    <div style={{ maxWidth: 1000, margin: '0 auto' }}>
+    <div style={{ width: '100%', minWidth: 0 }}>
       {/* Header and Tabs */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 }}>
-        <div>
-          <h2 style={{ margin: 0, fontSize: 22, color: '#111827', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <FileText size={24} color="#2e7d32" /> Comunicaciones Producidas
-          </h2>
-          <p style={{ margin: '4px 0 0', color: '#6b7280', fontSize: 13 }}>
-            Automatización de importación a OnBase Unity — Grupo: COMUNICACIONES PRODUCIDAS
-          </p>
+      <div className="module-hero">
+        <div className="module-hero-inner">
+          <div style={{ minWidth: 0 }}>
+            <h2 style={{ margin: 0, fontSize: 21, fontWeight: 800, color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: 10 }}>
+              <FileText size={22} color="#93C5FD" /> Comunicaciones Producidas
+            </h2>
+            <p style={{ margin: '4px 0 0', color: 'rgba(226, 232, 240, 0.88)', fontSize: 12.5 }}>
+              Automatización de importación a OnBase Unity — Grupo: COMUNICACIONES PRODUCIDAS
+            </p>
+          </div>
+          <div className="tabs" style={{ display: 'flex', gap: '6px' }}>
+              <button
+                  type="button"
+                  onClick={() => setActiveTab('individual')}
+                  style={{ padding: '8px 16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.22)', background: activeTab === 'individual' ? '#FFFFFF' : 'rgba(255,255,255,0.12)', color: activeTab === 'individual' ? '#0C2146' : '#FFFFFF', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+              >
+                  Importación Individual
+              </button>
+              <button
+                  type="button"
+                  onClick={() => setActiveTab('masiva')}
+                  style={{ padding: '8px 16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.22)', background: activeTab === 'masiva' ? '#FFFFFF' : 'rgba(255,255,255,0.12)', color: activeTab === 'masiva' ? '#0C2146' : '#FFFFFF', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+              >
+                  Importación Masiva
+              </button>
+          </div>
         </div>
-        <div className="tabs" style={{ display: 'flex', gap: '5px' }}>
-            <button
-                onClick={() => setActiveTab('individual')}
-                style={{ padding: '10px 20px', borderRadius: '8px 8px 0 0', border: 'none', background: activeTab === 'individual' ? '#fff' : '#e0e0e0', fontWeight: 'bold', cursor: 'pointer', borderBottom: activeTab === 'individual' ? '3px solid #2e7d32' : 'none' }}
-            >
-                Importación Individual
-            </button>
-            <button
-                onClick={() => setActiveTab('masiva')}
-                style={{ padding: '10px 20px', borderRadius: '8px 8px 0 0', border: 'none', background: activeTab === 'masiva' ? '#fff' : '#e0e0e0', fontWeight: 'bold', cursor: 'pointer', borderBottom: activeTab === 'masiva' ? '3px solid #2e7d32' : 'none' }}
-            >
-                Importación Masiva
-            </button>
-        </div>
+        <div className="tricolor-bar" />
       </div>
 
       {activeTab === 'individual' && (
@@ -333,7 +338,7 @@ function ComunicacionesProducidas() {
             </div>
           )}
           {success && (
-            <div style={{ textAlign: 'center', color: '#16a34a', fontSize: 13, fontWeight: 600 }}>
+            <div style={{ textAlign: 'center', color: '#1D4ED8', fontSize: 13, fontWeight: 600 }}>
               <CheckCircle size={16} style={{ verticalAlign: 'middle', marginRight: 4 }} />
               ¡Documento importado exitosamente en OnBase!
             </div>
@@ -341,7 +346,7 @@ function ComunicacionesProducidas() {
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 20 }}>
         {/* Form */}
         <div className="card" style={{ maxHeight: '800px', overflowY: 'auto' }}>
           <h3 style={{ marginTop: 0, marginBottom: 16, fontSize: 15, color: '#1f2937', position: 'sticky', top: 0, background: '#fff', paddingBottom: 10, borderBottom: '1px solid #eee', zIndex: 10 }}>📋 Datos del Documento</h3>
@@ -356,7 +361,7 @@ function ComunicacionesProducidas() {
           />
 
           {/* User Requested Order fields */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0 12px' }}>
             <div>
               <label style={labelStyle}>No. Radicado Producida Comp.</label>
               <input type="text" value={form.radicado_compuesto} onChange={set('radicado_compuesto')} placeholder="68-2-2026-000001" style={inputStyle} />
@@ -367,7 +372,7 @@ function ComunicacionesProducidas() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0 12px' }}>
             <div>
               <label style={labelStyle}>Cód. Regional</label>
               <input type="text" value={form.cod_regional} onChange={set('cod_regional')} placeholder="Ej: 68" style={inputStyle} />
@@ -381,7 +386,7 @@ function ComunicacionesProducidas() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0 12px' }}>
             <div>
               <label style={labelStyle}>Entrega a la Mano</label>
               <select value={form.entrega_mano} onChange={set('entrega_mano')} style={inputStyle}>
@@ -398,7 +403,7 @@ function ComunicacionesProducidas() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0 12px' }}>
             <div>
               <label style={labelStyle}>No. de Anexos</label>
               <input type="number" value={form.num_anexos} onChange={set('num_anexos')} placeholder="0" style={inputStyle} min={0} />
@@ -409,7 +414,7 @@ function ComunicacionesProducidas() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0 12px' }}>
             <div>
               <label style={labelStyle}>Tipo de Digitalización</label>
               <select value={form.tipo_digitalizacion} onChange={set('tipo_digitalizacion')} style={inputStyle}>
@@ -426,7 +431,7 @@ function ComunicacionesProducidas() {
           <label style={labelStyle}>Descripción Asunto</label>
           <input type="text" value={form.descripcion_asunto} onChange={set('descripcion_asunto')} placeholder="Descripción detallada..." style={inputStyle} />
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0 12px' }}>
             <div>
               <label style={labelStyle}>Cód. Dependencia Remitente</label>
               <input type="text" value={form.cod_dependencia_remitente} onChange={set('cod_dependencia_remitente')} placeholder="Código..." style={inputStyle} />
@@ -440,7 +445,7 @@ function ComunicacionesProducidas() {
           <label style={labelStyle}>Destinatario Externo</label>
           <input type="text" value={form.destinatario_externo} onChange={set('destinatario_externo')} placeholder="Nombre destinatario..." style={inputStyle} />
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0 12px' }}>
             <div>
               <label style={labelStyle}>Dependencia Destinatario Ext.</label>
               <input type="text" value={form.dependencia_destinatario} onChange={set('dependencia_destinatario')} placeholder="Dependencia..." style={inputStyle} />
@@ -451,7 +456,7 @@ function ComunicacionesProducidas() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0 12px' }}>
             <div>
               <label style={labelStyle}>Dirección Destinatario Ext.</label>
               <input type="text" value={form.direccion_destinatario} onChange={set('direccion_destinatario')} placeholder="Dirección..." style={inputStyle} />
@@ -462,7 +467,7 @@ function ComunicacionesProducidas() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0 12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0 12px' }}>
             <div>
               <label style={labelStyle}>Depto. Destinatario</label>
               <input type="text" value={form.depto_destinatario} onChange={set('depto_destinatario')} placeholder="Depto..." style={inputStyle} />
@@ -489,7 +494,7 @@ function ComunicacionesProducidas() {
             style={{
               width: '100%',
               padding: '12px',
-              background: loading ? '#93c5fd' : success ? '#16a34a' : '#2563eb',
+              background: loading ? '#93c5fd' : success ? '#1D4ED8' : '#2563eb',
               color: '#fff',
               border: 'none',
               borderRadius: 8,
@@ -526,7 +531,7 @@ function ComunicacionesProducidas() {
               <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                 <div style={{
                   width: 24, height: 24, borderRadius: '50%',
-                  background: success || (currentStep > i) ? '#22c55e' : currentStep === i ? '#3b82f6' : '#f3f4f6',
+                  background: success || (currentStep > i) ? '#2563EB' : currentStep === i ? '#3b82f6' : '#f3f4f6',
                   color: success || currentStep >= i ? '#fff' : '#9ca3af',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                   fontSize: 12, fontWeight: 700, flexShrink: 0, transition: 'all 0.3s'
@@ -565,7 +570,7 @@ function ComunicacionesProducidas() {
                   const isOk = line.includes('exitosamente') || line.includes('✅') || line.includes('OK');
                   return (
                     <div key={i} style={{
-                      color: isError ? '#f87171' : isOk ? '#4ade80' : '#94a3b8',
+                      color: isError ? '#f87171' : isOk ? '#60A5FA' : '#94a3b8',
                       marginBottom: 2,
                       wordBreak: 'break-all'
                     }}>
@@ -588,7 +593,7 @@ function ComunicacionesProducidas() {
                   
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #eee' }}>
                       <div>
-                          <h3 style={{ margin: 0, fontSize: '18px', display: 'flex', alignItems: 'center', gap: '8px', color: '#1b5e20' }}>
+                          <h3 style={{ margin: 0, fontSize: '18px', display: 'flex', alignItems: 'center', gap: '8px', color: '#0C2146' }}>
                              <Upload size={20}/> Cargue Masivo por Excel
                           </h3>
                           <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#666' }}>
@@ -604,7 +609,7 @@ function ComunicacionesProducidas() {
                               <FileText size={16} /> Descargar Plantilla
                           </button>
                           
-                          <label className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 16px', borderRadius: '8px', background: '#2e7d32', color: '#fff', cursor: 'pointer', fontWeight: 'bold' }}>
+                          <label className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 16px', borderRadius: '8px', background: '#0C2146', color: '#fff', cursor: 'pointer', fontWeight: 'bold' }}>
                               <Upload size={16} /> Subir Excel
                               <input type="file" accept=".xlsx, .xls" onChange={handleMassFileUpload} style={{ display: 'none' }} disabled={massLoading} />
                           </label>
@@ -622,7 +627,7 @@ function ComunicacionesProducidas() {
                   <div style={{ overflowX: 'auto', marginBottom: '20px' }}>
                       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', minWidth: '1200px' }}>
                           <thead>
-                              <tr style={{ backgroundColor: '#f1f8e9', textAlign: 'left', borderBottom: '2px solid #c8e6c9' }}>
+                              <tr style={{ backgroundColor: '#f1f8e9', textAlign: 'left', borderBottom: '2px solid #BFDBFE' }}>
                                   <th style={{ padding: '12px', width: '50px' }}>#</th>
                                   <th style={{ padding: '12px', width: '120px' }}>Estado</th>
                                   <th style={{ padding: '12px', width: '250px' }}>Ruta PDF</th>
@@ -634,7 +639,7 @@ function ComunicacionesProducidas() {
                           <tbody>
                               {massRecords.length > 0 ? massRecords.map((rec, i) => {
                                   let statusColor = '#fff3e0'; let textColor = '#ef6c00'; // Pendiente
-                                  if (rec.status === 'Éxito') { statusColor = '#e8f5e9'; textColor = '#2e7d32'; }
+                                  if (rec.status === 'Éxito') { statusColor = '#EFF6FF'; textColor = '#0C2146'; }
                                   else if (rec.status === 'Error') { statusColor = '#ffebee'; textColor = '#c62828'; }
                                   else if (rec.status.includes('Procesando')) { statusColor = '#e3f2fd'; textColor = '#1565c0'; }
 
@@ -672,7 +677,7 @@ function ComunicacionesProducidas() {
                           className="btn btn-primary"
                           onClick={runBulkImport}
                           disabled={massLoading}
-                          style={{ width: '100%', padding: '16px', fontSize: '16px', fontWeight: 'bold', borderRadius: '8px', background: massLoading ? '#9ca3af' : '#2e7d32', color: '#fff', border: 'none', cursor: massLoading ? 'not-allowed' : 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px' }}
+                          style={{ width: '100%', padding: '16px', fontSize: '16px', fontWeight: 'bold', borderRadius: '8px', background: massLoading ? '#9ca3af' : '#0C2146', color: '#fff', border: 'none', cursor: massLoading ? 'not-allowed' : 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px' }}
                       >
                           {massLoading ? (
                               <><RefreshCw className="spin" size={20} /> Procesando Lote ({massRecords.filter(r=>r.status!=='Pendiente').length}/{massRecords.length})...</>

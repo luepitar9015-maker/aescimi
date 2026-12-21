@@ -1,7 +1,10 @@
 const puppeteer = require('puppeteer');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { exec } = require('child_process');
+let XLSX = null;
+try { XLSX = require('xlsx'); } catch {}
 const EventEmitter = require('events');
 const db = require('../database');
 const { pool } = require('../database_pg');
@@ -166,7 +169,66 @@ const HISTORIAS_ACADEMICAS_MAP = {
     'RELACION DE ENTREGA DE BIENES A CONTRATISTA': 'RELACION DE ENTREGA DE BIENES A CONTRATISTA',
     'RELACION DE ENTREGA DE BIENES A CONTRATISTA': 'RELACION DE ENTREGA DE BIENES A CONTRATISTA',
     'ACTA DE LIQUIDACION': 'ACTA DE LIQUIDACION',
-    'ACTA DE LIQUIDACION': 'ACTA DE LIQUIDACION'
+    // ─────────────────────────────────────────────────────────────────
+    // CATÁLOGO OFICIAL TIPOLOGÍAS SEGÚN AES (DERECHOS DE PETICIÓN Y TUTELAS)
+    // ─────────────────────────────────────────────────────────────────
+    'DERECHO DE PETICION': 'DERECHO DE PETICION',
+    'RESPUESTA A DERECHO DE PETICION': 'RESPUESTA A DERECHO DE PETICION',
+    'RESPUESTA DERECHO DE PETICION': 'RESPUESTA A DERECHO DE PETICION',
+    'RESPUESTA DERECHO PETICION': 'RESPUESTA A DERECHO DE PETICION',
+    'ESCRITO DE TUTELA': 'ESCRITO DE TUTELA',
+    'AUTO DE ADMISION DE TUTELA Y/O TRASLADO': 'AUTO DE ADMISION DE TUTELA Y/O TRASLADO',
+    'AUTO DE ADMISION DE TUTELA YO TRASLADO': 'AUTO DE ADMISION DE TUTELA Y/O TRASLADO',
+    'CONTESTACION DE LA TUTELA': 'CONTESTACION DE LA TUTELA',
+    'FALLO': 'FALLO',
+    'COMUNICACION DE CUMPLIMIENTO FALLO': 'COMUNICACION DE CUMPLIMIENTO FALLO',
+    'RECURSO': 'RECURSO',
+    'COMUNICACION DE INCIDENTE DE DESACATO': 'COMUNICACION DE INCIDENTE DE DESACATO',
+    'AUTO DE CIERRE': 'AUTO DE CIERRE',
+    // ─────────────────────────────────────────────────────────────────
+    // CATÁLOGO OFICIAL TIPOLOGÍAS SEGÚN AES (EVALUACIÓN Y CERTIFICACIÓN DE COMPETENCIAS LABORALES - 68.9224.4-77)
+    // ─────────────────────────────────────────────────────────────────
+    'ACUERDO DE CONFIDENCIALIDAD DE LOS ACTORES DEL PROCESO DE ECCL': 'ACUERDO DE CONFIDENCIALIDAD DE LOS ACTORES DEL PROCESO DE ECCL',
+    'DECLARACION JURAMENTADA DE LA NO EXISTENCIA DE CONFLICTO DE INTERES': 'DECLARACION JURAMENTADA DE LA NO EXISTENCIA DE CONFLICTO DE INTERE',
+    'DECLARACION JURAMENTADA DE LA NO EXISTENCIA DE CONFLICTO DE INTERE': 'DECLARACION JURAMENTADA DE LA NO EXISTENCIA DE CONFLICTO DE INTERE',
+    'SOLICITUD DEL SERVICIO POR LINEA ORGANIZACION': 'SOLICITUD DEL SERVICIO POR LINEA ORGANIZACIÓN',
+    'RESPUESTA DEL SERVICIO POR LINEA ORGANIZACION': 'RESPUESTA DEL SERVICIO POR LINEA ORGANIZACION',
+    'ACTA DE COMPROMISO AL PROCESO DE EVALUACION CERTIFICACION DE COMPETENCIAS LABORALES POR LINEA ORGANIZACION': 'ACTA DE COMPROMISO AL PROCESO DE EVALUACION CERTIFICACION DE COMPE',
+    'ACTA DE COMPROMISO AL PROCESO DE EVALUACION CERTIFICACION DE COMPE': 'ACTA DE COMPROMISO AL PROCESO DE EVALUACION CERTIFICACION DE COMPE',
+    'CRONOGRAMA DEL GRUPO': 'CRONOGRAMA DEL PROYECTO',
+    'CRONOGRAMA DEL PROYECTO': 'CRONOGRAMA DEL PROYECTO',
+    'LISTA DE ASISTENCIA INDUCCION A LOS CANDIDATOS': 'LISTA DE ASISTENCIA A SENSIBILIZACION E INDUCCION A LOS CANDIDATOS',
+    'LISTA DE ASISTENCIA A SENSIBILIZACION E INDUCCION A LOS CANDIDATOS': 'LISTA DE ASISTENCIA A SENSIBILIZACION E INDUCCION A LOS CANDIDATOS',
+    'COPIA DE DOCUMENTO DE IDENTIDAD DEL CANDIDATO': 'COPIA DEL DOCUMENTO DE IDENTIDAD DEL CANDIDATO',
+    'COPIA DEL DOCUMENTO DE IDENTIDAD DEL CANDIDATO': 'COPIA DEL DOCUMENTO DE IDENTIDAD DEL CANDIDATO',
+    'CERTIFICACION LABORAL DEL CANDIDATO O PLANTILLA MODELO DE CONSTANCIA DE EXPERIENCIA LABORAL O RESULTADO DE FASE DIAGNOSTICA': 'CERTIFICACION LABORAL DEL CANDIDATO O PLANILLA MODELO DE CONSTANC',
+    'CERTIFICACION LABORAL DEL CANDIDATO O PLANILLA MODELO DE CONSTANC': 'CERTIFICACION LABORAL DEL CANDIDATO O PLANILLA MODELO DE CONSTANC',
+    'SOPORTES DE REQUISITOS ADICIONALES': 'SOPORTE DE REQUISITOS ADICIONALES',
+    'SOPORTE DE REQUISITOS ADICIONALES': 'SOPORTE DE REQUISITOS ADICIONALES',
+    'ACEPTACION TERMINOS Y CONDICIONES PARA CANDIDATOS': 'ACEPTACION TERMINOS Y CONDICIONES PARA CANDIDATOS',
+    'REPORTE DE INSCRITOS': 'REPORTE DE INSCRITOS',
+    'CLAVE DE RESPUESTA DE VALORACION DE CONOCIMIENTO': 'CLAVE DE RESPUESTA',
+    'CLAVE DE RESPUESTA': 'CLAVE DE RESPUESTA',
+    'ACTA DE CRITERIOS DE DESEMPENO CRITICO / AMBIENTE SIMULADO': 'ACTA DE CRITERIOS DE DESEMPEÑO CRITICO AMBIENTE SIMULADO',
+    'ACTA DE CRITERIOS DE DESEMPENO CRITICO AMBIENTE SIMULADO': 'ACTA DE CRITERIOS DE DESEMPEÑO CRITICO AMBIENTE SIMULADO',
+    'HOJA DE RESPUESTA DE VALORACION DE CONOCIMIENTO': 'RESPUESTA DE VALORACION DE CONOCIMIENTO',
+    'RESPUESTA DE VALORACION DE CONOCIMIENTO': 'RESPUESTA DE VALORACION DE CONOCIMIENTO',
+    'REPORTE DE VALORACIONES CANDIDATO': 'REPORTE VALORACIONES CANDIDATO',
+    'REPORTE VALORACIONES CANDIDATO': 'REPORTE VALORACIONES CANDIDATO',
+    'REPORTE CANDIDATOS EVIDENCIAS': 'REPORTE CANDIDATOS EVIDENCIAS',
+    'COMUNICACION DE NOVEDADES DEL CANDIDATO': 'COMUNICACIÓN DE NOVEDADES DEL CANDIDATO',
+    'COMUNICACION DE NOVEDADES DEL PROYECTO': 'COMUNICACION DE NOVEDADES DEL GRUPO',
+    'COMUNICACION DE NOVEDADES DEL GRUPO': 'COMUNICACION DE NOVEDADES DEL GRUPO',
+    'PLAN DE VERIFICACION': 'PLAN DE VERIFICACION DE GRUPO',
+    'PLAN DE VERIFICACION DE GRUPO': 'PLAN DE VERIFICACION DE GRUPO',
+    'ACTA DE APERTURA DE VERIFICACION DEL PROYECTO': 'ACTA DE APERTURA DE VERIFICACION DE GRUPO',
+    'ACTA DE APERTURA DE VERIFICACION DE GRUPO': 'ACTA DE APERTURA DE VERIFICACION DE GRUPO',
+    'ACTA DE CIERRE DE VERIFICACION DEL PROYECTO': 'ACTA DE CIERRE VERIFICACION DE GRUPO',
+    'ACTA DE CIERRE VERIFICACION DE GRUPO': 'ACTA DE CIERRE VERIFICACION DE GRUPO',
+    'PLAN DE ACCION PARA EL TRATAMIENTO DE ACCIONES CORRECTIVAS VERIFICACION DE PROYECTO': 'PLAN DE ACCION PARA EL TRATAMIENTO DE ACCIONES CORRECTIVAS VERIFIC',
+    'PLAN DE ACCION PARA EL TRATAMIENTO DE ACCIONES CORRECTIVAS VERIFIC': 'PLAN DE ACCION PARA EL TRATAMIENTO DE ACCIONES CORRECTIVAS VERIFIC',
+    'INFORME DE VERIFICACION DEL PROYECTO': 'INFORME DE VERIFICACION DEL GRUPO',
+    'INFORME DE VERIFICACION DEL GRUPO': 'INFORME DE VERIFICACION DEL GRUPO'
 };
 
 function stripTypologyDecorators(rawName) {
@@ -190,9 +252,13 @@ function findCatalogOnBaseTypology(rawName) {
     }
     for (const cand of candidates) {
         if (cand.length < 6) continue;
+        if (cand.includes('PETICION') || cand.includes('TUTELA') || cand.includes('FALLO') || cand.includes('RECURSO') || cand.includes('DESACATO')) continue;
+        const candWordCount = cand.split(' ').filter(Boolean).length;
         for (const [trdKey, aesVal] of Object.entries(HISTORIAS_ACADEMICAS_MAP)) {
             const normKey = norm(trdKey);
-            if (cand.includes(normKey) || normKey.includes(cand)) return aesVal;
+            if (normKey.includes('PETICION') || normKey.includes('TUTELA') || normKey.includes('FALLO') || normKey.includes('RECURSO') || normKey.includes('DESACATO')) continue;
+            if (normKey.length >= 16 && cand.includes(normKey)) return aesVal;
+            if (cand.length >= 22 && candWordCount >= 3 && normKey.includes(cand)) return aesVal;
         }
     }
     return null;
@@ -201,6 +267,56 @@ function findCatalogOnBaseTypology(rawName) {
 function resolveOnBaseTypologyName(rawName) {
     if (!rawName) return '';
     return findCatalogOnBaseTypology(rawName) || stripTypologyDecorators(rawName);
+}
+
+/**
+ * Resuelve el valor exacto para el campo "Nombre Documento" en OnBase.
+ * En Competencias Laborales (68.9224.4-77), para Documento de Identidad del Candidato
+ * usa "<APELLIDOS NOMBRES> <NO. DOCUMENTO>".
+ */
+function resolveDocumentDisplayName(row = {}, combinedMeta = {}) {
+    const sub = String(row.subserie || row.series_code || '').trim();
+    const isCompLab = Number(row.trd_series_id) === 105 || sub.includes('-77');
+    const typNorm = String(row.typology_name || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase();
+
+    if (isCompLab && typNorm.includes('DOCUMENTO DE IDENTIDAD DEL CANDIDATO')) {
+        let cand = String(combinedMeta?.candidate_name || '').trim().replace(/\s+/g, ' ');
+        let ced = String(combinedMeta?.cedula || '').trim().replace(/\D+/g, '');
+
+        if (!cand || !ced) {
+            let cleanBase = String(row.filename || '')
+                .replace(/\.[^.]+$/, '')
+                .replace(/^\d+(?:\.\d+)*\s*[._\-)]*\s*/, '')
+                .replace(/\bCOPIA\s*(?:DEL\s*)?(?:DE\s*)?(?:CC|TI|CE|PEP|PPT|DOCUMENTO(?:\s+DE\s+IDENTIDAD)?)\.?\b/gi, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+            if (!ced) {
+                const cedMatch = cleanBase.match(/\b(\d{5,15})\b/);
+                if (cedMatch) {
+                    ced = cedMatch[1];
+                    cleanBase = cleanBase.replace(cedMatch[0], ' ').replace(/\s+/g, ' ').trim();
+                }
+            } else {
+                cleanBase = cleanBase.replace(new RegExp(`\\b${ced}\\b`, 'g'), ' ').replace(/\s+/g, ' ').trim();
+            }
+            if (!cand && cleanBase) cand = cleanBase;
+        }
+
+        if (cand && ced) return `${cand} ${ced}`.replace(/\s+/g, ' ').trim();
+        if (cand) return cand;
+        if (ced) return ced;
+    }
+
+    const metaString = [1, 2, 3, 4, 5, 6, 7, 8]
+        .map(i => combinedMeta?.[`valor${i}`] || combinedMeta?.[`Metadato ${i}`] || '')
+        .map(v => String(v).trim())
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+
+    return metaString || row.exp_title || row.filename || '';
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -263,42 +379,97 @@ const safeClick = async (page, selector) => {
     return false;
 };
 
-// Helper para detectar y quitar bloqueos de objetos (Locked Objects)
+// Helper para detectar y quitar bloqueos de objetos (Locked Objects) y modales "Atención / Attention"
 let lastLockCheckTime = 0;
-async function checkAndClearLocks(browser, logs) {
+async function checkAndClearLocks(browser, logs, forceImmediate = false) {
     const now = Date.now();
-    if (now - lastLockCheckTime < 1500) return;
+    if (!forceImmediate && now - lastLockCheckTime < 1500) return false;
     lastLockCheckTime = now;
     try {
         const allPages = await browser.pages().catch(() => []);
         for (const pg of allPages) {
             for (const frame of pg.frames()) {
                 try {
-                    // 1. Detectar modal "Attention" / "One or more forms have unsaved data" y pulsar "Continue"
-                    const dismissedAttention = await frame.evaluate(() => {
+                    // 1. Detectar modal "Atención" / "Attention" ("datos de notas no guardados" / "unsaved data") y pulsar "Continuar" / "Continue"
+                    const attentionAction = await frame.evaluate(() => {
                         const bodyText = (document.body ? document.body.innerText || '' : '').toLowerCase();
-                        const isAttention = bodyText.includes('unsaved') || bodyText.includes('require your attention') || bodyText.includes('unfinished work') || bodyText.includes('unsaved data');
-                        
-                        if (isAttention) {
-                            const buttons = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], a, [role="button"]'));
-                            const contBtn = buttons.find(b => {
-                                const t = (b.innerText || b.value || b.textContent || '').trim().toLowerCase();
-                                const isVisible = b.offsetParent !== null && b.getBoundingClientRect().width > 0;
-                                return (t === 'continue' || t === 'continuar' || t === 'discard' || t === 'yes' || t === 'sí') && isVisible;
+                        const hasTextSignal =
+                            bodyText.includes('unsaved') ||
+                            bodyText.includes('require your attention') ||
+                            bodyText.includes('unfinished work') ||
+                            bodyText.includes('unsaved data') ||
+                            bodyText.includes('requieren su atención') ||
+                            bodyText.includes('requieren su atencion') ||
+                            bodyText.includes('no guardados') ||
+                            bodyText.includes('sin guardar') ||
+                            bodyText.includes('trabajo incompleto') ||
+                            bodyText.includes('descartar cambios');
+
+                        const rawBtns = Array.from(document.querySelectorAll(
+                            'button, input[type="button"], input[type="submit"], a, [role="button"], span.ui-button-text'
+                        ));
+                        const visibleBtns = rawBtns
+                            .map(node => (node.tagName === 'SPAN' && node.closest('button')) ? node.closest('button') : node)
+                            .filter((b, idx, arr) => arr.indexOf(b) === idx)
+                            .filter(b => {
+                                const r = b.getBoundingClientRect();
+                                const cs = window.getComputedStyle(b);
+                                return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
                             });
-                            if (contBtn) {
-                                contBtn.scrollIntoView({ block: 'center' });
-                                contBtn.click();
-                                return true;
-                            }
+
+                        const getBtnLabel = (b) => (b.innerText || b.value || b.textContent || '').trim().toLowerCase();
+                        const contBtn = visibleBtns.find(b => {
+                            const t = getBtnLabel(b);
+                            return t === 'continuar' || t === 'continue' || t === 'discard' || t === 'descartar';
+                        });
+                        const cancelBtn = visibleBtns.find(b => {
+                            const t = getBtnLabel(b);
+                            return t === 'cancelar' || t === 'cancel';
+                        });
+
+                        // Si el texto del modal coincide, o si en un frame de navegación/modal coexisten "Continuar" y "Cancelar" visibles
+                        const inDialogContainer = contBtn && !!contBtn.closest('.ui-dialog, [role="dialog"], [role="alertdialog"], .modal, [class*="dialog" i], [class*="modal" i]');
+                        if ((hasTextSignal && contBtn) || (contBtn && cancelBtn && (inDialogContainer || !document.querySelector('#sgdeaexpediente8_input')))) {
+                            contBtn.scrollIntoView({ block: 'center' });
+                            const rect = contBtn.getBoundingClientRect();
+                            contBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+                            contBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+                            contBtn.click();
+                            return {
+                                clicked: true,
+                                label: getBtnLabel(contBtn),
+                                x: rect.left + rect.width / 2,
+                                y: rect.top + rect.height / 2
+                            };
                         }
-                        return false;
+                        return null;
                     });
 
-                    if (dismissedAttention) {
-                        logs.push('[ATTENTION] ⚠️ Modal de OnBase detectado ("unsaved data"). Clic en "Continue" ejecutado.');
+                    if (attentionAction && attentionAction.clicked) {
+                        // Refuerzo con clic físico de Puppeteer por si el botón requiere evento nativo de navegador
+                        try {
+                            let fx = 0, fy = 0;
+                            if (frame !== pg.mainFrame()) {
+                                const fEl = await frame.frameElement();
+                                const fBox = fEl ? await fEl.boundingBox() : null;
+                                if (fBox) { fx = fBox.x; fy = fBox.y; }
+                            }
+                            // Solo hacer clic nativo si el botón sigue visible tras el .click() DOM
+                            const stillThere = await frame.evaluate((lbl) => {
+                                const btns = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], a, [role="button"]'));
+                                return btns.some(b => {
+                                    const t = (b.innerText || b.value || b.textContent || '').trim().toLowerCase();
+                                    const r = b.getBoundingClientRect();
+                                    return t === lbl && r.width > 0 && r.height > 0;
+                                });
+                            }, attentionAction.label).catch(() => false);
+                            if (stillThere && attentionAction.x > 0 && attentionAction.y > 0) {
+                                await pg.mouse.click(fx + attentionAction.x, fy + attentionAction.y);
+                            }
+                        } catch (_) {}
+                        logs.push(`[ATTENTION] ⚠️ Modal de OnBase detectado ("Atención / cambios sin guardar"). Clic en "${attentionAction.label}" ejecutado.`);
                         await wait(1000);
-                        return;
+                        return true;
                     }
 
                     const hasLocksPopup = await frame.evaluate(() => {
@@ -646,6 +817,32 @@ async function paso1_login(page, url, username, password, logs) {
 //   sidebar izq → "Nuevo formulario" → seleccionar SGDEA de la lista
 // ─────────────────────────────────────────────────────────────────
 async function paso2_abrirFormulario(page, browser, logs, forceNew = false) {
+    // Limpiar cualquier modal "Atención / Continuar" pendiente antes de abrir formulario
+    await checkAndClearLocks(browser, logs, true);
+
+    // Si forceNew=true y quedó un formulario anterior sucio/con errores en pantalla, marcarlo para esperar su reemplazo real
+    if (forceNew) {
+        try {
+            const pagesPre = await browser.pages().catch(() => [page]);
+            for (const pg of pagesPre) {
+                for (const fr of pg.frames()) {
+                    await fr.evaluate(() => {
+                        const expInp = document.querySelector('#sgdeaexpediente8_input, input[id*="expediente" i]');
+                        if (expInp) {
+                            const expVal = (expInp.value || '').trim();
+                            const notasVal = (document.querySelector('#sgdeanotas34_input, textarea[id*="notas" i]')?.value || '').trim();
+                            const hasPendingFile = Array.from(document.querySelectorAll('a')).some(a => (a.innerText || '').trim().toLowerCase() === 'quitar');
+                            const hasInvalid = !!document.querySelector('[aria-invalid="true"]');
+                            if (expVal || notasVal || hasPendingFile || hasInvalid) {
+                                window.__aesDirtyUnityForm = true;
+                            }
+                        }
+                    }).catch(() => {});
+                }
+            }
+        } catch {}
+    }
+
     // 0. Verificar si el formulario SGDEA ya está abierto (ej. tras "Guardar -> Sí")
     if (!forceNew) {
         let alreadyOpen = false;
@@ -795,6 +992,12 @@ async function paso2_abrirFormulario(page, browser, logs, forceNew = false) {
                                 logs.push(`[PASO 2] Formulario objetivo detectado: ${actionCmd.html}`);
                                 await pg.mouse.click(fOffsetX + actionCmd.x, fOffsetY + actionCmd.y, { clickCount: 2 });
                                 logs.push('[PASO 2] ✅ "SGDEA - Ingreso a Expediente" seleccionado con doble clic nativo');
+                                // Si había cambios sin guardar, OnBase muestra el modal "Atención -> Continuar" justo tras este doble clic
+                                for (let mTry = 0; mTry < 5; mTry++) {
+                                    await wait(350);
+                                    const cleared = await checkAndClearLocks(browser, logs, true);
+                                    if (cleared) break;
+                                }
                                 sgdeaClicked = true;
                                 break;
                             }
@@ -817,20 +1020,52 @@ async function paso2_abrirFormulario(page, browser, logs, forceNew = false) {
     let formLoaded = false;
     for (let t = 0; t < 180 && !formLoaded; t++) {
         await wait(500);
-        await checkAndClearLocks(browser, logs);
+        await checkAndClearLocks(browser, logs, t < 12);
         const allPages = await browser.pages();
         for (const pg of allPages) {
             for (const frame of pg.frames()) {
                 try {
-                    const found = await frame.evaluate(() => {
+                    const found = await frame.evaluate((requireClean) => {
+                        if (requireClean && window.__aesDirtyUnityForm === true) return false;
                         if (document.querySelector('#sgdeaexpediente8_input, input[id*="expediente" i], input[title*="expediente" i]')) return true;
                         const html = document.body ? document.body.innerHTML.toLowerCase() : '';
                         return html.includes('código expediente') || html.includes('codigo expediente') || html.includes('nombre documento');
-                    });
+                    }, !!forceNew);
                     if (found) { formLoaded = true; break; }
                 } catch { }
             }
             if (formLoaded) break;
+        }
+        // Si tras 6s sigue montado el formulario sucio anterior, volver a despejar modal Atención y reintentar doble clic en SGDEA
+        if (!formLoaded && forceNew && t === 12) {
+            await checkAndClearLocks(browser, logs, true);
+            for (const pg of allPages) {
+                for (const fr of pg.frames()) {
+                    try {
+                        const coords = await fr.evaluate(() => {
+                            const el = Array.from(document.querySelectorAll('li, a, span, div, [role="treeitem"]'))
+                                .find(n => (n.innerText || n.textContent || '').trim().toUpperCase() === 'SGDEA - INGRESO A EXPEDIENTE' && n.offsetParent !== null);
+                            if (!el) return null;
+                            el.scrollIntoView({ block: 'center' });
+                            const r = el.getBoundingClientRect();
+                            return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+                        });
+                        if (coords) {
+                            let fx = 0, fy = 0;
+                            try {
+                                const fEl = await fr.frameElement();
+                                const fBox = fEl ? await fEl.boundingBox() : null;
+                                if (fBox) { fx = fBox.x; fy = fBox.y; }
+                            } catch {}
+                            await pg.mouse.click(fx + coords.x, fy + coords.y, { clickCount: 2 });
+                            logs.push('[PASO 2] 🔄 Reintento de doble clic en "SGDEA - Ingreso a Expediente" tras descartar formulario previo');
+                            await wait(500);
+                            await checkAndClearLocks(browser, logs, true);
+                            break;
+                        }
+                    } catch {}
+                }
+            }
         }
     }
     
@@ -1885,31 +2120,78 @@ async function paso3_codigoExpediente(page, browser, code, logs) {
 
         for (const fr of framesToCheck) {
             try {
-                const clickedText = await fr.evaluate((sels, sc) => {
+                const matchCoords = await fr.evaluate((sels, sc) => {
                     for (const sel of sels) {
                         const items = Array.from(document.querySelectorAll(sel)).filter(el => {
                             const r = el.getBoundingClientRect();
                             return r.width > 0 && r.height > 0;
                         });
                         if (items.length > 0) {
-                            const exact = items.find(i => (i.innerText || i.textContent || '').includes(sc));
+                            const exact = items.find(i => (i.innerText || i.textContent || '').trim().toUpperCase() === sc.toUpperCase())
+                                || items.find(i => (i.innerText || i.textContent || '').includes(sc));
                             const target = exact || items[0];
                             const text = (target.innerText || target.textContent || '').trim().substring(0, 80);
                             target.scrollIntoView({ block: 'nearest' });
-                            target.click();
-                            target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-                            target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-                            target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-                            return text;
+                            const rect = target.getBoundingClientRect();
+                            return {
+                                text,
+                                x: rect.left + rect.width / 2,
+                                y: rect.top + rect.height / 2
+                            };
                         }
                     }
                     return null;
                 }, DROPDOWN_SELS, code);
 
-                if (clickedText) {
-                    logs.push(`[PASO 3] ✅ Dropdown detectado t=${(t * 0.5).toFixed(1)}s → "${clickedText}" (clic directo aplicado)`);
-                    logs.push('[PASO 3] Esperando autorrelleno (2.5s)...');
-                    await wait(2500);
+                if (matchCoords) {
+                    let fx = 0, fy = 0;
+                    try {
+                        if (fr !== formPage.mainFrame()) {
+                            const fEl = await fr.frameElement();
+                            const fBox = fEl ? await fEl.boundingBox() : null;
+                            if (fBox) { fx = fBox.x; fy = fBox.y; }
+                        }
+                    } catch {}
+                    if (formPage && matchCoords.x > 0 && matchCoords.y > 0) {
+                        await formPage.mouse.move(fx + matchCoords.x, fy + matchCoords.y);
+                        await wait(80);
+                        await formPage.mouse.click(fx + matchCoords.x, fy + matchCoords.y);
+                    } else {
+                        await fr.evaluate((sels, sc) => {
+                            for (const sel of sels) {
+                                const items = Array.from(document.querySelectorAll(sel)).filter(el => el.getBoundingClientRect().height > 0);
+                                if (items.length > 0) {
+                                    const target = items.find(i => (i.innerText || '').includes(sc)) || items[0];
+                                    const inner = target.querySelector('.ui-menu-item-wrapper, a, div') || target;
+                                    inner.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+                                    inner.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+                                    inner.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+                                    inner.click();
+                                    break;
+                                }
+                            }
+                        }, DROPDOWN_SELS, code).catch(() => {});
+                    }
+                    await wait(150);
+                    if (formPage) await formPage.keyboard.press('Tab').catch(() => {});
+
+                    logs.push(`[PASO 3] ✅ Dropdown detectado t=${(t * 0.5).toFixed(1)}s → "${matchCoords.text}" (clic nativo + Tab aplicado)`);
+                    logs.push('[PASO 3] Esperando autorrelleno y validación de Serie/Subserie...');
+                    let serieLoaded = false;
+                    for (let aw = 0; aw < 14; aw++) {
+                        await wait(350);
+                        serieLoaded = await (formFrame || fr).evaluate(() => {
+                            const s = document.querySelector('#sgdeacodigoserie10_input, #sgdeanombreexpediente9_input');
+                            const hasSerie = !!(s && s.value && s.value.trim().length > 0);
+                            const $ = window.jQuery;
+                            const fld = $ ? $('#sgdeaexpediente8').data('hsiCombobox')?.options?.field : null;
+                            if (fld) {
+                                return hasSerie && !fld.executingActions && fld.validationID >= 1 && !fld.error;
+                            }
+                            return hasSerie;
+                        }).catch(() => false);
+                        if (serieLoaded) break;
+                    }
                     dropdownHandled = true;
                     break;
                 }
@@ -2125,32 +2407,22 @@ async function paso4_llenarCampos(formPage, formFrame, docInfo, logs) {
         }
 
         try {
-            await comboInput.click({ clickCount: 3 });
-            await wait(100);
-            await formPage.keyboard.down('Control');
-            await formPage.keyboard.press('KeyA');
-            await formPage.keyboard.up('Control');
-            await formPage.keyboard.press('Backspace');
-            await formFrame.evaluate(el => {
-                if (el) {
-                    el.value = '';
-                    el.dispatchEvent(new Event('input', { bubbles: true }));
-                    el.dispatchEvent(new Event('change', { bubbles: true }));
+            let ufOffsetX = 0, ufOffsetY = 0;
+            try {
+                if (formFrame !== formPage.mainFrame()) {
+                    const fEl = await formFrame.frameElement();
+                    const fBox = fEl ? await fEl.boundingBox() : null;
+                    if (fBox) { ufOffsetX = fBox.x; ufOffsetY = fBox.y; }
                 }
-            }, comboInput).catch(() => {});
-            await wait(150);
-            await comboInput.focus();
-            await wait(100);
+            } catch (_) {}
 
-            // Si es Tipo Documental o campo con dropdown, aplicar mecanografía inteligente y búsqueda semántica
+            // Si es Tipo Documental o campo con dropdown, resolver primero el nombre/alias objetivo
             let searchKey = valueToType;
             let typingText = valueToType;
             let savedAlias = null;
 
             if (fieldName.toLowerCase().includes('tipo documental')) {
-                // Si la tipología tiene un alias guardado previamente en BD o en el catálogo AES, usarlo directamente
                 const catalogAlias = findCatalogOnBaseTypology(docInfo?.typology_name || valueToType) || findCatalogOnBaseTypology(valueToType);
-                const isHistorias = docInfo?.trd_series_id === 97 || String(docInfo?.subserie || docInfo?.series_code || '').includes('9224.4-37');
                 savedAlias = catalogAlias || docInfo?.onbase_name || null;
                 if (!savedAlias) {
                     try {
@@ -2173,40 +2445,27 @@ async function paso4_llenarCampos(formPage, formFrame, docInfo, logs) {
                     searchKey = savedAlias;
                     logs.push(`[PASO 4] 💡 Tipología según AES identificada: "${typingText}" (TRD original: "${(docInfo?.typology_name || valueToType).substring(0,45)}")`);
                 } else {
-                    // Para buscar en el combobox de OnBase, usar la primera palabra o prefijo exacto
                     const cleanWords = valueToType
                         .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
                         .toUpperCase()
                         .trim()
                         .split(/\s+/);
-                    
                     if (cleanWords.length > 0) {
-                        // Tipear la primera palabra (ej. "PUBLICACION", "ESTUDIO", "MINUTA", "CDP", "RP", "RUT")
-                        typingText = cleanWords[0].length <= 3 && cleanWords.length > 1 
-                            ? `${cleanWords[0]} ${cleanWords[1]}` 
+                        typingText = cleanWords[0].length <= 3 && cleanWords.length > 1
+                            ? `${cleanWords[0]} ${cleanWords[1]}`
                             : cleanWords[0];
                         logs.push(`[PASO 4] 🔍 Prefijo de búsqueda para dropdown OnBase: "${typingText}" (TRD completa: "${valueToType.substring(0,40)}...")`);
                     }
                 }
             }
 
-            logs.push(`[PASO 4] Escribiendo en ${fieldName}: "${typingText.substring(0,40)}"`);
-            for (const char of typingText) {
-                await formPage.keyboard.type(char, { delay: 0 });
-                await wait(20); // ms por letra para simular mecanografía rápida
-            }
-
-            const valEscrito = await formFrame.evaluate(el => el.value, comboInput).catch(() => '?');
-            logs.push(`[PASO 4] Valor en campo tras escritura: "${valEscrito}"`);
-
             if (isDropdown) {
-                logs.push(`[PASO 4] Esperando dropdown de OnBase para ${fieldName}...`);
                 const DROPDOWN_SELS = [
+                    '.ui-autocomplete li.ui-menu-item',
                     'ul.CodeEntry_DropdownList_ItemRowList li',
                     '.CodeEntry_DropdownList li',
                     'table.AutoCompleteList td',
                     '.ac_results li',
-                    '.ui-autocomplete li.ui-menu-item',
                     '[role="listbox"] [role="option"]',
                     '[role="option"]',
                     'div[class*="dropdown" i] div[class*="item" i]',
@@ -2214,135 +2473,191 @@ async function paso4_llenarCampos(formPage, formFrame, docInfo, logs) {
                     'div[class*="CodeEntry" i] li',
                 ];
 
-                let dropdownHandled = false;
-                for (let t = 0; t < 12 && !dropdownHandled; t++) {
-                    await wait(350);
-                    // Si tras ~1.05s no se ha abierto aún el popup ui-autocomplete de hsiCombobox, pulsar su botón desplegable
-                    if (t === 3 || t === 7) {
-                        await formFrame.evaluate(el => {
-                            if (!el) return;
-                            const anyOpen = Array.from(document.querySelectorAll('.ui-autocomplete li.ui-menu-item'))
-                                .some(li => li.getBoundingClientRect().height > 0);
-                            if (!anyOpen) {
-                                const btn = el.parentElement?.querySelector('button.comboboxbutton');
-                                if (btn) btn.click();
-                            }
-                        }, comboInput).catch(() => {});
-                        await wait(450);
-                    }
+                // Helper que busca la mejor opción visible en el dropdown abierto y retorna sus coordenadas para clic físico nativo
+                const findBestDropdownMatch = async (fr) => {
+                    return await fr.evaluate((sels, originalText, typedVal, targetAlias) => {
+                        const cleanText = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+                        const targetClean = cleanText(originalText);
+                        const aliasClean = cleanText(targetAlias || '');
+                        const typedClean = cleanText(typedVal);
+                        const stopW = new Set(['DE','DEL','LA','EL','LOS','LAS','EN','Y','O','A','AL','PARA','POR','CON','SIN','SOBRE']);
+                        const targetTokens = targetClean.split(' ').filter(w => w.length > 1 && !stopW.has(w));
+                        const acronym = targetClean.split(' ').filter(w => !stopW.has(w)).map(w => w[0]).join('');
 
-                    const framesToCheck = [];
-                    if (formFrame) framesToCheck.push(formFrame);
-                    const allPages = await formPage.browser().pages();
-                    for (const pg of allPages) {
-                        for (const fr of pg.frames()) {
-                            if (fr !== formFrame) framesToCheck.push(fr);
-                        }
-                    }
+                        for (const sel of sels) {
+                            const items = Array.from(document.querySelectorAll(sel)).filter(el => {
+                                const r = el.getBoundingClientRect();
+                                return r.width > 0 && r.height > 0;
+                            });
+                            if (items.length === 0) continue;
 
-                    for (const frame of framesToCheck) {
-                        try {
-                            const result = await frame.evaluate((sels, originalText, typedVal, targetAlias) => {
-                                const cleanText = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-                                const targetClean = cleanText(originalText);
-                                const aliasClean = cleanText(targetAlias || '');
-                                const typedClean = cleanText(typedVal);
-                                const stopW = new Set(['DE','DEL','LA','EL','LOS','LAS','EN','Y','O','A','AL','PARA','POR','CON','SIN','SOBRE']);
-                                const targetTokens = targetClean.split(' ').filter(w => w.length > 1 && !stopW.has(w));
-                                const acronym = targetClean.split(' ').filter(w => !stopW.has(w)).map(w => w[0]).join('');
-
-                                for (const sel of sels) {
-                                    const items = Array.from(document.querySelectorAll(sel)).filter(el => {
-                                        const r = el.getBoundingClientRect();
-                                        return r.width > 0 && r.height > 0;
-                                    });
-
-                                    if (items.length > 0) {
-                                        let bestItem = null;
-                                        let bestScore = -1;
-
-                                        for (const item of items) {
-                                            const itemText = cleanText(item.innerText || item.textContent);
-                                            if (!itemText) continue;
-
-                                            let score = 0;
-                                            if (aliasClean && itemText === aliasClean) {
-                                                score = 3000;
-                                            } else if (itemText === targetClean || itemText === typedClean) {
-                                                score = 2500;
-                                            } else if (acronym.length >= 2 && (itemText === acronym || itemText.startsWith(acronym + ' '))) {
-                                                score = 1500;
-                                            } else if (aliasClean && (targetClean.includes(aliasClean) || aliasClean.includes(itemText))) {
-                                                score = 1400;
-                                            } else {
-                                                const itemTokens = itemText.split(' ').filter(w => w.length > 1 && !stopW.has(w));
-                                                let matchingTokens = 0;
-                                                for (const it of itemTokens) {
-                                                    if (targetTokens.includes(it)) matchingTokens++;
-                                                }
-                                                if (itemTokens.length > 0) {
-                                                    const matchRatio = matchingTokens / itemTokens.length;
-                                                    if (matchRatio >= 0.5) {
-                                                        score = Math.max(score, 1000 + (matchingTokens * 50) + Math.round(matchRatio * 200));
-                                                    } else if (matchingTokens >= 2) {
-                                                        score = Math.max(score, 500 + (matchingTokens * 40));
-                                                    }
-                                                }
-                                                if (targetClean.includes(itemText) && itemText.length > 5) {
-                                                    score = Math.max(score, 800 + itemText.length);
-                                                } else if (itemText.includes(targetClean) && targetClean.length > 5) {
-                                                    score = Math.max(score, 700 + targetClean.length);
-                                                } else if (itemText.includes(typedClean) || typedClean.includes(itemText)) {
-                                                    score = Math.max(score, 400);
-                                                }
-                                            }
-
-                                            if (score > bestScore) {
-                                                bestScore = score;
-                                                bestItem = item;
-                                            }
-                                        }
-
-                                        if (bestItem && bestScore >= 400) {
-                                            const text = (bestItem.innerText || bestItem.textContent || '').trim().substring(0, 100);
-                                            const clickTarget = bestItem.querySelector('.ui-menu-item-wrapper, a, div') || bestItem;
-                                            bestItem.scrollIntoView({ block: 'nearest' });
-                                            clickTarget.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
-                                            clickTarget.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-                                            clickTarget.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-                                            clickTarget.click();
-                                            return { text, score: bestScore };
+                            let bestItem = null;
+                            let bestScore = -1;
+                            for (const item of items) {
+                                const itemText = cleanText(item.innerText || item.textContent);
+                                if (!itemText) continue;
+                                let score = 0;
+                                if (aliasClean && itemText === aliasClean) {
+                                    score = 3000;
+                                } else if (itemText === targetClean || itemText === typedClean) {
+                                    score = 2500;
+                                } else if (acronym.length >= 2 && (itemText === acronym || itemText.startsWith(acronym + ' '))) {
+                                    score = 1500;
+                                } else if (aliasClean && (targetClean.includes(aliasClean) || aliasClean.includes(itemText))) {
+                                    score = 1400;
+                                } else {
+                                    const itemTokens = itemText.split(' ').filter(w => w.length > 1 && !stopW.has(w));
+                                    let matchingTokens = 0;
+                                    for (const it of itemTokens) {
+                                        if (targetTokens.includes(it)) matchingTokens++;
+                                    }
+                                    if (itemTokens.length > 0) {
+                                        const matchRatio = matchingTokens / itemTokens.length;
+                                        if (matchRatio >= 0.5) {
+                                            score = Math.max(score, 1000 + (matchingTokens * 50) + Math.round(matchRatio * 200));
+                                        } else if (matchingTokens >= 2) {
+                                            score = Math.max(score, 500 + (matchingTokens * 40));
                                         }
                                     }
+                                    if (targetClean.includes(itemText) && itemText.length > 5) {
+                                        score = Math.max(score, 800 + itemText.length);
+                                    } else if (itemText.includes(targetClean) && targetClean.length > 5) {
+                                        score = Math.max(score, 700 + targetClean.length);
+                                    } else if (itemText.includes(typedClean) || typedClean.includes(itemText)) {
+                                        score = Math.max(score, 400);
+                                    }
                                 }
-                                return null;
-                            }, DROPDOWN_SELS, valueToType, typingText, savedAlias);
-
-                            if (result) {
-                                logs.push(`[PASO 4] ✅ Dropdown detectado para ${fieldName} → "${result.text}" (Score: ${result.score}, Clic directo)`);
-                                await wait(600);
-
-                                if (fieldName.toLowerCase().includes('tipo documental') && result.text) {
-                                    try {
-                                        const recognized = result.text.trim().toUpperCase();
-                                        await pool.query(
-                                            'UPDATE trd_typologies SET onbase_name = $1 WHERE (typology_name ILIKE $2 OR id = $3) AND (onbase_name IS NULL OR onbase_name = \'\')',
-                                            [recognized, `%${valueToType.trim()}%`, docInfo?.typology_id || 0]
-                                        );
-                                        logs.push(`[PASO 4] 💾 Equivalencia guardada en BD: "${valueToType.substring(0,35)}..." ➔ "${recognized}"`);
-                                    } catch (dbSaveErr) { }
+                                if (score > bestScore) {
+                                    bestScore = score;
+                                    bestItem = item;
                                 }
+                            }
 
+                            if (bestItem && bestScore >= 400) {
+                                const text = (bestItem.innerText || bestItem.textContent || '').trim().substring(0, 100);
+                                bestItem.scrollIntoView({ block: 'nearest' });
+                                const rect = bestItem.getBoundingClientRect();
+                                return {
+                                    text,
+                                    score: bestScore,
+                                    x: rect.left + rect.width / 2,
+                                    y: rect.top + rect.height / 2
+                                };
+                            }
+                        }
+                        return null;
+                    }, DROPDOWN_SELS, valueToType, typingText, savedAlias).catch(() => null);
+                };
+
+                const clickMatchedOption = async (fr, matchObj) => {
+                    let fx = 0, fy = 0;
+                    try {
+                        if (fr !== formPage.mainFrame()) {
+                            const fEl = await fr.frameElement();
+                            const fBox = fEl ? await fEl.boundingBox() : null;
+                            if (fBox) { fx = fBox.x; fy = fBox.y; }
+                        }
+                    } catch (_) {}
+                    if (matchObj.x > 0 && matchObj.y > 0) {
+                        await formPage.mouse.move(fx + matchObj.x, fy + matchObj.y);
+                        await wait(80);
+                        await formPage.mouse.click(fx + matchObj.x, fy + matchObj.y);
+                    } else {
+                        await fr.evaluate((wantTxt) => {
+                            const items = Array.from(document.querySelectorAll('.ui-autocomplete li.ui-menu-item')).filter(e => e.getBoundingClientRect().height > 0);
+                            const ex = items.find(i => (i.innerText || '').trim() === wantTxt) || items[0];
+                            if (ex) {
+                                const inner = ex.querySelector('.ui-menu-item-wrapper, a, div') || ex;
+                                inner.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+                                inner.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+                                inner.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+                                inner.click();
+                            }
+                        }, matchObj.text).catch(() => {});
+                    }
+                    await wait(140);
+                    await formPage.keyboard.press('Tab');
+                };
+
+                // Limpiar solo si el campo ya traía texto residual (sin disparar blur/change prematuro)
+                const prevVal = await formFrame.evaluate(el => (el?.value || '').trim(), comboInput).catch(() => '');
+                if (prevVal) {
+                    await comboInput.click({ clickCount: 3 });
+                    await wait(60);
+                    await formPage.keyboard.press('Backspace');
+                    await wait(80);
+                }
+
+                let dropdownHandled = false;
+                let pickedResult = null;
+
+                // ESTRATEGIA A: Abrir directamente el botón nativo comboboxbutton con el campo limpio (evita error blur y carga el dataset oficial)
+                const comboBtnBox = await formFrame.evaluate(el => {
+                    const btn = el?.parentElement?.querySelector('button.comboboxbutton') || el?.closest('.combobox')?.querySelector('button.comboboxbutton');
+                    if (!btn) return null;
+                    btn.scrollIntoView({ block: 'center' });
+                    const r = btn.getBoundingClientRect();
+                    return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+                }, comboInput).catch(() => null);
+
+                if (comboBtnBox) {
+                    await formPage.mouse.click(ufOffsetX + comboBtnBox.x, ufOffsetY + comboBtnBox.y);
+                    for (let bt = 0; bt < 5 && !dropdownHandled; bt++) {
+                        await wait(300);
+                        const match = await findBestDropdownMatch(formFrame);
+                        if (match) {
+                            await clickMatchedOption(formFrame, match);
+                            pickedResult = match;
+                            dropdownHandled = true;
+                            logs.push(`[PASO 4] ✅ Selección directa desde dataset OnBase para ${fieldName} → "${match.text}" (Score: ${match.score})`);
+                            break;
+                        }
+                    }
+                }
+
+                // ESTRATEGIA B: Si el botón desplegable no abrió opciones (ej. campo con minLength>=1), escribir para filtrar y seleccionar con clic físico
+                if (!dropdownHandled) {
+                    await formFrame.evaluate(el => {
+                        if (el) {
+                            el.value = '';
+                            el.focus();
+                        }
+                    }, comboInput).catch(() => {});
+                    await wait(120);
+                    await comboInput.click().catch(() => {});
+                    await wait(80);
+                    logs.push(`[PASO 4] Escribiendo en ${fieldName}: "${typingText.substring(0,40)}"`);
+                    for (const char of typingText) {
+                        await formPage.keyboard.type(char, { delay: 25 });
+                    }
+                    const valEscrito = await formFrame.evaluate(el => el.value, comboInput).catch(() => '?');
+                    logs.push(`[PASO 4] Valor en campo tras escritura: "${valEscrito}"`);
+
+                    logs.push(`[PASO 4] Esperando dropdown de OnBase para ${fieldName}...`);
+                    for (let t = 0; t < 10 && !dropdownHandled; t++) {
+                        await wait(350);
+                        const framesToCheck = [formFrame];
+                        const allPages = await formPage.browser().pages();
+                        for (const pg of allPages) {
+                            for (const fr of pg.frames()) {
+                                if (fr !== formFrame) framesToCheck.push(fr);
+                            }
+                        }
+                        for (const frame of framesToCheck) {
+                            const match = await findBestDropdownMatch(frame);
+                            if (match) {
+                                await clickMatchedOption(frame, match);
+                                pickedResult = match;
                                 dropdownHandled = true;
+                                logs.push(`[PASO 4] ✅ Dropdown detectado para ${fieldName} → "${match.text}" (Score: ${match.score}, Clic nativo + Tab)`);
                                 break;
                             }
-                        } catch { }
+                        }
                     }
-                    if (dropdownHandled) break;
                 }
 
                 if (!dropdownHandled) {
-                    logs.push(`[PASO 4][WARN] Dropdown no detectado o sin coincidencia por clic para ${fieldName} ("${valueToType.substring(0,35)}..."). Forzando confirmación de selección con teclado...`);
+                    logs.push(`[PASO 4][WARN] Dropdown no detectado para ${fieldName} ("${valueToType.substring(0,35)}..."). Forzando confirmación con teclado...`);
                     await formPage.keyboard.press('ArrowDown');
                     await wait(150);
                     await formPage.keyboard.press('Enter');
@@ -2350,55 +2665,61 @@ async function paso4_llenarCampos(formPage, formFrame, docInfo, logs) {
                     await formPage.keyboard.press('Tab');
                 }
 
-                // Verificación adicional en OnBase para Tipo Documental (asegurar sincronización con campo interno #tipodocumental25_input)
-                if (fieldName.toLowerCase().includes('tipo documental')) {
-                    const checkTipo = await formFrame.evaluate(() => ({
-                        visible: document.getElementById('sgdeatipodocumental25_input')?.value || '',
-                        backingExists: !!document.getElementById('tipodocumental25_input'),
-                        backing: document.getElementById('tipodocumental25_input')?.value || ''
-                    })).catch(() => null);
-                    if (checkTipo) {
-                        logs.push(`[PASO 4] 🔍 Estado Tipo Documental OnBase: visible="${checkTipo.visible}" | interno="${checkTipo.backing}"`);
-                        if (savedAlias && checkTipo.backingExists && !checkTipo.backing) {
-                            logs.push(`[PASO 4] 🔄 Re-confirmando selección exacta en lista OnBase para "${savedAlias}"...`);
-                            await formFrame.evaluate(() => {
-                                const btn = document.querySelector('#sgdeatipodocumental25 button.comboboxbutton');
-                                if (btn) btn.click();
-                            }).catch(() => {});
-                            for (let rt = 0; rt < 10; rt++) {
-                                await wait(350);
-                                const picked = await formFrame.evaluate((targetAlias) => {
-                                    const clean = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-                                    const want = clean(targetAlias);
-                                    const items = Array.from(document.querySelectorAll('.ui-autocomplete li.ui-menu-item, ul.ui-menu li'))
-                                        .filter(el => el.getBoundingClientRect().height > 0);
-                                    const exact = items.find(el => clean(el.innerText || el.textContent) === want);
-                                    if (exact) {
-                                        const inner = exact.querySelector('.ui-menu-item-wrapper, a, div') || exact;
-                                        exact.scrollIntoView({ block: 'nearest' });
-                                        inner.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
-                                        inner.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-                                        inner.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-                                        inner.click();
-                                        return (exact.innerText || exact.textContent || '').trim();
-                                    }
-                                    return null;
-                                }, savedAlias).catch(() => null);
-                                if (picked) {
-                                    await wait(500);
-                                    logs.push(`[PASO 4] ✅ Tipo Documental confirmado desde catálogo OnBase: "${picked}"`);
-                                    break;
-                                }
-                            }
+                if (pickedResult && fieldName.toLowerCase().includes('tipo documental') && pickedResult.text) {
+                    try {
+                        const recognized = pickedResult.text.trim().toUpperCase();
+                        await pool.query(
+                            'UPDATE trd_typologies SET onbase_name = $1 WHERE (typology_name ILIKE $2 OR id = $3) AND (onbase_name IS NULL OR onbase_name = \'\')',
+                            [recognized, `%${valueToType.trim()}%`, docInfo?.typology_id || 0]
+                        );
+                    } catch (_) { }
+                }
+
+                // Esperar a que el modelo interno hsiCombobox de UnityForm termine su validación asíncrona y acciones en cascada
+                for (let sw = 0; sw < 16; sw++) {
+                    await wait(250);
+                    const state = await formFrame.evaluate(el => {
+                        if (!el) return { settled: true, error: false, val: '' };
+                        const container = el.closest('.combobox');
+                        const $ = window.jQuery;
+                        const fld = ($ && container) ? $(container).data('hsiCombobox')?.options?.field : null;
+                        if (!fld) {
+                            return { settled: true, error: el.getAttribute('aria-invalid') === 'true', val: el.value || '' };
                         }
+                        return {
+                            settled: !fld.executingActions && fld.validationID >= 1,
+                            error: !!fld.error || el.getAttribute('aria-invalid') === 'true',
+                            val: fld.controlValue?._value || el.value || ''
+                        };
+                    }, comboInput).catch(() => ({ settled: true, error: false, val: '' }));
+                    if (state.settled) {
+                        if (fieldName.toLowerCase().includes('tipo documental')) {
+                            const backing = await formFrame.evaluate(() => document.getElementById('tipodocumental25_input')?.value || '').catch(() => '');
+                            logs.push(`[PASO 4] 🔍 Estado Tipo Documental OnBase: control="${state.val}" | interno="${backing}" | error=${state.error}`);
+                        }
+                        break;
                     }
                 }
             } else {
+                await comboInput.click({ clickCount: 3 });
+                await wait(80);
+                await formPage.keyboard.down('Control');
+                await formPage.keyboard.press('KeyA');
+                await formPage.keyboard.up('Control');
+                await formPage.keyboard.press('Backspace');
+                await wait(80);
+                logs.push(`[PASO 4] Escribiendo en ${fieldName}: "${typingText.substring(0,40)}"`);
+                for (const char of typingText) {
+                    await formPage.keyboard.type(char, { delay: 15 });
+                }
+                const valEscrito = await formFrame.evaluate(el => el.value, comboInput).catch(() => '?');
+                logs.push(`[PASO 4] Valor en campo tras escritura: "${valEscrito}"`);
                 await formPage.keyboard.press('Tab');
+                await wait(250);
             }
-            
+
             logs.push(`[PASO 4] ✅ ${fieldName} completado`);
-            await wait(400);
+            await wait(300);
             return true;
 
         } catch(e) {
@@ -2467,41 +2788,101 @@ async function paso4_llenarCampos(formPage, formFrame, docInfo, logs) {
                 logs.push(`[PASO 4] Diligenciando "Fecha Creacion Documento" con fecha base: "${docInfo.document_date}"`);
                 const comboInput = await formFrame.$(dateSelector);
                 if (comboInput) {
-                    await formFrame.evaluate((el, dateStr) => {
-                        const d = new Date(dateStr);
-                        const yyyy = d.getFullYear();
-                        const mm = d.getMonth() + 1;
-                        const dd = d.getDate();
-                        const dateObj = new Date(yyyy, mm - 1, dd, 0, 0, 0);
-                        
-                        let success = false;
-                        if (typeof window.jQuery !== 'undefined') {
-                            const $el = window.jQuery(el);
-                            if (typeof $el.datetimepicker === 'function') {
-                                try {
-                                    $el.datetimepicker('setDate', dateObj);
-                                    $el.trigger('change');
-                                    success = true;
-                                } catch (e) {}
-                            }
-                            if (!success && typeof $el.datepicker === 'function') {
-                                try {
-                                    $el.datepicker('setDate', dateObj);
-                                    $el.trigger('change');
-                                    success = true;
-                                } catch (e) {}
-                            }
-                        }
-                        
-                        if (!success) {
+                    const rawDateInput = docInfo.document_date instanceof Date
+                        ? docInfo.document_date.toISOString()
+                        : String(docInfo.document_date || '');
+                    const isoMatch = rawDateInput.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+                    let yyyy, mm, dd;
+                    if (isoMatch) {
+                        yyyy = Number(isoMatch[1]);
+                        mm = Number(isoMatch[2]);
+                        dd = Number(isoMatch[3]);
+                    } else {
+                        const dParsed = new Date(rawDateInput);
+                        yyyy = dParsed.getFullYear();
+                        mm = dParsed.getMonth() + 1;
+                        dd = dParsed.getDate();
+                    }
+                    const mmPad = String(mm).padStart(2, '0');
+                    const ddPad = String(dd).padStart(2, '0');
+
+                    const dateApplyInfo = await formFrame.evaluate(async (el, parts) => {
+                        const { yyyy, mm, dd, mmPad, ddPad } = parts;
+                        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+
+                        // Obtener modelo interno UnityForm y cultureinfo activa para alinear 100% cliente y servidor OnBase
+                        const $ = window.jQuery;
+                        const anyCombo = $ ? $('.combobox').first().data('hsiCombobox') : null;
+                        const formObj = anyCombo?.options?.field?.form || null;
+                        const ci = formObj?.cultureinfo || {};
+                        const fieldId = (el.id || '').replace(/_input$/, '');
+                        const df = formObj?.fields
+                            ? (Array.isArray(formObj.fields) ? formObj.fields.find(f => f.id === fieldId) : formObj.fields[fieldId])
+                            : null;
+
+                        const isMDY = String(ci.dateOrder || '').toLowerCase() === 'mdy' || String(ci.culture || '').toLowerCase().startsWith('en');
+                        const is12h = String(ci.timePattern || '').toLowerCase().includes('t');
+                        const amTxt = ci.amText || 'AM';
+                        const primaryCandidate = isMDY
+                            ? `${mmPad}/${ddPad}/${yyyy} ${is12h ? `12:00:00 ${amTxt}` : '00:00:00'}`
+                            : `${ddPad}/${mmPad}/${yyyy} ${is12h ? `12:00:00 ${amTxt}` : '00:00:00'}`;
+
+                        const applyAndValidate = async (val) => {
                             el.focus();
-                            el.value = `${mm}/${dd}/${yyyy} 12:00:00 AM`;
+                            if (nativeSetter) nativeSetter.call(el, val);
+                            else el.value = val;
                             el.dispatchEvent(new Event('input', { bubbles: true }));
                             el.dispatchEvent(new Event('change', { bubbles: true }));
                             el.dispatchEvent(new Event('blur', { bubbles: true }));
+                            await new Promise(r => setTimeout(r, 80));
+                            const ariaInv = (el.getAttribute('aria-invalid') || '').toLowerCase() === 'true';
+                            const cls = `${el.className || ''} ${el.parentElement?.className || ''}`.toLowerCase();
+                            const modelErr = df ? !!df.error : false;
+                            const hasErr = modelErr || ariaInv || cls.includes('ui-state-error') || cls.includes('invalid_field') || cls.includes('input-validation-error');
+                            return !hasErr;
+                        };
+
+                        const orderedCandidates = isMDY
+                            ? [
+                                primaryCandidate,
+                                `${mmPad}/${ddPad}/${yyyy} 12:00:00 AM`,
+                                `${mm}/${dd}/${yyyy} 12:00:00 AM`,
+                                `${mmPad}/${ddPad}/${yyyy}`,
+                                `${ddPad}/${mmPad}/${yyyy} 00:00:00`
+                            ]
+                            : [
+                                primaryCandidate,
+                                `${ddPad}/${mmPad}/${yyyy} 00:00:00`,
+                                `${dd}/${mm}/${yyyy} 00:00:00`,
+                                `${ddPad}/${mmPad}/${yyyy}`,
+                                `${mmPad}/${ddPad}/${yyyy} 12:00:00 AM`
+                            ];
+
+                        let chosenValue = primaryCandidate;
+                        let valid = false;
+                        for (const cand of orderedCandidates) {
+                            if (await applyAndValidate(cand)) {
+                                chosenValue = cand;
+                                valid = true;
+                                break;
+                            }
                         }
-                    }, comboInput, docInfo.document_date);
-                    logs.push(`[PASO 4] ✅ Fecha Creacion Documento asignada exitosamente`);
+
+                        // Cerrar popup de calendario si hubiera quedado abierto
+                        try {
+                            if (window.jQuery) window.jQuery(el).datepicker('hide');
+                        } catch (_) {}
+
+                        return {
+                            value: el.value,
+                            chosenValue,
+                            valid,
+                            culture: ci.culture || 'auto',
+                            ariaInvalid: el.getAttribute('aria-invalid')
+                        };
+                    }, comboInput, { yyyy, mm, dd, mmPad, ddPad });
+
+                    logs.push(`[PASO 4] ✅ Fecha Creacion Documento asignada (${dateApplyInfo?.culture}): "${dateApplyInfo?.value}" (valid=${dateApplyInfo?.valid}, aria-invalid=${dateApplyInfo?.ariaInvalid})`);
                 } else {
                     logs.push(`[PASO 4][ERROR] No se encontró el elemento input para la fecha`);
                 }
@@ -2515,9 +2896,23 @@ async function paso4_llenarCampos(formPage, formFrame, docInfo, logs) {
         }
     }
 
-    // Solo si hay notas en la info del documento
-    if (docInfo.notes || docInfo.observaciones) {
-        const notasVal = docInfo.notes || docInfo.observaciones || '';
+    // Solo si hay notas en la info del documento (o dentro de metadata_values)
+    let parsedDocMetaForNotes = {};
+    try {
+        parsedDocMetaForNotes = typeof docInfo.metadata_values === 'string'
+            ? JSON.parse(docInfo.metadata_values || '{}')
+            : (docInfo.metadata_values || {});
+    } catch (_) {}
+    const notasVal = String(
+        docInfo.notes ||
+        docInfo.observaciones ||
+        parsedDocMetaForNotes.notes ||
+        parsedDocMetaForNotes.observaciones ||
+        parsedDocMetaForNotes.nota ||
+        parsedDocMetaForNotes.description ||
+        ''
+    ).trim();
+    if (notasVal) {
         logs.push(`[PASO 4] Llenando "Notas"...`);
         const notasEl = await formFrame.evaluateHandle(() => {
             return document.querySelector('textarea:not([readonly]):not([disabled])');
@@ -2533,13 +2928,116 @@ async function paso4_llenarCampos(formPage, formFrame, docInfo, logs) {
 
 
 
-    logs.push('[PASO 4] ✅ Todos los campos del formulario diligenciados');
+    // Verificar si alguna casilla obligatoria del formulario quedó en rojo / inválida o vacía
+    const redFields = await formFrame.evaluate(() => {
+        const issues = [];
+        // 1. Verificar campos clave de OnBase SGDEA
+        const tipoVis = document.getElementById('sgdeatipodocumental25_input');
+        const tipoBack = document.getElementById('tipodocumental25_input');
+        if (tipoVis && (!tipoVis.value || !tipoVis.value.trim() || (tipoBack && !tipoBack.value))) {
+            issues.push(`Tipo Documental en rojo/vacío (visible="${tipoVis.value || ''}", interno="${tipoBack ? tipoBack.value : ''}")`);
+        }
+        const grupoVis = document.querySelector('input[id*="grupodocumental" i]:not([type="hidden"])');
+        if (grupoVis && (!grupoVis.value || !grupoVis.value.trim())) {
+            issues.push('Grupo Documental vacío');
+        }
+        const origenVis = document.querySelector('input[id*="origen" i]:not([type="hidden"])');
+        if (origenVis && (!origenVis.value || !origenVis.value.trim())) {
+            issues.push('Origen vacío');
+        }
+        // 2. Detectar cualquier input visible con clase de error/inválido o borde rojo en OnBase
+        const allInputs = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]):not([readonly])'));
+        for (const el of allInputs) {
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) continue;
+            const cls = ((el.className || '') + ' ' + (el.parentElement?.className || '') + ' ' + (el.closest('td, tr, div')?.className || '')).toLowerCase();
+            const ariaInv = (el.getAttribute('aria-invalid') || '').toLowerCase() === 'true';
+            const cs = window.getComputedStyle(el);
+            const bColor = (cs.borderColor || cs.outlineColor || '').toLowerCase();
+            const isRedBorder = bColor.includes('255, 0, 0') || bColor.includes('211, 47, 47') || bColor.includes('220, 53, 69') || bColor.includes('198, 40, 40') || bColor.includes('244, 67, 54') || bColor === 'red';
+            const hasErrClass = cls.includes('invalid') || cls.includes('error') || cls.includes('required-error') || cls.includes('input-validation-error');
+            if (ariaInv || isRedBorder || hasErrClass) {
+                const label = el.title || el.name || el.id || 'Campo';
+                issues.push(`Casilla en rojo detectada: ${label} (valor="${el.value || ''}")`);
+            }
+        }
+        return issues;
+    }).catch(() => []);
+
+    if (redFields && redFields.length > 0) {
+        logs.push(`[PASO 4] 🚨 [CASILLA EN ROJO DETECTADA] ${redFields.join(' | ')}`);
+        return { ok: false, redFields };
+    }
+
+    logs.push('[PASO 4] ✅ Todos los campos del formulario diligenciados y validados sin casillas en rojo');
+    return { ok: true, redFields: [] };
 }
 
 
 // ─────────────────────────────────────────────────────────────────
 // PASO 5: ADJUNTAR PDF
 // ─────────────────────────────────────────────────────────────────
+// Cuenta los archivos que OnBase reconoce en la sección "Documento Electronico (N)" del formulario (-1 si no se encuentra)
+async function contarAdjuntosOnBase(allFramesFn) {
+    let best = -1;
+    for (const frame of allFramesFn()) {
+        try {
+            const n = await frame.evaluate(() => {
+                const els = Array.from(document.querySelectorAll('button, a, div, span, h3, h4, td, th, [role="tab"], [role="button"]'));
+                let max = -1;
+                for (const el of els) {
+                    const t = (el.innerText || el.textContent || '').trim();
+                    const m = t.match(/documento\s+electr[oó]nico\s*\((\d+)\)/i);
+                    if (m && t.length < 60) max = Math.max(max, parseInt(m[1], 10));
+                }
+                const bodyTxt = (document.body?.innerText || '').toLowerCase();
+                if (max <= 0 && bodyTxt.includes('(pendiente)')) max = Math.max(max, 1);
+                return max;
+            });
+            if (typeof n === 'number') best = Math.max(best, n);
+        } catch {}
+    }
+    return best;
+}
+
+async function esperarAdjuntoOnBase(allFramesFn, timeoutMs = 9000) {
+    const t0 = Date.now();
+    let last = -1;
+    while (Date.now() - t0 < timeoutMs) {
+        last = await contarAdjuntosOnBase(allFramesFn);
+        if (last >= 1) return last;
+        await wait(600);
+    }
+    return last;
+}
+
+// Copia el archivo a una ruta temporal sin tildes/Ñ/espacios (algunos visores de OnBase rechazan rutas con caracteres especiales)
+function copiarArchivoRutaSegura(filePath, docId) {
+    try {
+        const dir = path.join(require('os').tmpdir(), 'aes_upload_safe');
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        // Limpiar copias temporales de más de 1 hora
+        try {
+            const now = Date.now();
+            for (const f of fs.readdirSync(dir)) {
+                const fp = path.join(dir, f);
+                const st = fs.statSync(fp);
+                if (now - st.mtimeMs > 3600 * 1000) fs.unlinkSync(fp);
+            }
+        } catch {}
+        const base = path.basename(filePath)
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/[Ññ]/g, 'N')
+            .replace(/[^A-Za-z0-9._-]+/g, '_')
+            .slice(-120);
+        const dest = path.join(dir, `${docId || Date.now()}_${base}`);
+        fs.copyFileSync(filePath, dest);
+        return dest;
+    } catch {
+        return null;
+    }
+}
+
 async function paso5_adjuntarPDF(page, allFramesFn, docInfo, logs) {
     // VIDEO CONFIRMADO: el archivo viene de la ruta OneDrive (storage_path).
     // Prioridad: LOCAL_STORAGE_PATH → storage_path (OneDrive) → path (uploads/ del servidor)
@@ -2586,29 +3084,58 @@ async function paso5_adjuntarPDF(page, allFramesFn, docInfo, logs) {
         }
     }
     logs.push(`[PASO 5] Adjuntando: ${filePath}`);
+    // Las rutas con tildes o Ñ (ej. "BOLAÑOS", "ACUÑA") no quedan registradas en OnBase: usar copia temporal con nombre seguro
+    if (/[^\x00-\x7F]/.test(filePath)) {
+        const safeCopy = copiarArchivoRutaSegura(filePath, docInfo?.id);
+        if (safeCopy) {
+            logs.push(`[PASO 5] Ruta con tildes/Ñ detectada: se adjunta copia segura ${path.basename(safeCopy)}`);
+            filePath = safeCopy;
+        }
+    }
     // Sobrescribir docInfo.path con la ruta efectiva para el fileChooser
     docInfo = { ...docInfo, path: filePath };
 
     try {
-        // 1. Desplegar sección "Documento Electrónico" si es un acordeón colapsado
-        logs.push('[PASO 5] Desplegando pestaña "Documento Electrónico"...');
+        // 1. Verificar si el botón "Importar" ya está visible; solo desplegar el acordeón "Documento Electrónico" si no lo está (evita cerrarlo/colapsarlo accidentalmente)
+        let importAlreadyVisible = false;
         for (const frame of allFramesFn()) {
             try {
-                await frame.evaluate(() => {
-                    const elements = Array.from(document.querySelectorAll('button, a, div, span, [role="tab"], [role="button"], td, th, h3, h4'));
-                    const docElec = elements.find(el => {
-                        const t = (el.innerText || el.textContent || el.title || '').trim().toLowerCase();
-                        return t.includes('documento electronico') || t.includes('documento electrónico');
+                const vis = await frame.evaluate(() => {
+                    const btns = Array.from(document.querySelectorAll('button, a, input[type="button"], input[type="submit"], [role="button"]'));
+                    return btns.some(b => {
+                        const t = (b.innerText || b.value || b.title || '').trim().toLowerCase();
+                        const r = b.getBoundingClientRect();
+                        return (t === 'importar' || t.includes('importar') || t.includes('examinar')) && !t.includes('expediente') && b.offsetParent !== null && r.width > 0 && r.height > 0;
                     });
-                    if (docElec) {
-                        docElec.scrollIntoView({ block: 'center' });
-                        docElec.click();
-                        docElec.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-                    }
                 });
-            } catch (e) {}
+                if (vis) { importAlreadyVisible = true; break; }
+            } catch {}
         }
-        await wait(800);
+
+        if (!importAlreadyVisible) {
+            logs.push('[PASO 5] Desplegando pestaña "Documento Electrónico"...');
+            for (const frame of allFramesFn()) {
+                try {
+                    const expanded = await frame.evaluate(() => {
+                        const elements = Array.from(document.querySelectorAll('button, a, div, span, [role="tab"], [role="button"], td, th, h3, h4'));
+                        const docElec = elements.find(el => {
+                            const t = (el.innerText || el.textContent || el.title || '').trim().toLowerCase();
+                            return (t.includes('documento electronico') || t.includes('documento electrónico')) && t.length < 60 && el.offsetParent !== null;
+                        });
+                        if (docElec) {
+                            docElec.scrollIntoView({ block: 'center' });
+                            docElec.click();
+                            return true;
+                        }
+                        return false;
+                    });
+                    if (expanded) break;
+                } catch (e) {}
+            }
+            await wait(800);
+        } else {
+            logs.push('[PASO 5] Sección "Documento Electrónico" ya desplegada (botón "Importar" visible).');
+        }
 
         // 1.1 Limpiar cualquier archivo adjunto previo si existiera en la sección de Documento Electrónico
         for (const frame of allFramesFn()) {
@@ -2617,7 +3144,7 @@ async function paso5_adjuntarPDF(page, allFramesFn, docInfo, logs) {
                     const delBtns = Array.from(document.querySelectorAll('button, a, input[type="button"], span, [role="button"]'));
                     const delBtn = delBtns.find(b => {
                         const t = (b.innerText || b.value || b.title || b.textContent || '').trim().toLowerCase();
-                        return (t === 'eliminar' || t === 'quitar' || t === 'borrar' || t === 'remove' || t === 'delete') && !t.includes('expediente');
+                        return (t === 'eliminar' || t === 'quitar' || t === 'borrar' || t === 'remove' || t === 'delete') && !t.includes('expediente') && b.offsetParent !== null;
                     });
                     if (delBtn) {
                         delBtn.click();
@@ -2625,7 +3152,7 @@ async function paso5_adjuntarPDF(page, allFramesFn, docInfo, logs) {
                 });
             } catch (e) {}
         }
-        await wait(400);
+        await wait(350);
 
         // 2. Verificar si existe directamente un input[type="file"] en el formulario
         for (const frame of allFramesFn()) {
@@ -2633,35 +3160,36 @@ async function paso5_adjuntarPDF(page, allFramesFn, docInfo, logs) {
                 const fileInp = await frame.$('input[type="file"]');
                 if (fileInp) {
                     await fileInp.uploadFile(filePath);
-                    logs.push(`[PASO 5] ✅ Archivo adjuntado directamente por input[type="file"]: ${path.basename(filePath)}`);
-                    await wait(2000);
-                    return true;
+                    const nDirect = await esperarAdjuntoOnBase(allFramesFn, 7000);
+                    if (nDirect >= 1) {
+                        logs.push(`[PASO 5] ✅ Archivo adjuntado directamente por input[type="file"]: ${path.basename(filePath)} (Documento Electronico (${nDirect}))`);
+                        return true;
+                    }
+                    logs.push('[PASO 5][WARN] El input[type="file"] no reflejó el adjunto; se intentará con el botón "Importar"...');
+                    break;
                 }
             } catch (e) {}
         }
 
-        // 3. Preparar detector de FileChooser ANTES del clic en "Importar"
+        // 3. Preparar detector de FileChooser ANTES de hacer UN ÚNICO clic limpio en "Importar"
         const fileChooserPromise = page.waitForFileChooser({ timeout: 12000 });
 
-        // Buscar y clic en botón "Importar"
         let importClicked = false;
         for (const frame of allFramesFn()) {
             try {
                 const clicked = await frame.evaluate(() => {
                     const btns = Array.from(document.querySelectorAll(
-                        'button, a, input[type="button"], input[type="submit"], [role="button"]'
+                        'button:not([disabled]), a, input[type="button"]:not([disabled]), input[type="submit"]:not([disabled]), [role="button"]'
                     ));
                     const btn = btns.find(b => {
                         const t = (b.innerText || b.value || b.title || b.name || b.id || b.textContent || '').trim().toLowerCase();
-                        return (t === 'importar' || t.includes('importar') || t.includes('examinar')) && !t.includes('expediente');
+                        const r = b.getBoundingClientRect();
+                        return (t === 'importar' || t.includes('importar') || t.includes('examinar')) && !t.includes('expediente') && b.offsetParent !== null && r.width > 0 && r.height > 0;
                     });
                     if (btn) {
                         btn.scrollIntoView({ block: 'center' });
                         btn.focus();
                         btn.click();
-                        btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-                        btn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-                        btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
                         return true;
                     }
                     return false;
@@ -2679,8 +3207,115 @@ async function paso5_adjuntarPDF(page, allFramesFn, docInfo, logs) {
         logs.push('[PASO 5] Clic en "Importar". Esperando diálogo de archivo...');
         const chooser = await fileChooserPromise;
         await chooser.accept([filePath]);
-        logs.push(`[PASO 5] ✅ Archivo seleccionado: ${path.basename(filePath)}`);
-        await wait(2000); // Esperar que OnBase procese el archivo y lo refleje como (1)
+        logs.push(`[PASO 5] Archivo enviado al diálogo: ${path.basename(filePath)}. Verificando que OnBase lo registre...`);
+
+        // VERIFICACIÓN OBLIGATORIA: OnBase debe mostrar "Documento Electronico (1)" antes de poder guardar (esperar hasta 15s para PDFs pesados)
+        let nAdj = await esperarAdjuntoOnBase(allFramesFn, 15000);
+        if (nAdj < 1) {
+            logs.push(`[PASO 5][WARN] OnBase sigue mostrando "Documento Electronico (${Math.max(nAdj, 0)})". Reintentando con copia del archivo en ruta segura (sin tildes/Ñ)...`);
+            const safePath = copiarArchivoRutaSegura(filePath, docInfo?.id);
+            const retryPath = safePath || filePath;
+            // Reintento A: input[type="file"] creado por OnBase tras el clic en Importar
+            for (const frame of allFramesFn()) {
+                try {
+                    const inputs = await frame.$$('input[type="file"]');
+                    for (const inp of inputs) {
+                        await inp.uploadFile(retryPath).catch(() => {});
+                    }
+                    if (inputs.length > 0) break;
+                } catch {}
+            }
+            nAdj = await esperarAdjuntoOnBase(allFramesFn, 9000);
+            // Reintento B: volver a abrir el diálogo "Importar" con un único clic limpio y la ruta segura
+            if (nAdj < 1) {
+                try {
+                    const chooser2Promise = page.waitForFileChooser({ timeout: 10000 });
+                    let clicked2 = false;
+                    for (const frame of allFramesFn()) {
+                        clicked2 = await frame.evaluate(() => {
+                            const b = Array.from(document.querySelectorAll('button:not([disabled]), a, input[type="button"]:not([disabled]), [role="button"]'))
+                                .find(x => (x.innerText || x.value || x.title || '').trim().toLowerCase().includes('importar') && x.offsetParent !== null);
+                            if (b) { b.scrollIntoView({ block: 'center' }); b.focus(); b.click(); return true; }
+                            return false;
+                        }).catch(() => false);
+                        if (clicked2) break;
+                    }
+                    if (clicked2) {
+                        const chooser2 = await chooser2Promise;
+                        await chooser2.accept([retryPath]);
+                        nAdj = await esperarAdjuntoOnBase(allFramesFn, 12000);
+                    } else {
+                        chooser2Promise.catch(() => {});
+                    }
+                } catch (e2) {
+                    logs.push(`[PASO 5][WARN] Reintento con diálogo falló: ${e2.message}`);
+                }
+            }
+        }
+
+        if (nAdj < 1) {
+            // Volcar diagnóstico DOM de la sección Documento Electrónico para visibilidad inmediata si vuelve a fallar
+            for (const frame of allFramesFn()) {
+                try {
+                    const diag = await frame.evaluate(() => {
+                        const errEls = Array.from(document.querySelectorAll('.error, .alert, [class*="error" i], [role="alert"]'))
+                            .map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 4);
+                        const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
+                        const fileInputInfo = fileInputs.map(i => `${i.id || i.name || 'inp'}(files=${i.files ? i.files.length : 0})`);
+                        const docElecHeader = Array.from(document.querySelectorAll('button, div, span, h3, h4'))
+                            .map(el => (el.innerText || '').trim())
+                            .find(t => /documento\s+electr[oó]nico/i.test(t) && t.length < 60) || '';
+                        if (!docElecHeader && fileInputs.length === 0 && errEls.length === 0) return null;
+                        return { docElecHeader, fileInputInfo, errEls };
+                    });
+                    if (diag) logs.push(`[PASO 5][DIAG] DOM OnBase: ${JSON.stringify(diag)}`);
+                } catch {}
+            }
+            logs.push(`[PASO 5][ERROR] ❌ OnBase NO tomó el adjunto ("Documento Electronico (0)") para ${path.basename(filePath)}. No se guardará este documento; queda Pendiente.`);
+            return false;
+        }
+        logs.push(`[PASO 5] ✅ Archivo adjuntado y reconocido por OnBase: ${path.basename(filePath)} (Documento Electronico (${nAdj}))`);
+
+        // Si el archivo no es .pdf y OnBase muestra un selector de Formato de Archivo vacío, autoseleccionar formato compatible
+        const attachExt = path.extname(filePath).toLowerCase();
+        if (attachExt && attachExt !== '.pdf') {
+            for (const frame of allFramesFn()) {
+                try {
+                    const fmtSet = await frame.evaluate((ext) => {
+                        const fmtMap = {
+                            '.doc': ['word', 'ms word'],
+                            '.docx': ['word', 'ms word'],
+                            '.xls': ['excel', 'ms excel'],
+                            '.xlsx': ['excel', 'ms excel'],
+                            '.xlsm': ['excel', 'ms excel'],
+                            '.csv': ['excel', 'text', 'csv'],
+                            '.ppt': ['powerpoint', 'ms powerpoint'],
+                            '.pptx': ['powerpoint', 'ms powerpoint'],
+                            '.zip': ['zip'],
+                            '.msg': ['outlook', 'msg', 'mail'],
+                            '.eml': ['eml', 'mime', 'mail'],
+                            '.txt': ['text', 'texto'],
+                            '.mp4': ['mp4', 'video', 'media']
+                        };
+                        const hints = fmtMap[ext] || [ext.replace('.', '')];
+                        const selects = Array.from(document.querySelectorAll('select:not([disabled])'));
+                        for (const sel of selects) {
+                            const meta = `${sel.id || ''} ${sel.name || ''} ${sel.title || ''}`.toLowerCase();
+                            if (!meta.includes('format') && !meta.includes('file') && !meta.includes('tipoarchivo')) continue;
+                            if (sel.value && sel.value.trim() !== '' && sel.value !== '0' && sel.value !== '-1') continue;
+                            const matchOpt = Array.from(sel.options).find(o => hints.some(h => (o.text || '').toLowerCase().includes(h)));
+                            if (matchOpt) {
+                                sel.value = matchOpt.value;
+                                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                                return matchOpt.text;
+                            }
+                        }
+                        return null;
+                    }, attachExt);
+                    if (fmtSet) logs.push(`[PASO 5] Formato OnBase autoseleccionado para ${attachExt}: "${fmtSet}"`);
+                } catch (_) {}
+            }
+        }
         return true;
     } catch (e) {
         logs.push(`[PASO 5][ERROR] ${e.message}`);
@@ -2691,6 +3326,12 @@ async function paso5_adjuntarPDF(page, allFramesFn, docInfo, logs) {
 // ─────────────────────────────────────────────────────────────────
 // PASO 6: GUARDAR
 async function paso6_guardar(page, allFramesFn, logs, hasMoreDocs = false) {
+    // Nunca guardar un formulario sin documento electrónico adjunto
+    const adjuntosAntes = await contarAdjuntosOnBase(allFramesFn);
+    if (adjuntosAntes === 0) {
+        logs.push('[PASO 6][ERROR] ❌ El formulario tiene "Documento Electronico (0)": no se presiona Guardar (el documento queda Pendiente).');
+        return false;
+    }
     logs.push('[PASO 6] Buscando botón "Guardar"...');
     try {
         const frames = allFramesFn();
@@ -2747,7 +3388,7 @@ async function paso6_guardar(page, allFramesFn, logs, hasMoreDocs = false) {
     // Esperar y manejar diálogo post-guardado
     logs.push(`[PASO 6] Esperando diálogo post-guardado (siguiente doc en lote: ${hasMoreDocs ? 'SÍ' : 'NO'})...`);
     let dialogHandled = false;
-    for (let t = 0; t < 25 && !dialogHandled; t++) {
+    for (let t = 0; t < 35 && !dialogHandled; t++) {
         await wait(500);
         for (const frame of allFramesFn()) {
             try {
@@ -2789,6 +3430,40 @@ async function paso6_guardar(page, allFramesFn, logs, hasMoreDocs = false) {
     }
 
     if (!dialogHandled) {
+        // Verificar si al pulsar Guardar salió alguna casilla en rojo o alerta de validación en el formulario
+        let redAfterSave = [];
+        for (const frame of allFramesFn()) {
+            try {
+                const errs = await frame.evaluate(() => {
+                    const found = [];
+                    const inputs = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([disabled]):not([readonly]), select:not([disabled])'));
+                    for (const el of inputs) {
+                        const r = el.getBoundingClientRect();
+                        if (r.width === 0 || r.height === 0) continue;
+                        const cls = ((el.className || '') + ' ' + (el.parentElement?.className || '')).toLowerCase();
+                        const ariaInv = (el.getAttribute('aria-invalid') || '').toLowerCase() === 'true';
+                        const cs = window.getComputedStyle(el);
+                        const bColor = (cs.borderColor || cs.outlineColor || '').toLowerCase();
+                        const isRed = bColor.includes('255, 0, 0') || bColor.includes('211, 47, 47') || bColor.includes('220, 53, 69') || bColor.includes('198, 40, 40') || bColor.includes('244, 67, 54');
+                        if (ariaInv || isRed || cls.includes('invalid') || cls.includes('error')) {
+                            found.push(`${el.title || el.name || el.id || 'Campo'}="${el.value || ''}"`);
+                        }
+                    }
+                    return found;
+                });
+                if (errs && errs.length > 0) redAfterSave.push(...errs);
+            } catch {}
+        }
+        if (redAfterSave.length > 0) {
+            logs.push(`[PASO 6] 🚨 [CASILLA EN ROJO AL GUARDAR] No se pudo guardar porque OnBase marcó casilla(s) en rojo: ${redAfterSave.join(', ')}`);
+            return false;
+        }
+        // Si el formulario sigue abierto con "Documento Electronico (0)", el guardado NO ocurrió
+        const adjuntosDespues = await contarAdjuntosOnBase(allFramesFn);
+        if (adjuntosDespues === 0) {
+            logs.push('[PASO 6][ERROR] ❌ Tras Guardar el formulario sigue abierto con "Documento Electronico (0)": el documento NO se guardó en OnBase.');
+            return false;
+        }
         logs.push('[PASO 6][WARN] Diálogo post-guardado no detectado. Continuando...');
     }
 
@@ -2848,8 +3523,8 @@ async function paso7_logout(page, allFramesFn, logs) {
                     const userElements = Array.from(document.querySelectorAll('a, div, span, button, [class*="user" i]'));
                     const userMenu = userElements.find(el => {
                         const t = (el.innerText || el.textContent || '').trim().toLowerCase();
-                        // Buscar el menú del usuario
-                        const isUserMenu = t.includes('jorge') || t.includes('cimi') || t.includes('regional') || el.id?.toLowerCase().includes('user') || el.className?.toLowerCase().includes('user') || el.className?.toLowerCase().includes('profile');
+                        // Buscar el menú del usuario (soporta 68-9224, 68-681040, Tatiana, Hernandez, Luepita, Nancy, CIMI, etc.)
+                        const isUserMenu = t.includes('68-9224') || t.includes('68-681040') || t.includes('68-1080') || t.includes('tatiana') || t.includes('villamizar') || t.includes('hernandez') || t.includes('luepita') || t.includes('jorge') || t.includes('nancy') || t.includes('relaciones') || t.includes('cimi') || t.includes('regional') || el.id?.toLowerCase().includes('user') || el.className?.toLowerCase().includes('user') || el.className?.toLowerCase().includes('profile');
                         return isUserMenu && el.offsetParent !== null && el.getBoundingClientRect().width > 0;
                     });
                     if (userMenu) {
@@ -2898,7 +3573,7 @@ const https = require('https');
 let nodemailer = null;
 try { nodemailer = require('nodemailer'); } catch {}
 
-const BOT_KEYS = ['9224', '9224.4', '9224.2', 'VERIFICADOR'];
+const BOT_KEYS = ['9224', '9224.4', '9224.2', '681040', 'VERIFICADOR'];
 
 // Directorio seguro para perfiles y caché temporal de Chromium/Puppeteer:
 // En el servidor Linux usa /mnt/almacen/.puppeteer_tmp (173 GB libres) en vez de /tmp en / (8.4 GB total)
@@ -2923,7 +3598,11 @@ function buildPuppeteerLaunchOptions(profileDir = null) {
             ...process.env,
             TMPDIR: baseTmp,
             TMP: baseTmp,
-            TEMP: baseTmp
+            TEMP: baseTmp,
+            // Usamos es_ES / es-ES (interfaz 100% en español con formato consistente dd/MM/yyyy H:mm:ss en cliente y servidor):
+            // En OnBase 25.1 la cultura es-CO / es-419 presenta un bug interno donde el cliente JS exige MM/dd/yyyy y el servidor ASP.NET exige dd/MM/yyyy.
+            LANG: 'es_ES.UTF-8',
+            LANGUAGE: 'es_ES:es'
         },
         args: [
             '--no-sandbox',
@@ -2936,6 +3615,7 @@ function buildPuppeteerLaunchOptions(profileDir = null) {
             '--disk-cache-size=33554432',
             '--media-cache-size=8388608',
             '--js-flags=--max-old-space-size=384',
+            '--lang=es-ES',
             '--window-size=1366,900'
         ]
     };
@@ -2974,19 +3654,26 @@ async function safeForceCloseBrowser(browserInstance, profileDir = null) {
     }
 }
 
-// Inicializar columnas de verificación OnBase en PostgreSQL de forma segura
+// Inicializar columnas de verificación OnBase + Índice Electrónico (MD5) en PostgreSQL de forma segura
 (async () => {
     try {
         await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_verified INTEGER DEFAULT 0`);
-        await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_verify_stage VARCHAR(50) DEFAULT NULL`);
+        await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_verify_stage TEXT DEFAULT NULL`);
+        await pool.query(`ALTER TABLE documents ALTER COLUMN onbase_verify_stage TYPE TEXT`).catch(() => {});
         await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_verified_at TIMESTAMP DEFAULT NULL`);
         await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_found_count INTEGER DEFAULT NULL`);
+        await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_md5 TEXT DEFAULT NULL`);
+        await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size BIGINT DEFAULT NULL`);
+        await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_doc_id TEXT DEFAULT NULL`);
+        await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_orden INTEGER DEFAULT NULL`);
+        await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS onbase_incorporated_at TEXT DEFAULT NULL`);
+        await pool.query(`CREATE INDEX IF NOT EXISTS idx_documents_file_md5 ON documents(file_md5)`).catch(() => {});
         await pool.query(`
             CREATE TABLE IF NOT EXISTS onbase_verification_logs (
                 id SERIAL PRIMARY KEY,
                 expediente_id INTEGER,
                 expediente_code VARCHAR(120),
-                stage VARCHAR(40),
+                stage VARCHAR(80),
                 expected_count INTEGER DEFAULT 0,
                 found_count INTEGER DEFAULT 0,
                 status VARCHAR(40),
@@ -2995,10 +3682,80 @@ async function safeForceCloseBrowser(browserInstance, profileDir = null) {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         `);
+        await pool.query(`ALTER TABLE onbase_verification_logs ALTER COLUMN stage TYPE VARCHAR(80)`).catch(() => {});
     } catch (e) {
         console.warn('[VERIFICADOR-DB] Aviso preparando columnas de verificación:', e.message);
     }
 })();
+
+// Resolutor físico y calculador de huella MD5 en mayúsculas (idéntico al Valor Huella del Índice Electrónico de OnBase)
+function resolvePhysicalDocPathForMd5(docPath, filename) {
+    if (!docPath && !filename) return null;
+    if (docPath && fs.existsSync(docPath)) return docPath;
+    const norm = String(docPath || '').replace(/\\/g, '/');
+    if (norm && fs.existsSync(norm)) return norm;
+
+    if (norm) {
+        const variations = [
+            norm.replace('/mnt/almacen/689224/', '/mnt/almacen/9224/'),
+            norm.replace('/689224/', '/9224/'),
+            norm.replace('/689224/', '/68/9224/'),
+            norm.replace('/mnt/almacen/', '/mnt/almacen/9224/')
+        ];
+        for (const v of variations) {
+            if (fs.existsSync(v)) return v;
+        }
+    }
+
+    const baseName = filename || path.basename(norm);
+    const parts = norm.split('/').filter(Boolean);
+    const folderRad = parts.length >= 2 ? parts[parts.length - 2] : null;
+    if (folderRad && baseName) {
+        const candidates = [
+            `/mnt/almacen/9224/68922427/${folderRad}/${baseName}`,
+            `/mnt/almacen/9224/68922437/${folderRad}/${baseName}`,
+            `/mnt/almacen/9224/${folderRad}/${baseName}`,
+            `/mnt/almacen/${folderRad}/${baseName}`
+        ];
+        for (const cp of candidates) {
+            if (fs.existsSync(cp)) return cp;
+        }
+    }
+    if (baseName) {
+        const up = path.join(__dirname, '..', 'uploads', baseName);
+        if (fs.existsSync(up)) return up;
+    }
+    return null;
+}
+
+async function computeOrGetLocalDocMd5(doc) {
+    if (!doc) return { md5: null, size: null, resolvedPath: null };
+    const existingMd5 = doc.file_md5 ? String(doc.file_md5).trim().toUpperCase() : null;
+    const existingSize = doc.file_size ? Number(doc.file_size) : null;
+    if (existingMd5 && existingMd5.length === 32 && existingSize > 0) {
+        return { md5: existingMd5, size: existingSize, resolvedPath: doc.path || doc.storage_path || null };
+    }
+    const physPath = resolvePhysicalDocPathForMd5(doc.path || doc.storage_path, doc.filename);
+    if (!physPath) {
+        return { md5: existingMd5, size: existingSize, resolvedPath: null };
+    }
+    try {
+        const buf = fs.readFileSync(physPath);
+        const md5 = crypto.createHash('md5').update(buf).digest('hex').toUpperCase();
+        const size = buf.length;
+        doc.file_md5 = md5;
+        doc.file_size = size;
+        if (doc.id) {
+            await pool.query(
+                `UPDATE documents SET file_md5 = $1, file_size = COALESCE(file_size, $2) WHERE id = $3`,
+                [md5, size, doc.id]
+            ).catch(() => {});
+        }
+        return { md5, size, resolvedPath: physPath };
+    } catch {
+        return { md5: existingMd5, size: existingSize, resolvedPath: physPath };
+    }
+}
 
 function createBotSession(botKey, label, shortName, defaultUser) {
     return {
@@ -3027,6 +3784,8 @@ function createBotSession(botKey, label, shortName, defaultUser) {
         currentDocId: null,
         currentDocName: '',
         currentExpedienteCode: '',
+        ownerOrgId: null,
+        ownerDepKey: null,
         browser: null,
         page: null
     };
@@ -3036,6 +3795,7 @@ const botSessions = {
     '9224': createBotSession('9224', 'Bot 1 · Subdirección de Centro (9224)', 'Subdirección (9224)', 'TVILLAMIZARJ'),
     '9224.4': createBotSession('9224.4', 'Bot 2 · Formación Profesional (9224.4)', 'Formación (9224.4)', 'EDHERNANDEZM'),
     '9224.2': createBotSession('9224.2', 'Bot 3 · Administración Educativa (9224.2)', 'Adm. Educativa (9224.2)', 'luepitar'),
+    '681040': createBotSession('681040', 'Bot 5 · Relaciones Corporativas (681040)', 'Rel. Corporativas (681040)', 'Sin configurar'),
     'VERIFICADOR': createBotSession('VERIFICADOR', 'Bot 4 · Verificador OnBase (SGDEA Expediente)', 'Verificador OnBase', 'AUDITOR-SGDEA')
 };
 
@@ -3065,12 +3825,17 @@ let alertSettings = {
 // Cargar configuración persistida desde system_settings si existe y limpiar falsos negativos previos
 (async () => {
     try {
-        // Limpiar banderas de falso negativo (-1) dejadas por el verificador automático anterior
-        await pool.query(`UPDATE documents SET onbase_verified = 0, onbase_verify_stage = NULL WHERE onbase_verified = -1`).catch(() => {});
+        // Limpiar únicamente banderas heredadas que no provengan del Índice Electrónico oficial
+        await pool.query(`UPDATE documents SET onbase_verified = 0, onbase_verify_stage = NULL WHERE onbase_verified = -1 AND (onbase_verify_stage IS NULL OR onbase_verify_stage NOT LIKE '%Índice Electrónico%')`).catch(() => {});
         const res = await pool.query(`SELECT value FROM system_settings WHERE key = 'onbase_alert_settings' LIMIT 1`);
         if (res.rows && res.rows[0]?.value) {
             const parsed = JSON.parse(res.rows[0].value);
             alertSettings = { ...alertSettings, ...parsed, autoVerifyEvery5Min: false };
+        }
+        const relOrgRes = await pool.query(`SELECT onbase_user FROM organization_structure WHERE section_code = '681040' OR center_code = '681040' OR id = 9 LIMIT 1`);
+        const relUser = String(relOrgRes.rows?.[0]?.onbase_user || '').trim();
+        if (relUser && botSessions['681040']) {
+            botSessions['681040'].onbaseUser = relUser;
         }
     } catch {}
 })();
@@ -3191,6 +3956,7 @@ function resolveBotKey(input) {
     if (!input) return '9224';
     const s = String(input).trim().toLowerCase();
     if (s === 'verificador' || s.includes('verificador') || s.includes('auditor')) return 'VERIFICADOR';
+    if (s === '681040' || s.includes('681040') || s.includes('68.1080') || s.includes('relaciones') || s.includes('corporativas')) return '681040';
     if (s === '9224.4' || s.includes('9224.4') || s.includes('edhernandez') || s.includes('formacion')) return '9224.4';
     if (s === '9224.2' || s.includes('9224.2') || s.includes('luepitar') || s.includes('administracion')) return '9224.2';
     if (s === '9224' || s.includes('9224') || s.includes('tvillamizar') || s.includes('jrrozo') || s.includes('subdireccion')) return '9224';
@@ -3255,21 +4021,104 @@ function buildBotsStatusMap() {
             currentDocId: s.currentDocId,
             currentDocName: s.currentDocName,
             currentExpedienteCode: s.currentExpedienteCode,
+            ownerOrgId: s.ownerOrgId || null,
+            ownerDepKey: s.ownerDepKey || null,
             stepStuckSeconds: stuckSecs,
             unlockCount: s.unlockCount || 0,
             startTime: s.startTime,
             hasFrame: !!(s.liveBuffer || s.liveFrame || s.screenshot),
-            liveVerification: s.liveVerification || null,
-            recentVerifications: Array.isArray(s.recentVerifications) ? s.recentVerifications.slice(0, 15) : []
+            liveVerification: null,
+            recentVerifications: []
         };
     }
     return out;
 }
 
 // ─────────────────────────────────────────────────────────────────
-// MOTOR DE CONSULTA EN ONBASE: CONSULTAS PERSONALIZADAS -> SGDEA EXPEDIENTE (PASOS 1 AL 7 EN TIEMPO REAL)
+// MOTOR DE AUDITORÍA OFICIAL EN ONBASE: CONSULTAS PERSONALIZADAS -> SGDEA EXPEDIENTE -> CLIC EN "SGDEA - Indice Electronico" -> TABLA 14 COLUMNAS (MD5)
 // ─────────────────────────────────────────────────────────────────
-async function ejecutarConsultaPersonalizadaSGDEAExpediente(page, browser, expedienteCode, expectedDocs, logs, mirrorToVerifier = true) {
+async function dismissOnBaseModalOverlays(page) {
+    try {
+        for (const fr of page.frames()) {
+            if ((fr.url() || '').toLowerCase().includes('lockgrid')) {
+                await fr.evaluate(() => {
+                    const btns = Array.from(document.querySelectorAll('button, input[type="button"], a'));
+                    const closeBtn = btns.find(b => {
+                        const t = (b.innerText || b.value || '').trim().toLowerCase();
+                        return t.includes('cerrar') || t.includes('close') || t.includes('cancel') || t.includes('ok') || t.includes('aceptar');
+                    });
+                    if (closeBtn) closeBtn.click();
+                }).catch(() => {});
+            }
+        }
+        await page.evaluate(() => {
+            document.querySelectorAll('.ui-dialog-titlebar-close, button[title*="Cerrar" i], button[title*="Close" i], .modal .close, .js-dialogClose').forEach(b => b.click());
+            document.querySelectorAll('div[role="dialog"], .ui-dialog, .modal-backdrop, .ui-widget-overlay').forEach(d => {
+                const txt = (d.innerText || '').toLowerCase();
+                if (txt.includes('bloqueado') || txt.includes('lock') || d.querySelector('iframe[src*="LockGrid" i]')) {
+                    const cb = d.querySelector('button, .close, [class*="close" i]');
+                    if (cb) cb.click();
+                    d.style.display = 'none';
+                }
+            });
+            // Si el menú waffle principal quedó desplegado encima del panel izquierdo, cerrarlo
+            const navMenu = document.querySelector('nav.js-navMenu, nav.navMenu');
+            const navBtn = document.querySelector('.js-navMenuButton, .navMenuButton');
+            if (navMenu && !navMenu.classList.contains('isClosed') && navBtn) {
+                navBtn.click();
+            }
+        }).catch(() => {});
+    } catch {}
+}
+
+function parseHtmlIndiceElectronicoTable(htmlString) {
+    if (!htmlString || typeof htmlString !== 'string') return [];
+    if (!htmlString.includes('DetalleFact') && !htmlString.includes('Valor Huella')) return [];
+    const rows = [];
+    const trRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+    let trMatch;
+    while ((trMatch = trRegex.exec(htmlString)) !== null) {
+        const cells = [];
+        const tdRegex = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
+        let tdMatch;
+        while ((tdMatch = tdRegex.exec(trMatch[1])) !== null) {
+            const cleanCell = tdMatch[1]
+                .replace(/<[^>]+>/g, ' ')
+                .replace(/&nbsp;/gi, ' ')
+                .replace(/&amp;/gi, '&')
+                .replace(/&lt;/gi, '<')
+                .replace(/&gt;/gi, '>')
+                .replace(/&quot;/gi, '"')
+                .replace(/\s+/g, ' ')
+                .trim();
+            cells.push(cleanCell);
+        }
+        if (cells.length >= 10) {
+            const firstCol = String(cells[0] || '').trim();
+            if (firstCol.toUpperCase() === 'ID' || !/^\d+$/.test(firstCol)) continue;
+            rows.push({
+                id: firstCol,
+                nombreDocumento: cells[1] || '',
+                tipologia: cells[2] || '',
+                fechaCreacion: cells[3] || '',
+                fechaIncorporacion: cells[4] || '',
+                valorHuella: String(cells[5] || '').trim().toUpperCase(),
+                funcionResumen: cells[6] || 'MD5',
+                carpeta: cells[7] || '0',
+                orden: parseInt(cells[8] || '0', 10) || null,
+                paginaInicio: parseInt(cells[9] || '0', 10) || null,
+                paginaFin: parseInt(cells[10] || '0', 10) || null,
+                formato: cells[11] || 'PDF',
+                tamano: parseInt(cells[12] || '0', 10) || null,
+                origen: cells[13] || ''
+            });
+        }
+    }
+    return rows;
+}
+
+async function ejecutarConsultaPersonalizadaSGDEAExpediente(page, browser, expedienteCode, expectedDocs, logs, mirrorToVerifier = true, options = {}) {
+    const autoRequeueMissing = options.autoRequeueMissing !== undefined ? !!options.autoRequeueMissing : false;
     const vSession = botSessions['VERIFICADOR'];
     const addLog = (msg) => {
         logs.push(msg);
@@ -3281,10 +4130,16 @@ async function ejecutarConsultaPersonalizadaSGDEAExpediente(page, browser, exped
     const cleanExpCode = String(expedienteCode || '').trim();
     if (!cleanExpCode) {
         addLog('[VERIFICADOR][WARN] Código de expediente vacío, omitiendo consulta.');
-        return { success: false, foundCount: 0, foundRows: [], verifiedDocs: [], missingDocs: [] };
+        return { success: false, foundCount: 0, indiceRowsCount: 0, foundRows: [], indiceRows: [], verifiedDocs: [], missingDocs: [], requeuedCount: 0, md5MatchedCount: 0 };
     }
 
-    // Inicializar estado de verificación en tiempo real documento por documento
+    await page.setExtraHTTPHeaders({ 'Accept-Language': 'es-CO,es;q=0.9' }).catch(() => {});
+
+    // Pre-calcular huellas MD5 locales de todos los documentos esperados de este expediente
+    for (const d of (expectedDocs || [])) {
+        await computeOrGetLocalDocMd5(d);
+    }
+
     const liveDocs = (expectedDocs || []).map((d, idx) => {
         const catalogAlias = findCatalogOnBaseTypology(d.typology_name) || d.onbase_name || stripTypologyDecorators(d.typology_name || '');
         return {
@@ -3293,9 +4148,12 @@ async function ejecutarConsultaPersonalizadaSGDEAExpediente(page, browser, exped
             filename: d.filename || `Documento #${d.id}`,
             typology_name: d.typology_name || 'Sin Tipología',
             onbase_name: catalogAlias,
+            file_md5: d.file_md5 || null,
+            file_size: d.file_size || null,
+            onbase_doc_id: d.onbase_doc_id || null,
             dbStatus: d.status || 'Pendiente',
-            verifyState: 'verificando', // 'verificando' | 'cargado' | 'no_cargado'
-            matchedRow: 'Consultando carpeta en OnBase...',
+            verifyState: 'verificando',
+            matchedRow: 'Consultando SGDEA - Índice Electrónico en OnBase...',
             updatedAt: new Date().toISOString()
         };
     });
@@ -3305,13 +4163,17 @@ async function ejecutarConsultaPersonalizadaSGDEAExpediente(page, browser, exped
             expedienteId: expectedDocs?.[0]?.expediente_id || null,
             expedienteCode: cleanExpCode,
             status: 'VERIFICANDO',
-            step: `Iniciando verificación de carpeta "${cleanExpCode}" en OnBase...`,
+            step: `Iniciando verificación por Índice Electrónico de "${cleanExpCode}"...`,
             startedAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
             foundInOnBaseCount: 0,
+            indiceElectronicoCount: 0,
+            md5MatchedCount: 0,
             verifiedCount: 0,
             missingCount: 0,
+            requeuedCount: 0,
             onbaseRows: [],
+            indiceRows: [],
             documents: liveDocs
         };
     }
@@ -3334,609 +4196,874 @@ async function ejecutarConsultaPersonalizadaSGDEAExpediente(page, browser, exped
         } catch {}
     };
 
-    addLog(`
-🔎 [VERIFICADOR ONBASE] Iniciando verificación en tiempo real de Carpeta/Expediente "${cleanExpCode}" (${expectedDocs.length} documento(s) esperados)...`);
+    const diagT0 = Date.now();
+    addLog(`\n🔎 [VERIFICADOR ÍNDICE ELECTRÓNICO] Auditando Expediente "${cleanExpCode}" (${expectedDocs.length} doc(s) locales con huella MD5)...`);
 
     await checkAndClearLocks(browser, logs).catch(() => {});
+    await dismissOnBaseModalOverlays(page);
 
-    // ── PASO 2 y 3: DAR EN EL CUADRO DE PUNTOS (⋮⋮⋮) Y SELECCIONAR "CONSULTAS PERSONALIZADAS" (CustomQuery.aspx) ──
-    await updateLiveStep(`Paso 2-3: Abriendo Cuadro de Puntos (⋮⋮⋮) -> Consultas personalizadas (${cleanExpCode})`);
-    addLog(`[VERIFICADOR][PASO 2-3] Abriendo menú Cuadro de Puntos (⋮⋮⋮) -> "Consultas personalizadas"...`);
-
-    let customQueryFrame = page.frames().find(fr => fr.url().toLowerCase().includes('customquery.aspx'));
-
-    for (let attempt = 0; attempt < 6 && !customQueryFrame; attempt++) {
+    // Capturador en memoria de respuestas JSON (CustomQuerySelectList DataSource) y HTML (MarkupLanguageHandler Índice Electrónico)
+    let capturedHitlistRows = [];
+    let capturedIndiceHtml = '';
+    const responseListener = async (resp) => {
         try {
-            // Verificar en el frame principal (NavPanel.aspx)
-            const navAction = await page.evaluate((att) => {
-                const navBtn = document.querySelector('.js-navMenuButton, .navMenuButton, a.navMenu, #navMenu, [title*="Menú principal" i], [aria-label*="Menú principal" i]');
-                const navMenu = document.querySelector('nav.js-navMenu, nav.navMenu');
-                const cqItem = document.querySelector('li#customquery, [data-path*="CustomQuery.aspx" i], li[data-name*="Consultas personalizadas" i]');
-
-                // Si a partir del intento 2 aún no cargó CustomQuery.aspx en el iframe, redirigir #NavPanelIFrame conservando OBToken
-                if (att >= 2) {
-                    const navIframe = document.querySelector('#NavPanelIFrame, iframe.main_iframe-sideOne');
-                    if (navIframe && navIframe.src && !navIframe.src.toLowerCase().includes('customquery.aspx')) {
-                        const tokenMatch = navIframe.src.match(/[?&]OBToken=([^&]+)/i);
-                        const baseUrl = navIframe.src.split('/Onbase/')[0] + '/Onbase/CustomQuery.aspx';
-                        navIframe.src = tokenMatch ? `${baseUrl}?OBToken=${tokenMatch[1]}` : baseUrl;
-                        return 'FORCED_IFRAME_CUSTOMQUERY';
-                    }
+            const rUrl = resp.url() || '';
+            if (rUrl.startsWith('data:') || rUrl.includes('.css') || rUrl.includes('.png') || rUrl.includes('WebResource.axd')) return;
+            const ct = (resp.headers()['content-type'] || '').toLowerCase();
+            if (rUrl.toLowerCase().includes('markuplanguagehandler.ashx')) {
+                const txt = await resp.text().catch(() => '');
+                if (txt && (txt.includes('DetalleFact') || txt.includes('Valor Huella'))) {
+                    capturedIndiceHtml = txt;
                 }
-
-                // Si el menú principal está cerrado (isClosed), abrirlo primero con clic en el botón de 9 puntos
-                if (navMenu && navMenu.classList.contains('isClosed') && navBtn) {
-                    navBtn.click();
-                    return 'OPENED_WAFFLE_MENU';
+            } else if (ct.includes('json') || rUrl.toLowerCase().includes('customquery') || rUrl.toLowerCase().includes('documentselect')) {
+                const txt = await resp.text().catch(() => '');
+                if (txt && txt.includes('"DataSource"') && txt.includes('"rows"')) {
+                    try {
+                        const parsed = JSON.parse(txt);
+                        if (Array.isArray(parsed?.DataSource?.rows)) {
+                            capturedHitlistRows = parsed.DataSource.rows;
+                        }
+                    } catch {}
                 }
-
-                if (cqItem) {
-                    cqItem.click();
-                    cqItem.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-                    cqItem.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-                    cqItem.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-                    return 'CLICKED_CUSTOMQUERY_ITEM';
-                }
-
-                if (navBtn) {
-                    navBtn.click();
-                    return 'CLICKED_NAVBTN_FALLBACK';
-                }
-                return null;
-            }, attempt).catch(() => null);
-
-            if (navAction === 'OPENED_WAFFLE_MENU') {
-                addLog(`[VERIFICADOR][PASO 2] ✅ Menú Cuadro de Puntos (⋮⋮⋮) desplegado.`);
-                await wait(550);
-                await page.evaluate(() => {
-                    const cqItem = document.querySelector('li#customquery, [data-path*="CustomQuery.aspx" i], li[data-name*="Consultas personalizadas" i]');
-                    if (cqItem) {
-                        cqItem.click();
-                        cqItem.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-                        cqItem.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-                        cqItem.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-                    }
-                }).catch(() => {});
-                addLog(`[VERIFICADOR][PASO 3] ✅ Clic en "Consultas personalizadas" ejecutado.`);
-            } else if (navAction === 'CLICKED_CUSTOMQUERY_ITEM' || navAction === 'FORCED_IFRAME_CUSTOMQUERY') {
-                addLog(`[VERIFICADOR][PASO 3] ✅ Cargando panel "Consultas personalizadas" (${navAction})...`);
             }
         } catch {}
-
-        // Esperar hasta 2 segundos a que aparezca el frame CustomQuery.aspx
-        for (let w = 0; w < 5; w++) {
-            await wait(400);
-            customQueryFrame = page.frames().find(fr => fr.url().toLowerCase().includes('customquery.aspx'));
-            if (customQueryFrame) break;
-        }
-    }
-
-    if (customQueryFrame) {
-        addLog(`[VERIFICADOR][PASO 2-3] ✅ Panel "Consultas personalizadas" activo (${customQueryFrame.url().split('?')[0]}).`);
-    } else {
-        addLog(`[VERIFICADOR][WARN] No se detectó URL CustomQuery.aspx explícita; buscando en todos los frames activos...`);
-    }
-    await updateLiveStep(`Paso 4-5: Seleccionando "SGDEA Expediente" (${cleanExpCode})`);
-
-    // ── PASO 4 y 5: BUSCADOR DAR "sgdea" Y SELECCIONAR "SGDEA Expediente" ──
-    addLog(`[VERIFICADOR][PASO 4-5] Filtrando "sgdea" en Tipos de consulta y seleccionando "SGDEA Expediente"...`);
-
-    let sgdeaExpedienteSelected = false;
-    const candidateFramesForQuery = () => {
-        const cq = page.frames().find(fr => fr.url().toLowerCase().includes('customquery.aspx'));
-        return cq ? [cq, ...page.frames().filter(f => f !== cq)] : page.frames();
     };
+    page.on('response', responseListener);
 
-    for (let attempt = 0; attempt < 10 && !sgdeaExpedienteSelected; attempt++) {
-        for (const fr of candidateFramesForQuery()) {
+    try {
+        // ── PASO 2 y 3: ABRIR "CONSULTAS PERSONALIZADAS" (CustomQuery.aspx) ──
+        await updateLiveStep(`Paso 2-3: Abriendo Consultas personalizadas (${cleanExpCode})`);
+        let customQueryFrame = page.frames().find(fr => fr.url().toLowerCase().includes('customquery.aspx'));
+
+        for (let attempt = 0; attempt < 6 && !customQueryFrame; attempt++) {
             try {
-                const step45Res = await fr.evaluate(() => {
-                    // Buscar en la lista de Tipos de consulta (li.CSListBlock_listOption o similar)
-                    const allItems = Array.from(document.querySelectorAll('li.CSListBlock_listOption, li.js-listOption, li, a, div[role="option"], [role="listitem"]'));
-                    const sgdeaExpItem = allItems.find(el => {
-                        const rawTxt = (el.innerText || el.textContent || '').replace(/✓/g, '').trim().toLowerCase();
-                        const r = el.getBoundingClientRect();
-                        return (rawTxt === 'sgdea expediente' || rawTxt === 'sgdea - expediente') && r.height > 0 && r.height < 65;
-                    });
-
-                    // Si aún no aparece "SGDEA Expediente", escribir "sgdea" en el buscador de Tipos de consulta
-                    if (!sgdeaExpItem) {
-                        const filterInp = document.querySelector('input.js-filterInput, input[type="search"], .CSListBlock input[type="text"], input[type="text"]');
-                        if (filterInp && !filterInp.readOnly && !filterInp.disabled) {
-                            filterInp.focus();
-                            filterInp.value = 'sgdea';
-                            filterInp.dispatchEvent(new Event('input', { bubbles: true }));
-                            filterInp.dispatchEvent(new Event('change', { bubbles: true }));
-                            filterInp.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
-                            return { status: 'TYPED_SGDEA_FILTER' };
-                        }
-                        return null;
+                const navAction = await page.evaluate((att) => {
+                    const cqItem = document.querySelector('li#customquery, [data-path*="CustomQuery.aspx" i], li[data-name*="Consultas personalizadas" i], li[data-name*="Custom Queries" i]');
+                    if (cqItem && att < 2) {
+                        cqItem.click();
+                        return 'CLICKED_CQ_ITEM';
                     }
-
-                    sgdeaExpItem.scrollIntoView({ block: 'nearest' });
-                    const r = sgdeaExpItem.getBoundingClientRect();
-                    const isAlreadyActive = sgdeaExpItem.classList.contains('selected') ||
-                                            sgdeaExpItem.classList.contains('active') ||
-                                            sgdeaExpItem.getAttribute('aria-selected') === 'true' ||
-                                            (sgdeaExpItem.innerText || '').includes('✓');
-
-                    sgdeaExpItem.click();
-                    sgdeaExpItem.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-                    sgdeaExpItem.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-                    sgdeaExpItem.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-
-                    return {
-                        status: 'SELECTED_SGDEA_EXPEDIENTE',
-                        alreadyActive: isAlreadyActive,
-                        text: (sgdeaExpItem.innerText || '').trim(),
-                        x: r.left + r.width / 2,
-                        y: r.top + r.height / 2
-                    };
-                });
-
-                if (step45Res?.status === 'TYPED_SGDEA_FILTER') {
-                    addLog(`[VERIFICADOR][PASO 4] ✅ Filtro "sgdea" aplicado en Tipos de consulta.`);
-                    await wait(450);
-                } else if (step45Res?.status === 'SELECTED_SGDEA_EXPEDIENTE') {
-                    // También hacer clic físico con Puppeteer mouse usando el offset del iframe para activar eventos nativos de OnBase
-                    if (!step45Res.alreadyActive && step45Res.x > 0 && step45Res.y > 0) {
+                    const navIframe = document.querySelector('#NavPanelIFrame, iframe[name="NavPanelIFrame"], iframe.main_iframe-sideOne');
+                    if (navIframe && navIframe.src && !navIframe.src.toLowerCase().includes('customquery.aspx')) {
                         try {
-                            const fEl = await fr.frameElement();
-                            const fBox = fEl ? await fEl.boundingBox() : { x: 0, y: 0 };
-                            if (fBox) {
-                                await page.mouse.click(fBox.x + step45Res.x, fBox.y + step45Res.y);
-                            }
+                            const u = new URL(navIframe.src);
+                            const token = u.searchParams.get('OBToken');
+                            const prefix = u.pathname.substring(0, u.pathname.lastIndexOf('/') + 1);
+                            navIframe.src = `${u.origin}${prefix}CustomQuery.aspx${token ? `?OBToken=${token}` : ''}`;
+                            return 'REDIRECTED_APPNET_CUSTOMQUERY';
                         } catch {}
                     }
-                    addLog(`[VERIFICADOR][PASO 5] ✅ Consulta seleccionada: "${step45Res.text}".`);
-                    sgdeaExpedienteSelected = true;
-                    await wait(900);
-                    break;
+                    const navBtn = document.querySelector('.js-navMenuButton, .navMenuButton');
+                    if (navBtn) { navBtn.click(); return 'OPENED_MENU'; }
+                    return null;
+                }, attempt).catch(() => null);
+
+                if (navAction === 'OPENED_MENU') {
+                    await wait(450);
+                    await page.evaluate(() => {
+                        const cqItem = document.querySelector('li#customquery, [data-path*="CustomQuery.aspx" i]');
+                        if (cqItem) cqItem.click();
+                    }).catch(() => {});
                 }
             } catch {}
-        }
-        if (!sgdeaExpedienteSelected) await wait(450);
-    }
 
-    // ── PASO 6: CAMPO "SGDEA - Expediente", COLOCAR EL NÚMERO DE EXPEDIENTE Y DAR "Buscar" ──
-    await updateLiveStep(`Paso 6: Digitando "${cleanExpCode}" en SGDEA - Expediente y buscando...`);
-    addLog(`[VERIFICADOR][PASO 6] Escribiendo "${cleanExpCode}" en campo "SGDEA - Expediente" y presionando "Buscar"...`);
-
-    let targetFrame = null;
-    let expKeywordInput = null;
-
-    for (let attempt = 0; attempt < 12 && !expKeywordInput; attempt++) {
-        for (const fr of candidateFramesForQuery()) {
-            try {
-                const handle = await fr.evaluateHandle(() => {
-                    // 1. Buscar label/celda que diga "SGDEA - Expediente" (sin restricción de r.top que fallaba dentro de iframes)
-                    const labels = Array.from(document.querySelectorAll('label, span, div, td, th'));
-                    const expLabel = labels.find(el => {
-                        const t = (el.innerText || el.textContent || '').trim().toLowerCase();
-                        return t === 'sgdea - expediente' || t === 'sgdea-expediente' || (t.startsWith('sgdea - expediente') && t.length < 30);
-                    });
-
-                    if (expLabel) {
-                        let container = expLabel.parentElement;
-                        for (let i = 0; i < 5 && container; i++) {
-                            const inp = container.querySelector('input:not([type="hidden"]):not([disabled]):not([readonly])');
-                            if (inp && inp.getBoundingClientRect().width > 30) return inp;
-                            container = container.parentElement;
-                        }
-                    }
-
-                    // 2. Fallback: tomar los inputs visibles del panel de Palabras clave (excluyendo el buscador superior de Tipos de consulta)
-                    const allVisibleInputs = Array.from(document.querySelectorAll('input[type="text"], input:not([type])')).filter(inp => {
-                        if (inp.readOnly || inp.disabled) return false;
-                        const r = inp.getBoundingClientRect();
-                        if (r.width < 45 || r.height < 10) return false;
-                        const cls = (inp.className || '').toLowerCase();
-                        const val = (inp.value || '').trim().toLowerCase();
-                        if (cls.includes('filter') || val === 'sgdea') return false;
-                        return true;
-                    });
-
-                    return allVisibleInputs[0] || null;
-                });
-
-                const el = handle.asElement();
-                if (el) {
-                    expKeywordInput = el;
-                    targetFrame = fr;
-                    break;
-                }
-            } catch {}
-        }
-        if (!expKeywordInput) await wait(450);
-    }
-
-    if (expKeywordInput && targetFrame) {
-        try {
-            // Limpiar todos los inputs de Palabras clave (excepto el filtro 'sgdea') para no arrastrar valores anteriores
-            await targetFrame.evaluate(() => {
-                const kwInputs = Array.from(document.querySelectorAll('input[type="text"], input:not([type])')).filter(inp => {
-                    if (inp.readOnly || inp.disabled) return false;
-                    const cls = (inp.className || '').toLowerCase();
-                    const val = (inp.value || '').trim().toLowerCase();
-                    return !cls.includes('filter') && val !== 'sgdea' && inp.getBoundingClientRect().width > 45;
-                });
-                const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-                kwInputs.forEach(inp => {
-                    if (nativeSetter) nativeSetter.call(inp, '');
-                    else inp.value = '';
-                    inp.dispatchEvent(new Event('input', { bubbles: true }));
-                    inp.dispatchEvent(new Event('change', { bubbles: true }));
-                });
-            }).catch(() => {});
-
-            await expKeywordInput.click({ clickCount: 3 }).catch(() => {});
-            await wait(80);
-            await page.keyboard.down('Control').catch(() => {});
-            await page.keyboard.press('KeyA').catch(() => {});
-            await page.keyboard.up('Control').catch(() => {});
-            await page.keyboard.press('Backspace').catch(() => {});
-            await wait(80);
-
-            for (const ch of cleanExpCode) {
-                await page.keyboard.type(ch, { delay: 20 });
+            for (let w = 0; w < 5; w++) {
+                await wait(400);
+                customQueryFrame = page.frames().find(fr => fr.url().toLowerCase().includes('customquery.aspx'));
+                if (customQueryFrame) break;
             }
-            await wait(250);
-
-            // Asegurar valor exacto con nativeSetter y disparar eventos
-            await targetFrame.evaluate((el, val) => {
-                const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-                if (el.value !== val) {
-                    if (nativeSetter) nativeSetter.call(el, val);
-                    else el.value = val;
-                }
-                el.dispatchEvent(new Event('input', { bubbles: true }));
-                el.dispatchEvent(new Event('change', { bubbles: true }));
-                el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Enter' }));
-            }, expKeywordInput, cleanExpCode).catch(() => {});
-
-            // Cerrar cualquier dropdown flotante de autocompletado con Escape para despejar el botón Buscar
-            await page.keyboard.press('Escape').catch(() => {});
-            await wait(150);
-
-            addLog(`[VERIFICADOR][PASO 6] ✅ Código "${cleanExpCode}" escrito en campo "SGDEA - Expediente".`);
-        } catch (e) {
-            addLog(`[VERIFICADOR][WARN] Error escribiendo en SGDEA - Expediente: ${e.message}`);
         }
-    } else {
-        addLog(`[VERIFICADOR][WARN] No se localizó el campo "SGDEA - Expediente" en el DOM.`);
-    }
 
-    // Hacer clic en el botón "Buscar" (button.js-searchButton)
-    let searchClicked = false;
-    for (const fr of candidateFramesForQuery()) {
-        try {
-            const btnInfo = await fr.evaluate(() => {
-                const searchBtn = document.querySelector('button.js-searchButton, .js-searchButton, button.btn-primary') ||
-                    Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], a, div[role="button"]')).find(b => {
-                        const t = (b.innerText || b.value || b.textContent || b.title || '').trim().toLowerCase();
-                        const r = b.getBoundingClientRect();
-                        return (t === 'buscar' || t === 'search') && r.width > 25 && r.height > 12;
-                    });
-                if (searchBtn) {
-                    searchBtn.scrollIntoView({ block: 'nearest' });
-                    const r = searchBtn.getBoundingClientRect();
-                    searchBtn.click();
-                    searchBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-                    searchBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-                    searchBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-                    return { clicked: true, x: r.left + r.width / 2, y: r.top + r.height / 2 };
-                }
-                return null;
-            });
-            if (btnInfo?.clicked) {
+        await dismissOnBaseModalOverlays(page);
+
+        // ── PASO 4 y 5: FILTRAR "sgdea" Y SELECCIONAR "SGDEA Expediente" ──
+        await updateLiveStep(`Paso 4-5: Seleccionando consulta "SGDEA Expediente" (${cleanExpCode})`);
+        let sgdeaExpedienteSelected = false;
+        const getCqFrames = () => {
+            const cq = page.frames().find(fr => fr.url().toLowerCase().includes('customquery.aspx'));
+            return cq ? [cq] : page.frames();
+        };
+
+        for (let attempt = 0; attempt < 8 && !sgdeaExpedienteSelected; attempt++) {
+            for (const fr of getCqFrames()) {
                 try {
-                    const fEl = await fr.frameElement();
-                    const fBox = fEl ? await fEl.boundingBox() : { x: 0, y: 0 };
-                    if (fBox && btnInfo.x > 0 && btnInfo.y > 0) {
-                        await page.mouse.click(fBox.x + btnInfo.x, fBox.y + btnInfo.y);
+                    const selRes = await fr.evaluate(() => {
+                        const filterInp = document.querySelector('input.js-filterBoxcustomquery, input.js-filterInput, .CSListBlock input[type="text"]');
+                        if (filterInp && !filterInp.readOnly && filterInp.value.toLowerCase() !== 'sgdea') {
+                            filterInp.value = 'sgdea';
+                            filterInp.dispatchEvent(new Event('input', { bubbles: true }));
+                            filterInp.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+                        }
+                        const li = Array.from(document.querySelectorAll('li.js-listOption, li.CSListBlock_listOption, li[role="treeitem"]')).find(el => {
+                            const t = (el.getAttribute('title') || el.innerText || '').replace(/✓/g, '').trim().toLowerCase();
+                            return t === 'sgdea expediente' || t === 'sgdea - expediente';
+                        });
+                        if (!li) return null;
+                        const already = li.classList.contains('isSelected') || li.getAttribute('aria-selected') === 'true';
+                        const hasKwAlready = document.querySelectorAll('#divKeywordPanel input.keywordInput, #keywordPanel input.keywordInput').length > 0;
+                        if (!already || !hasKwAlready) {
+                            const lbl = li.querySelector('label') || li;
+                            lbl.scrollIntoView({ block: 'nearest' });
+                            lbl.click();
+                            li.click();
+                            lbl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                            lbl.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+                            lbl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+                        }
+                        const r = (li.querySelector('label') || li).getBoundingClientRect();
+                        return { selected: true, already: already && hasKwAlready, text: (li.innerText || 'SGDEA Expediente').trim(), x: r.left + r.width / 2, y: r.top + r.height / 2 };
+                    });
+                    if (selRes?.selected) {
+                        if (!selRes.already && selRes.x > 0 && selRes.y > 0) {
+                            try {
+                                await dismissOnBaseModalOverlays(page);
+                                const fEl = await fr.frameElement();
+                                const fBox = fEl ? await fEl.boundingBox() : null;
+                                if (fBox) {
+                                    await page.mouse.click(fBox.x + selRes.x, fBox.y + selRes.y);
+                                }
+                            } catch {}
+                        }
+                        // Esperar hasta 5 segundos a que OnBase inyecte por AJAX los inputs de Palabras clave (#divKeywordPanel input.keywordInput)
+                        for (let kwWait = 0; kwWait < 10; kwWait++) {
+                            const kwCount = await fr.evaluate(() => document.querySelectorAll('#divKeywordPanel input.keywordInput, #keywordPanel input.keywordInput').length).catch(() => 0);
+                            if (kwCount > 0) {
+                                sgdeaExpedienteSelected = true;
+                                break;
+                            }
+                            await wait(450);
+                        }
+                        if (sgdeaExpedienteSelected) break;
                     }
                 } catch {}
-                searchClicked = true;
-                addLog(`[VERIFICADOR][PASO 6] ✅ Clic en botón "Buscar" ejecutado. Esperando tabla de resultados de OnBase...`);
-                break;
             }
-        } catch {}
-    }
+            if (!sgdeaExpedienteSelected) await wait(450);
+        }
 
-    if (!searchClicked) {
-        await page.keyboard.press('Enter').catch(() => {});
-        addLog(`[VERIFICADOR][PASO 6] Tecla Enter enviada para ejecutar la búsqueda.`);
-    }
+        // ── PASO 6: DIGITAR CÓDIGO EN "SGDEA - Expediente" (#divKeywordPanel input.keywordInput) Y PULSAR "Buscar" ──
+        await updateLiveStep(`Paso 6: Buscando expediente "${cleanExpCode}" en SGDEA Expediente...`);
+        await dismissOnBaseModalOverlays(page);
+        capturedHitlistRows = [];
+        capturedIndiceHtml = '';
 
-    // ── PASO 7: LEER RESULTADOS EN EL PANEL DERECHO (DocumentSelectList.aspx / DocumentSelectContainer.aspx / frmViewer) ──
-    await updateLiveStep(`Paso 7: Leyendo documentos cargados en OnBase para ${cleanExpCode}...`);
+        const cqActive = page.frames().find(fr => fr.url().toLowerCase().includes('customquery.aspx'));
+        if (!cqActive) {
+            throw new Error('No se encontró el panel CustomQuery.aspx activo en OnBase.');
+        }
 
-    let foundRows = [];
-    let isNothingToShow = false;
+        const searchTriggered = await cqActive.evaluate((val) => {
+            const panel = document.querySelector('#divKeywordPanel, #keywordPanel') || document;
+            const kwInputs = Array.from(panel.querySelectorAll('input.keywordInput, input[type="text"]:not([readonly]):not([disabled])')).filter(inp => {
+                const cls = (inp.className || '').toLowerCase();
+                return !cls.includes('filter') && !cls.includes('fulltext') && inp.getBoundingClientRect().width > 35;
+            });
+            if (kwInputs.length === 0) return { ok: false, reason: 'NO_KEYWORD_INPUT' };
 
-    // Sondear hasta 4.5s para dar tiempo a que DocumentSelectList.aspx renderice las filas de resultados
-    for (let pollIdx = 0; pollIdx < 7; pollIdx++) {
-        await wait(650);
-        foundRows = [];
-        isNothingToShow = false;
+            const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+            // Limpiar todos los campos de palabras clave primero
+            kwInputs.forEach(inp => {
+                if (nativeSetter) nativeSetter.call(inp, '');
+                else inp.value = '';
+                inp.dispatchEvent(new Event('input', { bubbles: true }));
+                inp.dispatchEvent(new Event('change', { bubbles: true }));
+            });
 
-        for (const fr of page.frames()) {
-            const fUrl = (fr.url() || '').toLowerCase();
-            // No leer como resultados el panel izquierdo de consulta ni el frame de descarga
-            if (fUrl.includes('customquery.aspx') || fUrl.includes('unloadhandler')) continue;
+            // Escribir el código de expediente en el primer keywordInput ("SGDEA - Expediente")
+            const expInp = kwInputs[0];
+            expInp.focus();
+            if (nativeSetter) nativeSetter.call(expInp, val);
+            else expInp.value = val;
+            expInp.dispatchEvent(new Event('input', { bubbles: true }));
+            expInp.dispatchEvent(new Event('change', { bubbles: true }));
+            expInp.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: val.slice(-1) }));
+            expInp.dispatchEvent(new Event('blur', { bubbles: true }));
 
-            try {
-                const isMainNavFrame = fUrl.includes('navpanel.aspx');
-                const resData = await fr.evaluate((expCode, isMainNav) => {
-                    const bodyText = (document.body?.innerText || '');
-                    const lowerBody = bodyText.toLowerCase();
-                    const nothing = lowerBody.includes('nada para mostrar') ||
-                                    lowerBody.includes('nothing to display') ||
-                                    lowerBody.includes('0 documentos') ||
-                                    lowerBody.includes('no se encontraron documentos');
+            const searchBtn = document.querySelector('button.js-searchButton, .js-searchButton') ||
+                Array.from(document.querySelectorAll('button, input[type="submit"], input[type="button"]')).find(b => {
+                    const t = (b.innerText || b.value || '').trim().toLowerCase();
+                    return t === 'buscar' || t === 'search';
+                });
+            if (searchBtn) {
+                searchBtn.focus();
+                searchBtn.click();
+                return { ok: true, typedVal: expInp.value, via: 'BUTTON' };
+            }
+            return { ok: true, typedVal: expInp.value, via: 'INPUT_ONLY' };
+        }, cleanExpCode).catch(e => ({ ok: false, reason: e.message }));
 
-                    // Si estamos en el frame contenedor principal (NavPanel.aspx), solo mirar a la derecha (left > 250).
-                    // PERO si estamos dentro del iframe de resultados (DocumentSelectList.aspx / DocumentSelectContainer.aspx), left empieza en 0!
-                    const minLeft = isMainNav ? 250 : -5;
+        if (!searchTriggered?.ok) {
+            throw new Error(`No fue posible diligenciar el campo SGDEA - Expediente para ${cleanExpCode} (${searchTriggered?.reason || 'desconocido'}).`);
+        } else if (searchTriggered.via === 'INPUT_ONLY') {
+            await page.keyboard.press('Enter').catch(() => {});
+        }
 
-                    const rowSelectors = [
-                        'table tbody tr',
-                        'tr[id*="row" i]',
-                        'tr[class*="row" i]',
-                        'tr[class*=" item" i]',
-                        'tr[class*="doc" i]',
-                        '[role="row"]',
-                        '.ag-center-cols-container .ag-row',
-                        '.ui-grid-row',
-                        '.k-grid-content tr',
-                        'div[class*="result" i] div[class*="row" i]',
-                        'li[class*="result" i]',
-                        'div[class*="document-row" i]',
-                        'div[class*="listRow" i]',
-                        'div[class*="gridRow" i]'
-                    ];
+        // ── PASO 7: ESPERAR LISTA DE RESULTADOS (CustomQuerySelectList.aspx) Y BUSCAR "SGDEA - Indice Electronico" ──
+        let hitlistFrame = null;
+        let isNothingToShow = false;
+        let domHitlistRows = [];
+        const codeUpper = cleanExpCode.toUpperCase();
+        // Validar que las filas de la lista pertenecen al expediente ACTUAL (evita leer la lista/índice del expediente anterior)
+        const jsonRowsBelongToCurrent = (rows) => Array.isArray(rows) && rows.some(r =>
+            `${r.DisplayToken0 || ''} ${r.DocumentName || ''} ${r.AutoName || ''}`.toUpperCase().includes(codeUpper)
+        );
+        const domRowsBelongToCurrent = (texts) => Array.isArray(texts) && texts.some(t => String(t || '').toUpperCase().includes(codeUpper));
+        let staleHitlistDetected = false;
 
-                    const collected = [];
-                    const seenTexts = new Set();
-
-                    for (const sel of rowSelectors) {
-                        const els = Array.from(document.querySelectorAll(sel));
-                        for (const el of els) {
-                            const r = el.getBoundingClientRect();
-                            if (r.left < minLeft || r.height < 12 || r.height > 180 || r.width < 120) continue;
-                            const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-                            if (!txt || txt.length < 5) continue;
-                            const low = txt.toLowerCase();
-                            if (
-                                low.startsWith('nombre documento') ||
-                                low.startsWith('tipo documental') ||
-                                low === 'fecha' ||
-                                low.includes('tipos de consulta') ||
-                                low.includes('palabras clave') ||
-                                low === 'recuperación de documentos' ||
-                                low === 'consultas personalizadas'
-                            ) continue;
-                            if (!seenTexts.has(txt)) {
-                                seenTexts.add(txt);
-                                collected.push(txt);
-                            }
-                        }
-                    }
-
-                    // Fallback: si DocumentSelectList.aspx usa divs/spans/tds o lista plana sin <tr> estándar
-                    if (collected.length === 0 && !nothing && !isMainNav) {
-                        const candidateLines = Array.from(document.querySelectorAll('tr, li, div, a, span')).filter(el => {
-                            const r = el.getBoundingClientRect();
-                            return r.height >= 14 && r.height <= 55 && r.width >= 150 && el.children.length <= 8;
-                        });
-                        for (const el of candidateLines) {
-                            const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
-                            const low = txt.toLowerCase();
-                            if (
-                                txt.length >= 8 &&
-                                !low.includes('nada para mostrar') &&
-                                !low.startsWith('nombre documento') &&
-                                (txt.toUpperCase().includes(expCode.toUpperCase()) || txt.includes('TRD') || /\d{1,2}\/\d{1,2}\/\d{4}/.test(txt))
-                            ) {
-                                if (!seenTexts.has(txt)) {
-                                    seenTexts.add(txt);
-                                    collected.push(txt);
+        for (let poll = 0; poll < 22; poll++) {
+            await wait(550);
+            if (capturedHitlistRows.length > 0 && !jsonRowsBelongToCurrent(capturedHitlistRows)) {
+                staleHitlistDetected = true;
+                capturedHitlistRows = [];
+            }
+            if (capturedHitlistRows.length > 0) {
+                hitlistFrame = page.frames().find(f => {
+                    const u = (f.url() || '').toLowerCase();
+                    return u.includes('customqueryselectlist') || u.includes('documentselectlist');
+                });
+                if (hitlistFrame) break;
+            }
+            for (const fr of page.frames()) {
+                const fUrl = (fr.url() || '').toLowerCase();
+                if (fUrl.includes('customquery.aspx') || fUrl.includes('unload')) continue;
+                if (fUrl.includes('emptyStateText=Nada') || fUrl.includes('emptystatetext=')) {
+                    isNothingToShow = true;
+                }
+                if (fUrl.includes('customqueryselectlist') || fUrl.includes('documentselectlist')) {
+                    hitlistFrame = fr;
+                    const check = await fr.evaluate(() => {
+                        const txt = (document.body?.innerText || '').toLowerCase();
+                        const empty = txt.includes('no hay elementos para mostrar') || txt.includes('no items to display') || txt.includes('nada para mostrar');
+                        let dsRows = [];
+                        try {
+                            if (window.DocumentSelect && typeof window.DocumentSelect.count === 'function' && window.DocumentSelect.count() > 0) {
+                                // Leer todas las filas cargadas en el igGrid
+                                const gridEl = document.querySelector('#primaryHitlist_grid');
+                                if (gridEl && window.$OB && $OB(gridEl).data && $OB(gridEl).data('igGrid')) {
+                                    dsRows = $OB(gridEl).data('igGrid').dataSource.data() || [];
                                 }
                             }
+                        } catch {}
+                        const trTexts = Array.from(document.querySelectorAll('#primaryHitlist_grid tbody tr, table tbody tr')).map(r => (r.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+                        return { empty, dsRows, trTexts };
+                    }).catch(() => null);
+                    if (check) {
+                        if (check.dsRows?.length > 0 && capturedHitlistRows.length === 0) {
+                            if (jsonRowsBelongToCurrent(check.dsRows)) {
+                                capturedHitlistRows = check.dsRows;
+                            } else {
+                                staleHitlistDetected = true;
+                            }
+                        }
+                        if (check.trTexts?.length > 0) {
+                            if (domRowsBelongToCurrent(check.trTexts)) {
+                                domHitlistRows = check.trTexts;
+                            } else {
+                                staleHitlistDetected = true;
+                                domHitlistRows = [];
+                            }
+                        }
+                        if (check.empty && capturedHitlistRows.length === 0 && domHitlistRows.length === 0) {
+                            isNothingToShow = true;
                         }
                     }
+                }
+            }
+            if ((capturedHitlistRows.length > 0 || domHitlistRows.length > 0) && hitlistFrame) break;
+            if (isNothingToShow && poll >= 5) break;
+        }
 
-                    return { nothing, rows: collected };
-                }, cleanExpCode, isMainNavFrame);
+        // Si solo se vio la lista del expediente anterior, la lectura NO es confiable: no se debe cambiar ningún estado
+        const hitlistConfirmedForCurrent = capturedHitlistRows.length > 0 || domHitlistRows.length > 0;
+        let readUnreliableReason = '';
+        if (!hitlistConfirmedForCurrent && staleHitlistDetected) {
+            isNothingToShow = false;
+            readUnreliableReason = `La lista de resultados de OnBase seguía mostrando otro expediente (no se confirmó "${cleanExpCode}")`;
+            addLog(`[VERIFICADOR][LECTURA NO CONFIABLE] ⚠️ ${readUnreliableReason}. No se cambiará ningún estado.`);
+        }
 
-                if (resData) {
-                    if (resData.rows && resData.rows.length > 0) {
-                        foundRows.push(...resData.rows);
+        // Construir lista estructurada de filas del panel superior (excluyendo la fila del propio Índice Electrónico para el conteo documental)
+        const structuredUpperRows = capturedHitlistRows.length > 0
+            ? capturedHitlistRows.map(r => ({
+                docId: r.DocumentID ? String(r.DocumentID) : null,
+                docType: String(r.DocumentTypeName || '').trim(),
+                docName: String(r.DocumentName || r.AutoName || '').trim(),
+                expCode: String(r.DisplayToken0 || '').trim(),
+                rawText: `${r.DocumentTypeName || ''} ${r.AutoName || r.DocumentName || ''} ${r.DisplayToken0 || ''}`.trim()
+            }))
+            : domHitlistRows.map(txt => ({
+                docId: null,
+                docType: txt.toLowerCase().includes('indice electronico') ? 'SGDEA - Indice Electronico' : txt,
+                docName: txt,
+                expCode: cleanExpCode,
+                rawText: txt
+            }));
+
+        const hasIndiceRowInUpper = structuredUpperRows.some(r => r.docType.toLowerCase().includes('indice electronico') || r.rawText.toLowerCase().includes('indice electronico'));
+        const upperDocRowsOnly = structuredUpperRows.filter(r => !r.docType.toLowerCase().includes('indice electronico') && !r.rawText.toLowerCase().includes('sgdea - indice electronico'));
+        // La fila del Índice debe ser la del expediente actual ("SGDEA - Indice Electronico - <código>")
+        const indiceUpperRow = structuredUpperRows.find(r => r.docType.toLowerCase().includes('indice electronico') || r.rawText.toLowerCase().includes('indice electronico'));
+        if (indiceUpperRow && !`${indiceUpperRow.docName} ${indiceUpperRow.rawText} ${indiceUpperRow.expCode}`.toUpperCase().includes(codeUpper)) {
+            readUnreliableReason = readUnreliableReason || `El Índice Electrónico listado no corresponde a "${cleanExpCode}"`;
+            addLog(`[VERIFICADOR][LECTURA NO CONFIABLE] ⚠️ ${readUnreliableReason}.`);
+        }
+
+        // ── PASO 8 (IMAGEN 2 DEL DIRECTOR): CLIC EN "SGDEA - Indice Electronico" Y EXTRACCIÓN DE LA TABLA DE 14 COLUMNAS (MD5) ──
+        let indiceRows = [];
+        const upperDocIdSet = new Set(upperDocRowsOnly.map(r => String(r.docId || '').trim()).filter(Boolean));
+        if (hasIndiceRowInUpper && hitlistFrame) {
+            await updateLiveStep(`Paso 7: Abriendo "SGDEA - Indice Electronico" de ${cleanExpCode} y leyendo huellas MD5...`);
+            addLog(`[VERIFICADOR][PASO 7] 📄 Abriendo "SGDEA - Indice Electronico" de "${cleanExpCode}" para extraer tabla oficial de 14 columnas...`);
+            capturedIndiceHtml = '';
+
+            // Capturar firma actual del iframe del visor antes de hacer doble clic para evitar leer un expediente anterior cacheado en el DOM
+            let prevDomSig = '';
+            for (const vf of page.frames()) {
+                const vUrl = (vf.url() || '').toLowerCase();
+                if (!vUrl.includes('markuplanguagehandler') && !vUrl.includes('viewdocument')) continue;
+                const sig = await vf.evaluate(() => {
+                    const tbl = document.querySelector('table#DetalleFact, table.simpleBorder, table');
+                    if (!tbl || !tbl.rows || tbl.rows.length < 2) return '';
+                    const ids = Array.from(tbl.rows).slice(1, 5).map(r => (r.cells?.[0]?.innerText || '').trim()).filter(Boolean);
+                    return `${tbl.rows.length}:${ids.join(',')}`;
+                }).catch(() => '');
+                if (sig) { prevDomSig = sig; break; }
+            }
+
+            const openInfo = await hitlistFrame.evaluate(() => {
+                try {
+                    if (window.OBStorage && OBStorage.Keys?.Viewer?.SameWindowNavigation) {
+                        const sameWin = OBStorage.getItem(OBStorage.Keys.Viewer.SameWindowNavigation);
+                        if (!sameWin && window.DocumentSelect && typeof DocumentSelect.ToggleOpenInNewWindow === 'function') {
+                            DocumentSelect.ToggleOpenInNewWindow();
+                        }
                     }
-                    if (resData.nothing && foundRows.length === 0) {
-                        isNothingToShow = true;
+                    if (window.DocumentSelect && typeof DocumentSelect.SelectFirstItemByMatchObject === 'function') {
+                        DocumentSelect.SelectFirstItemByMatchObject({ DocumentTypeName: 'SGDEA - Indice Electronico' }, true);
+                    }
+                } catch {}
+
+                // Buscar la celda TD exacta de "SGDEA - Indice Electronico" para hacer doble clic real en el visor
+                const tds = Array.from(document.querySelectorAll('td')).filter(td => {
+                    const t = (td.innerText || '').trim().toLowerCase();
+                    const r = td.getBoundingClientRect();
+                    return t.includes('indice electronico') && r.width > 40 && r.height >= 14;
+                });
+                if (tds.length === 0) return null;
+                const td = tds[0];
+                td.scrollIntoView({ block: 'center' });
+                const r = td.getBoundingClientRect();
+                return { x: Math.max(20, Math.min(r.left + 80, 240)), y: r.top + r.height / 2 };
+            }).catch(() => null);
+
+            if (openInfo) {
+                try {
+                    const fEl = await hitlistFrame.frameElement();
+                    const fBox = fEl ? await fEl.boundingBox() : null;
+                    if (fBox) {
+                        await page.mouse.click(fBox.x + openInfo.x, fBox.y + openInfo.y, { clickCount: 2, delay: 55 });
+                    }
+                } catch {}
+            }
+
+            const matchesUpperContext = (rows, sig = null) => {
+                if (!Array.isArray(rows) || rows.length === 0) return false;
+                if (upperDocIdSet.size > 0) return rows.some(ir => upperDocIdSet.has(String(ir.id || '').trim()));
+                // Sin IDs de referencia: la respuesta de red se limpia antes del doble clic (siempre es nueva);
+                // en el DOM solo se acepta si la tabla cambió respecto al índice que ya estaba en pantalla.
+                if (sig === null) return true;
+                return !prevDomSig || sig !== prevDomSig;
+            };
+
+            // Sondear hasta ~12s la carga del iframe MarkupLanguageHandler.ashx con <table id="DetalleFact">
+            for (let vPoll = 0; vPoll < 22; vPoll++) {
+                await wait(550);
+                if (capturedIndiceHtml) {
+                    const parsedFromNet = parseHtmlIndiceElectronicoTable(capturedIndiceHtml);
+                    if (parsedFromNet.length > 0 && matchesUpperContext(parsedFromNet)) {
+                        indiceRows = parsedFromNet;
+                        break;
                     }
                 }
-            } catch {}
-        }
-
-        foundRows = [...new Set(foundRows)];
-        if (foundRows.length > 0 || (isNothingToShow && pollIdx >= 2)) {
-            break;
-        }
-    }
-
-    await updateLiveStep(`Paso 7: Comparando ${expectedDocs.length} documento(s) de "${cleanExpCode}" contra ${foundRows.length} en OnBase...`);
-
-    const foundCount = foundRows.length;
-    if (vSession && vSession.liveVerification) {
-        vSession.liveVerification.foundInOnBaseCount = foundCount;
-        vSession.liveVerification.onbaseRows = foundRows.slice(0, 30);
-    }
-
-    // ── CRUCE EN TIEMPO REAL DOCUMENTO POR DOCUMENTO CONTRA LOS RESULTADOS DE ONBASE ──
-    const normalizeStr = (s) => String(s || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toUpperCase()
-        .replace(/[^A-Z0-9\s]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-    const STOPWORDS = new Set([
-        'DE', 'DEL', 'LA', 'EL', 'LOS', 'LAS', 'EN', 'PARA', 'POR', 'CON', 'SIN', 'SOBRE',
-        'PROCESO', 'VIGENTE', 'ESPECIAL', 'REGULACION', 'SALVO', 'FORMATO', 'DOCUMENTO', 'TRD'
-    ]);
-
-    const normalizedFoundRows = foundRows.map((raw, idx) => ({
-        index: idx,
-        raw,
-        norm: normalizeStr(raw),
-        used: false
-    }));
-
-    const missingDocs = [];
-    const verifiedDocs = [];
-
-    for (let i = 0; i < expectedDocs.length; i++) {
-        const doc = expectedDocs[i];
-        const liveDocItem = liveDocs[i];
-
-        const catalogAlias = findCatalogOnBaseTypology(doc.typology_name) || doc.onbase_name || '';
-        const cleanTyp = stripTypologyDecorators(doc.typology_name || '');
-        const aliasNorm = normalizeStr(catalogAlias);
-        const typNorm = normalizeStr(cleanTyp);
-        const fileBaseNorm = normalizeStr(String(doc.filename || '').replace(/\.pdf$/i, '').replace(/^\d+[\s._-]*/, ''));
-        const joinedNorm = normalizeStr(doc.joinedName || '');
-
-        const aliasTokens = aliasNorm.split(' ').filter(w => w.length >= 3 && !STOPWORDS.has(w));
-        const typTokens = typNorm.split(' ').filter(w => w.length >= 3 && !STOPWORDS.has(w));
-
-        let bestMatch = null;
-        let bestScore = 0;
-
-        for (const rowObj of normalizedFoundRows) {
-            let score = 0;
-            const rNorm = rowObj.norm;
-
-            if (aliasNorm.length >= 3 && rNorm.includes(aliasNorm)) {
-                score += 120;
-            }
-            if (typNorm.length >= 4 && rNorm.includes(typNorm)) {
-                score += 110;
-            }
-            if (aliasTokens.length > 0) {
-                const hits = aliasTokens.filter(t => rNorm.includes(t)).length;
-                if (hits === aliasTokens.length) score += 95;
-                else if (hits / aliasTokens.length >= 0.5) score += 65 * (hits / aliasTokens.length);
-            }
-            if (typTokens.length > 0) {
-                const hits = typTokens.filter(t => rNorm.includes(t)).length;
-                if (hits === typTokens.length) score += 90;
-                else if (hits >= 2 || (hits / typTokens.length >= 0.5)) score += 60 * (hits / typTokens.length);
-            }
-            if (fileBaseNorm.length >= 5 && rNorm.includes(fileBaseNorm.substring(0, Math.min(22, fileBaseNorm.length)))) {
-                score += 50;
-            }
-            if (joinedNorm.length >= 6 && rNorm.includes(joinedNorm.substring(0, Math.min(22, joinedNorm.length)))) {
-                score += 35;
-            }
-            // Preferir filas aún no asignadas a otro documento
-            if (score > 0 && !rowObj.used) {
-                score += 15;
+                for (const vf of page.frames()) {
+                    const vUrl = (vf.url() || '').toLowerCase();
+                    if (!vUrl.includes('markuplanguagehandler') && !vUrl.includes('viewdocument')) continue;
+                    const domRes = await vf.evaluate(() => {
+                        const tbl = document.querySelector('table#DetalleFact, table.simpleBorder, table');
+                        if (!tbl || !tbl.rows || tbl.rows.length < 2) return null;
+                        const headerTxt = (tbl.rows[0]?.innerText || '').toLowerCase();
+                        if (!headerTxt.includes('huella') && !headerTxt.includes('tipolog')) return null;
+                        const out = [];
+                        for (let rIdx = 1; rIdx < tbl.rows.length; rIdx++) {
+                            const cells = Array.from(tbl.rows[rIdx].cells || []).map(c => (c.innerText || '').replace(/\s+/g, ' ').trim());
+                            if (cells.length >= 10 && /^\d+$/.test(cells[0])) {
+                                out.push({
+                                    id: cells[0],
+                                    nombreDocumento: cells[1] || '',
+                                    tipologia: cells[2] || '',
+                                    fechaCreacion: cells[3] || '',
+                                    fechaIncorporacion: cells[4] || '',
+                                    valorHuella: String(cells[5] || '').trim().toUpperCase(),
+                                    funcionResumen: cells[6] || 'MD5',
+                                    carpeta: cells[7] || '0',
+                                    orden: parseInt(cells[8] || '0', 10) || null,
+                                    paginaInicio: parseInt(cells[9] || '0', 10) || null,
+                                    paginaFin: parseInt(cells[10] || '0', 10) || null,
+                                    formato: cells[11] || 'PDF',
+                                    tamano: parseInt(cells[12] || '0', 10) || null,
+                                    origen: cells[13] || ''
+                                });
+                            }
+                        }
+                        const sig = `${tbl.rows.length}:${out.slice(0, 4).map(x => x.id).join(',')}`;
+                        return { sig, out };
+                    }).catch(() => null);
+                    if (domRes && Array.isArray(domRes.out) && domRes.out.length > 0) {
+                        if (matchesUpperContext(domRes.out, domRes.sig)) {
+                            indiceRows = domRes.out;
+                            break;
+                        }
+                    }
+                }
+                if (indiceRows.length > 0) break;
             }
 
-            if (score > bestScore) {
-                bestScore = score;
-                bestMatch = rowObj;
+            if (indiceRows.length > 0) {
+                addLog(`[VERIFICADOR][ÍNDICE ELECTRÓNICO] ✅ Extraídos ${indiceRows.length} documento(s) oficiales con huella MD5 del Índice Electrónico de "${cleanExpCode}".`);
+                await updateLiveStep(`Paso 8: Conciliando ${expectedDocs.length} doc(s) locales contra ${indiceRows.length} huellas MD5 del Índice Electrónico...`);
+            } else {
+                readUnreliableReason = readUnreliableReason || `El Índice Electrónico de "${cleanExpCode}" no se pudo leer (tabla vacía o de otro expediente)`;
+                addLog(`[VERIFICADOR][LECTURA NO CONFIABLE] ⚠️ ${readUnreliableReason}. No se cambiará ningún estado.`);
             }
-        }
-
-        // Si no hubo match textual directo pero OnBase tiene al menos tantos documentos como los esperados, emparejar fila libre
-        if (!bestMatch && foundCount >= expectedDocs.length && !isNothingToShow) {
-            bestMatch = normalizedFoundRows.find(r => !r.used) || normalizedFoundRows[0] || null;
-        }
-
-        if (bestMatch) {
-            bestMatch.used = true;
-            verifiedDocs.push(doc);
-            if (liveDocItem) {
-                liveDocItem.verifyState = 'cargado';
-                liveDocItem.dbStatus = 'Cargado';
-                liveDocItem.matchedRow = bestMatch.raw;
-                liveDocItem.updatedAt = new Date().toISOString();
-            }
-            // Actualizar inmediatamente este documento en PostgreSQL para que la tabla refleje en tiempo real que SÍ está cargado
-            if (doc.id) {
-                await pool.query(
-                    `UPDATE documents
-                     SET status = 'Cargado',
-                         load_date = COALESCE(load_date, CURRENT_TIMESTAMP),
-                         onbase_verified = 2,
-                         onbase_verify_stage = 'Verificado en OnBase ✅',
-                         onbase_verified_at = CURRENT_TIMESTAMP,
-                         onbase_found_count = $1
-                     WHERE id = $2`,
-                    [foundCount, doc.id]
-                ).catch(() => {});
-            }
-            addLog(`✅ [TIEMPO REAL · ${cleanExpCode}] (${i + 1}/${expectedDocs.length}) SÍ CARGADO EN AES: "${doc.typology_name || doc.filename}" → Confirmado en OnBase: "${bestMatch.raw.substring(0, 85)}"`);
+        } else if (!isNothingToShow && upperDocRowsOnly.length > 0) {
+            addLog(`[VERIFICADOR][INFO] Expediente "${cleanExpCode}" tiene ${upperDocRowsOnly.length} documento(s) en consulta pero aún sin fila "SGDEA - Indice Electronico" generada.`);
         } else {
-            missingDocs.push(doc);
-            if (liveDocItem) {
-                liveDocItem.verifyState = 'no_cargado';
-                liveDocItem.matchedRow = isNothingToShow
-                    ? 'Carpeta sin documentos en OnBase ("Nada para mostrar")'
-                    : 'No aparece esta tipología en la consulta SGDEA Expediente';
+            isNothingToShow = true;
+            addLog(`[VERIFICADOR][WARN] Expediente "${cleanExpCode}": Nada para mostrar en OnBase (0 documentos).`);
+        }
+
+        // ── DIAGNÓSTICO (solo lectura): volcado de lo que el auditor vio en OnBase para este expediente ──
+        try {
+            const diagDir = '/tmp/verif_diag';
+            if (!fs.existsSync(diagDir)) fs.mkdirSync(diagDir, { recursive: true });
+            const safeCode = cleanExpCode.replace(/[^A-Za-z0-9_-]/g, '_');
+            const htmlTrCount = (capturedIndiceHtml.match(/<tr[\s>]/gi) || []).length;
+            const indiceUpperRows = structuredUpperRows.filter(r => r.docType.toLowerCase().includes('indice electronico') || r.rawText.toLowerCase().includes('indice electronico'));
+            fs.writeFileSync(`${diagDir}/${safeCode}.json`, JSON.stringify({
+                expediente: cleanExpCode,
+                at: new Date().toISOString(),
+                elapsedMs: Date.now() - diagT0,
+                expectedLocalDocs: expectedDocs.length,
+                hitlistJsonRows: capturedHitlistRows.length,
+                hitlistDomRows: domHitlistRows.length,
+                upperDocRowsOnly: upperDocRowsOnly.length,
+                indiceDocsInUpperList: indiceUpperRows.map(r => ({ docId: r.docId, docName: r.docName })),
+                isNothingToShow,
+                indiceRowsParsed: indiceRows.length,
+                capturedIndiceHtmlLength: capturedIndiceHtml.length,
+                capturedIndiceHtmlTrCount: htmlTrCount,
+                htmlHasPagingHints: /p[aá]gina|siguiente|next page|pager/i.test(capturedIndiceHtml),
+                firstIndiceIds: indiceRows.slice(0, 5).map(r => r.id),
+                lastIndiceIds: indiceRows.slice(-5).map(r => r.id),
+                upperDocIdsSample: upperDocRowsOnly.slice(0, 5).map(r => r.docId)
+            }, null, 2));
+            if (capturedIndiceHtml) fs.writeFileSync(`${diagDir}/${safeCode}.html`, capturedIndiceHtml);
+        } catch (diagErr) {
+            addLog(`[VERIFICADOR][DIAG] No se pudo guardar diagnóstico: ${diagErr.message}`);
+        }
+
+        // ── PASO 9: CONCILIACIÓN 1 A 1 (NIVEL 1: HUELLA MD5 EXACTA | NIVEL 2: TIPOLOGÍA + TAMAÑO) ──
+        const normalizeStr = (s) => String(s || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toUpperCase()
+            .replace(/[^A-Z0-9\s]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        const STOPWORDS = new Set([
+            'DE', 'DEL', 'LA', 'EL', 'LOS', 'LAS', 'EN', 'PARA', 'POR', 'CON', 'SIN', 'SOBRE',
+            'PROCESO', 'VIGENTE', 'ESPECIAL', 'REGULACION', 'SALVO', 'FORMATO', 'DOCUMENTO', 'TRD'
+        ]);
+
+        const workingIndice = indiceRows.map((r, idx) => ({
+            ...r,
+            _idx: idx,
+            _normTyp: normalizeStr(r.tipologia),
+            _normName: normalizeStr(r.nombreDocumento),
+            used: false
+        }));
+
+        const workingUpper = upperDocRowsOnly.map((r, idx) => ({
+            ...r,
+            _idx: idx,
+            _normTyp: normalizeStr(r.docType),
+            _normName: normalizeStr(r.docName || r.rawText),
+            used: false
+        }));
+
+        const totalDocsInOnBase = workingIndice.length > 0 ? workingIndice.length : workingUpper.length;
+        const displayOnbaseRows = workingIndice.length > 0
+            ? workingIndice.map(r => `[ID:${r.id}] [Orden:${r.orden || '-'}] ${r.tipologia} | MD5:${r.valorHuella} | ${r.tamano || 0}B | Folios:${r.paginaInicio}-${r.paginaFin}`)
+            : workingUpper.map(r => `[ID:${r.docId || '-'}] ${r.docType} — ${r.docName}`);
+
+        if (vSession && vSession.liveVerification) {
+            vSession.liveVerification.foundInOnBaseCount = totalDocsInOnBase;
+            vSession.liveVerification.indiceElectronicoCount = workingIndice.length;
+            vSession.liveVerification.onbaseRows = displayOnbaseRows.slice(0, 60);
+            vSession.liveVerification.indiceRows = workingIndice.slice(0, 100);
+        }
+
+        // PASADA 1: Match Criptográfico Exacto por MD5 (Valor Huella === file_md5)
+        const docMatchMap = new Map(); // index in expectedDocs -> { mode: 'MD5' | 'TIPOLOGIA' | 'CONSULTA_SUPERIOR', row }
+        let md5MatchedCount = 0;
+
+        if (workingIndice.length > 0) {
+            for (let i = 0; i < expectedDocs.length; i++) {
+                const doc = expectedDocs[i];
+                const localMd5 = doc.file_md5 ? String(doc.file_md5).trim().toUpperCase() : '';
+                if (!localMd5 || localMd5.length !== 32) continue;
+                const exactIndice = workingIndice.find(ir => !ir.used && ir.valorHuella === localMd5);
+                if (exactIndice) {
+                    exactIndice.used = true;
+                    md5MatchedCount += 1;
+                    docMatchMap.set(i, {
+                        mode: 'MD5',
+                        onbaseDocId: exactIndice.id,
+                        orden: exactIndice.orden,
+                        fechaIncorporacion: exactIndice.fechaIncorporacion,
+                        valorHuella: exactIndice.valorHuella,
+                        summary: `Índice Electrónico ID ${exactIndice.id} · Orden #${exactIndice.orden || '-'} · MD5 ${exactIndice.valorHuella} (100% Exacto)`
+                    });
+                }
+            }
+        }
+
+        // PASADA 2: Match estricto por Tipología Documental (+ Tamaño en bytes) para los que no cruzaron por MD5
+        for (let i = 0; i < expectedDocs.length; i++) {
+            if (docMatchMap.has(i)) continue;
+            const doc = expectedDocs[i];
+            const catalogAlias = findCatalogOnBaseTypology(doc.typology_name) || doc.onbase_name || '';
+            const cleanTyp = stripTypologyDecorators(doc.typology_name || '');
+            const aliasNorm = normalizeStr(catalogAlias);
+            const typNorm = normalizeStr(cleanTyp);
+            const aliasTokens = aliasNorm.split(' ').filter(w => w.length >= 3 && !STOPWORDS.has(w));
+            const typTokens = typNorm.split(' ').filter(w => w.length >= 3 && !STOPWORDS.has(w));
+
+            const fnameNums = (String(doc.filename || '').match(/\d{3,}/g) || []).filter(n => !/^(19|20)\d{2}$/.test(n));
+            const scoreAgainst = (candTypNorm, candNameNorm, candSize) => {
+                let sc = 0;
+                if (aliasNorm.length >= 3 && (candTypNorm === aliasNorm || candTypNorm.includes(aliasNorm) || (aliasNorm.includes(candTypNorm) && candTypNorm.length >= 6))) {
+                    sc += 120;
+                } else if (typNorm.length >= 4 && (candTypNorm === typNorm || candTypNorm.includes(typNorm) || (typNorm.includes(candTypNorm) && candTypNorm.length >= 6))) {
+                    sc += 110;
+                } else {
+                    if (aliasTokens.length > 0) {
+                        const hits = aliasTokens.filter(t => candTypNorm.includes(t) || candNameNorm.includes(t)).length;
+                        if (hits === aliasTokens.length) sc += 95;
+                        else if (hits / aliasTokens.length >= 0.65) sc += 75 * (hits / aliasTokens.length);
+                    }
+                    if (sc < 75 && typTokens.length > 0) {
+                        const hits = typTokens.filter(t => candTypNorm.includes(t) || candNameNorm.includes(t)).length;
+                        if (hits === typTokens.length) sc += 90;
+                        else if (hits / typTokens.length >= 0.65) sc += 72 * (hits / typTokens.length);
+                    }
+                }
+                if (sc >= 60 && fnameNums.length > 0 && fnameNums.some(num => candNameNorm.includes(num))) {
+                    sc += 20;
+                }
+                if (sc >= 70 && candSize && doc.file_size && Math.abs(Number(candSize) - Number(doc.file_size)) <= 64) {
+                    sc += 45;
+                }
+                return sc;
+            };
+
+            if (workingIndice.length > 0) {
+                let bestIr = null;
+                let bestSc = 0;
+                for (const ir of workingIndice) {
+                    if (ir.used) continue;
+                    // Si el documento local tiene MD5 válido y la fila del índice tiene OTRO MD5 distinto pero del mismo tamaño exacto? No, si la misma tipología se subió re-generada puede variar MD5, pero exigir score >= 80
+                    const sc = scoreAgainst(ir._normTyp, ir._normName, ir.tamano);
+                    if (sc >= 80 && sc > bestSc) {
+                        bestSc = sc;
+                        bestIr = ir;
+                    }
+                }
+                if (bestIr) {
+                    bestIr.used = true;
+                    docMatchMap.set(i, {
+                        mode: 'TIPOLOGIA_INDICE',
+                        onbaseDocId: bestIr.id,
+                        orden: bestIr.orden,
+                        fechaIncorporacion: bestIr.fechaIncorporacion,
+                        valorHuella: bestIr.valorHuella,
+                        summary: `Índice Electrónico ID ${bestIr.id} · Tipología "${bestIr.tipologia}" (Huella OnBase: ${bestIr.valorHuella})`
+                    });
+                }
+            } else if (workingUpper.length > 0) {
+                let bestUr = null;
+                let bestSc = 0;
+                for (const ur of workingUpper) {
+                    if (ur.used) continue;
+                    const sc = scoreAgainst(ur._normTyp, ur._normName, null);
+                    if (sc >= 80 && sc > bestSc) {
+                        bestSc = sc;
+                        bestUr = ur;
+                    }
+                }
+                if (bestUr) {
+                    bestUr.used = true;
+                    docMatchMap.set(i, {
+                        mode: 'CONSULTA_SUPERIOR',
+                        onbaseDocId: bestUr.docId,
+                        orden: null,
+                        fechaIncorporacion: null,
+                        valorHuella: null,
+                        summary: `Consulta SGDEA ID ${bestUr.docId || '-'} · "${bestUr.docType}" (Sin Índice Electrónico aún)`
+                    });
+                }
+            }
+        }
+
+        // PASADA 3: Actualizar BD documento por documento y auto-reencolar faltantes si aplica
+        const verifiedDocs = [];
+        const missingDocs = [];
+        let requeuedCount = 0;
+        let pendingNotUploadedCount = 0;
+
+        // REGLA DE SEGURIDAD: si hay documentos ya Cargado y ninguna huella/tipología cruzó, lo más probable es que
+        // se haya leído el índice de otro expediente: no se toca la BD.
+        const cargadoLocalCount = expectedDocs.filter(d => d.status === 'Cargado').length;
+        if (!readUnreliableReason && workingIndice.length > 0 && docMatchMap.size === 0 && cargadoLocalCount > 0) {
+            readUnreliableReason = `Ninguna huella MD5 ni tipología cruzó aunque hay ${cargadoLocalCount} documento(s) Cargado (posible índice de otro expediente)`;
+            addLog(`[VERIFICADOR][LECTURA NO CONFIABLE] ⚠️ ${readUnreliableReason}. No se cambiará ningún estado.`);
+        }
+
+        if (readUnreliableReason) {
+            for (const liveDocItem of liveDocs) {
+                liveDocItem.verifyState = 'lectura_no_confiable';
+                liveDocItem.matchedRow = `Lectura incompleta: reintentar (${readUnreliableReason})`;
                 liveDocItem.updatedAt = new Date().toISOString();
             }
-            if (doc.id) {
-                await pool.query(
-                    `UPDATE documents
-                     SET onbase_verified = -1,
-                         onbase_verify_stage = 'No encontrado en OnBase ❌',
-                         onbase_verified_at = CURRENT_TIMESTAMP,
-                         onbase_found_count = $1
-                     WHERE id = $2`,
-                    [foundCount, doc.id]
-                ).catch(() => {});
+            if (vSession && vSession.liveVerification) {
+                vSession.liveVerification.status = 'LECTURA_NO_CONFIABLE';
+                vSession.liveVerification.step = `Expediente "${cleanExpCode}": lectura incompleta, sin cambios (${readUnreliableReason})`;
+                vSession.liveVerification.updatedAt = new Date().toISOString();
             }
-            addLog(`❌ [TIEMPO REAL · ${cleanExpCode}] (${i + 1}/${expectedDocs.length}) NO CARGADO EN AES: "${doc.typology_name || doc.filename}" → Faltante en OnBase`);
+            return {
+                success: false,
+                readUnreliable: true,
+                readUnreliableReason,
+                foundCount: totalDocsInOnBase,
+                indiceRowsCount: workingIndice.length,
+                md5MatchedCount: 0,
+                requeuedCount: 0,
+                foundRows: displayOnbaseRows.slice(0, 50),
+                indiceRows: workingIndice,
+                verifiedDocs: [],
+                missingDocs: [],
+                isNothingToShow: false
+            };
+        }
+
+        for (let i = 0; i < expectedDocs.length; i++) {
+            const doc = expectedDocs[i];
+            const liveDocItem = liveDocs[i];
+            const matchInfo = docMatchMap.get(i);
+
+            if (matchInfo) {
+                verifiedDocs.push(doc);
+                const stageLabel = matchInfo.mode === 'MD5'
+                    ? 'Confirmado OK por Auditoría (MD5 Índice) ✅'
+                    : (matchInfo.mode === 'TIPOLOGIA_INDICE'
+                        ? 'Confirmado OK por Auditoría (Índice Electrónico) ✅'
+                        : 'Confirmado OK por Auditoría (Consulta SGDEA) ✅');
+
+                if (liveDocItem) {
+                    liveDocItem.verifyState = 'cargado';
+                    liveDocItem.dbStatus = 'Cargado';
+                    liveDocItem.onbase_doc_id = matchInfo.onbaseDocId || null;
+                    liveDocItem.onbase_verify_stage = stageLabel;
+                    liveDocItem.matchedRow = matchInfo.summary;
+                    liveDocItem.updatedAt = new Date().toISOString();
+                }
+
+                if (doc.id) {
+                    await pool.query(
+                        `UPDATE documents
+                         SET status = 'Cargado',
+                             load_date = COALESCE(load_date, CURRENT_TIMESTAMP),
+                             ades_id = COALESCE($1, ades_id),
+                             onbase_doc_id = COALESCE($1, onbase_doc_id),
+                             onbase_orden = COALESCE($2, onbase_orden),
+                             onbase_incorporated_at = COALESCE($3, onbase_incorporated_at),
+                             file_md5 = COALESCE($4, file_md5),
+                             onbase_verified = 2,
+                             onbase_verify_stage = $5,
+                             onbase_verified_at = CURRENT_TIMESTAMP,
+                             onbase_found_count = $6
+                         WHERE id = $7`,
+                        [
+                            matchInfo.onbaseDocId || null,
+                            matchInfo.orden || null,
+                            matchInfo.fechaIncorporacion || null,
+                            doc.file_md5 || matchInfo.valorHuella || null,
+                            stageLabel,
+                            totalDocsInOnBase,
+                            doc.id
+                        ]
+                    ).catch(() => {});
+
+                    const confirmedIso = new Date().toISOString();
+                    await recordAesDocConfirmation({
+                        documentId: doc.id,
+                        batchId: `AUDITORIA-ONBASE-${confirmedIso.slice(0, 10)}`,
+                        botKey: 'VERIFICADOR',
+                        onbaseUser: vSession?.onbaseUser || 'AUDITOR-SGDEA',
+                        operatorName: 'Bot Auditoría OnBase',
+                        startedAt: confirmedIso,
+                        confirmedAt: confirmedIso,
+                        sourceMode: 'BOT_AUDITORIA_OK'
+                    }).catch(() => {});
+                }
+                addLog(`✅ [${cleanExpCode}] (${i + 1}/${expectedDocs.length}) CONFIRMADO OK EN AES: "${doc.filename}" -> ${matchInfo.summary}`);
+            } else {
+                const isManuallyApprovedOk = Number(doc.onbase_verified) === 2 && /Manualmente OK/i.test(String(doc.onbase_verify_stage || ''));
+                if (isManuallyApprovedOk) {
+                    verifiedDocs.push(doc);
+                    if (liveDocItem) {
+                        liveDocItem.verifyState = 'cargado';
+                        liveDocItem.dbStatus = 'Cargado';
+                        liveDocItem.onbase_verify_stage = doc.onbase_verify_stage || 'Verificado Manualmente OK ✅';
+                        liveDocItem.matchedRow = 'Aprobado Manualmente OK ✅ (respetado por Auditor)';
+                        liveDocItem.updatedAt = new Date().toISOString();
+                    }
+                    addLog(`🔒 [${cleanExpCode}] (${i + 1}/${expectedDocs.length}) RESPETADO OK MANUAL: "${doc.filename}" mantiene su aprobación manual sin devolverse a Pendiente.`);
+                } else if (doc.status !== 'Cargado') {
+                    // Documento que todavía está en la cola de cargue (nunca se ha subido): no es un faltante, es un pendiente
+                    pendingNotUploadedCount += 1;
+                    if (liveDocItem) {
+                        liveDocItem.verifyState = 'pendiente_cargue';
+                        liveDocItem.dbStatus = doc.status || 'Pendiente';
+                        liveDocItem.matchedRow = '⏳ Pendiente de cargue: aún no se ha subido a OnBase (en cola del Bot de cargue)';
+                        liveDocItem.updatedAt = new Date().toISOString();
+                    }
+                    if (doc.id && /^Faltante en Índice/i.test(String(doc.onbase_verify_stage || ''))) {
+                        await pool.query(
+                            `UPDATE documents
+                             SET onbase_verified = 0,
+                                 onbase_verify_stage = 'Pendiente de cargue (aún no subido a OnBase) ⏳',
+                                 onbase_verified_at = CURRENT_TIMESTAMP,
+                                 onbase_found_count = $1
+                             WHERE id = $2`,
+                            [totalDocsInOnBase, doc.id]
+                        ).catch(() => {});
+                    }
+                } else {
+                    missingDocs.push(doc);
+                    const wasCargado = doc.status === 'Cargado';
+                    // Solo se devuelve a Pendiente si ya había fallado en una auditoría anterior con lectura completa
+                    const hadPreviousStrike = Number(doc.onbase_verified) === -1 && /Por revisar \(1/i.test(String(doc.onbase_verify_stage || ''));
+                    const shouldResetToPending = autoRequeueMissing && wasCargado && hadPreviousStrike;
+                    const isFirstStrikeOnCargado = wasCargado && !shouldResetToPending;
+                    if (shouldResetToPending) requeuedCount += 1;
+
+                    const missingReason = isNothingToShow
+                        ? 'Expediente vacío en OnBase ("Nada para mostrar")'
+                        : (workingIndice.length > 0
+                            ? `No figura su MD5 (${doc.file_md5 ? doc.file_md5.substring(0, 10) + '...' : 'sin MD5'}) ni tipología en SGDEA - Índice Electrónico`
+                            : 'No aparece en la consulta SGDEA Expediente');
+
+                    if (liveDocItem) {
+                        liveDocItem.verifyState = isFirstStrikeOnCargado ? 'por_revisar' : 'no_cargado';
+                        liveDocItem.dbStatus = shouldResetToPending ? 'Pendiente' : (doc.status || 'Pendiente');
+                        liveDocItem.matchedRow = shouldResetToPending
+                            ? `${missingReason} (2ª auditoría) -> Re-encolado a Pendiente`
+                            : (isFirstStrikeOnCargado ? `${missingReason} -> Por revisar (se confirma en la siguiente auditoría)` : missingReason);
+                        liveDocItem.updatedAt = new Date().toISOString();
+                    }
+
+                    if (doc.id) {
+                        if (shouldResetToPending) {
+                            await pool.query(
+                                `UPDATE documents
+                                 SET status = 'Pendiente',
+                                     load_date = NULL,
+                                     onbase_verified = -1,
+                                     onbase_verify_stage = 'Faltante en Índice Electrónico OnBase (Re-encolado) ⚠️',
+                                     onbase_verified_at = CURRENT_TIMESTAMP,
+                                     onbase_found_count = $1
+                                 WHERE id = $2`,
+                                [totalDocsInOnBase, doc.id]
+                            ).catch(() => {});
+                        } else if (isFirstStrikeOnCargado) {
+                            await pool.query(
+                                `UPDATE documents
+                                 SET onbase_verified = -1,
+                                     onbase_verify_stage = 'Por revisar (1ª vez no encontrado en Índice) 🔎',
+                                     onbase_verified_at = CURRENT_TIMESTAMP,
+                                     onbase_found_count = $1
+                                 WHERE id = $2`,
+                                [totalDocsInOnBase, doc.id]
+                            ).catch(() => {});
+                        } else {
+                            await pool.query(
+                                `UPDATE documents
+                                 SET onbase_verified = -1,
+                                     onbase_verify_stage = 'Faltante en Índice Electrónico OnBase ❌',
+                                     onbase_verified_at = CURRENT_TIMESTAMP,
+                                     onbase_found_count = $1
+                                 WHERE id = $2`,
+                                [totalDocsInOnBase, doc.id]
+                            ).catch(() => {});
+                        }
+                    }
+                    addLog(`❌ [${cleanExpCode}] (${i + 1}/${expectedDocs.length}) FALTANTE EN ÍNDICE ELECTRÓNICO: "${doc.filename}" (${doc.typology_name || 'Sin Tipología'})${shouldResetToPending ? ' -> ↩️ Devuelto a Pendiente para re-cargue' : ''}`);
+                }
+            }
+
+            if (vSession && vSession.liveVerification) {
+                vSession.liveVerification.md5MatchedCount = md5MatchedCount;
+                vSession.liveVerification.verifiedCount = verifiedDocs.length;
+                vSession.liveVerification.missingCount = missingDocs.length;
+                vSession.liveVerification.requeuedCount = requeuedCount;
+                vSession.liveVerification.updatedAt = new Date().toISOString();
+            }
         }
 
         if (vSession && vSession.liveVerification) {
-            vSession.liveVerification.verifiedCount = verifiedDocs.length;
-            vSession.liveVerification.missingCount = missingDocs.length;
+            vSession.liveVerification.status = missingDocs.length === 0 ? (pendingNotUploadedCount > 0 ? 'OK_CON_PENDIENTES_CARGUE' : 'VERIFICADO_OK') : 'INCOMPLETO';
+            vSession.liveVerification.pendingNotUploadedCount = pendingNotUploadedCount;
+            vSession.liveVerification.step = `Expediente "${cleanExpCode}": ${verifiedDocs.length}/${expectedDocs.length} confirmados (${md5MatchedCount} por MD5 exacto, ${missingDocs.length} faltantes, ${pendingNotUploadedCount} pendientes de cargue)`;
             vSession.liveVerification.updatedAt = new Date().toISOString();
-            vSession.processedDocs = verifiedDocs.length;
+
+            if (!Array.isArray(vSession.recentVerifications)) {
+                vSession.recentVerifications = [];
+            }
+            vSession.recentVerifications = [
+                JSON.parse(JSON.stringify(vSession.liveVerification)),
+                ...vSession.recentVerifications.filter(r => r.expedienteCode !== cleanExpCode)
+            ].slice(0, 50);
         }
-        await wait(120);
+
+        addLog(`[VERIFICADOR] 📊 Resumen Índice Electrónico "${cleanExpCode}": En Índice OnBase=${workingIndice.length || totalDocsInOnBase} | ✅ Confirmados=${verifiedDocs.length}/${expectedDocs.length} (MD5 exacto=${md5MatchedCount}) | ❌ Faltantes (Cargado pero no está en OnBase)=${missingDocs.length} | ⏳ Pendientes de cargue (aún no subidos)=${pendingNotUploadedCount}${requeuedCount > 0 ? ` (↩️ ${requeuedCount} re-encolados a Pendiente)` : ''}`);
+
+        return {
+            success: missingDocs.length === 0 && (totalDocsInOnBase > 0 || expectedDocs.length === 0),
+            foundCount: totalDocsInOnBase,
+            indiceRowsCount: workingIndice.length,
+            md5MatchedCount,
+            requeuedCount,
+            pendingNotUploadedCount,
+            foundRows: displayOnbaseRows.slice(0, 50),
+            indiceRows: workingIndice,
+            verifiedDocs,
+            missingDocs,
+            isNothingToShow
+        };
+    } finally {
+        page.off('response', responseListener);
     }
-
-    if (vSession && vSession.liveVerification) {
-        vSession.liveVerification.status = missingDocs.length === 0 ? 'VERIFICADO_OK' : 'INCOMPLETO';
-        vSession.liveVerification.step = `Resultado "${cleanExpCode}": ${verifiedDocs.length}/${expectedDocs.length} cargados en OnBase (${missingDocs.length} faltantes)`;
-        vSession.liveVerification.updatedAt = new Date().toISOString();
-
-        if (!Array.isArray(vSession.recentVerifications)) {
-            vSession.recentVerifications = [];
-        }
-        vSession.recentVerifications = [
-            JSON.parse(JSON.stringify(vSession.liveVerification)),
-            ...vSession.recentVerifications.filter(r => r.expedienteCode !== cleanExpCode)
-        ].slice(0, 20);
-    }
-
-    addLog(`[VERIFICADOR] 📊 Resumen Carpeta "${cleanExpCode}": ${foundCount} registro(s) en OnBase | ✅ Cargados: ${verifiedDocs.length}/${expectedDocs.length} | ❌ No cargados: ${missingDocs.length}`);
-
-    return {
-        success: missingDocs.length === 0 && (foundCount > 0 || expectedDocs.length === 0),
-        foundCount,
-        foundRows: foundRows.slice(0, 30),
-        verifiedDocs,
-        missingDocs,
-        isNothingToShow
-    };
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -3992,7 +5119,7 @@ async function runVerifierRelayCheckpoint({ loaderSession, page, browser, expedi
             verifiedCount: checkResult.verifiedDocs.length,
             missingCount: checkResult.missingDocs.length,
             missingNames: checkResult.missingDocs.map(d => d.filename),
-            status: checkResult.missingDocs.length === 0 ? 'VERIFICADO_OK' : 'INCOMPLETO',
+            status: checkResult.readUnreliable ? 'LECTURA_INCOMPLETA' : (checkResult.missingDocs.length === 0 ? 'VERIFICADO_OK' : 'INCOMPLETO'),
             onbaseUser: loaderSession.onbaseUser
         };
         verificationHistory.unshift(histItem);
@@ -4013,7 +5140,9 @@ async function runVerifierRelayCheckpoint({ loaderSession, page, browser, expedi
             ]
         ).catch(() => {});
 
-        if (checkResult.missingDocs.length === 0) {
+        if (checkResult.readUnreliable) {
+            vSession.logs.push(`[VERIFICADOR] ⏭️ ${expedienteCode}: lectura incompleta del Índice, sin cambios (${checkResult.readUnreliableReason}).`);
+        } else if (checkResult.missingDocs.length === 0) {
             pushSystemAlert({
                 type: 'success',
                 title: `✅ Expediente ${expedienteCode} Verificado (${stageLabel})`,
@@ -4193,43 +5322,51 @@ setInterval(async () => {
     if (!alertSettings.autoVerifyEvery5Min) return;
     alertSettings.nextAutoVerifyAt = new Date(Date.now() + (alertSettings.verifyIntervalMinutes || 5) * 60 * 1000).toISOString();
 
-    const anyLoaderRunning = ['9224', '9224.4', '9224.2'].some(k => botSessions[k].running);
+    const anyLoaderRunning = ['9224', '9224.4', '9224.2', '681040'].some(k => botSessions[k]?.running);
     if (anyLoaderRunning || botSessions['VERIFICADOR'].running) {
         return; // Si hay un cargue activo, el Bot Verificador ya está verificando en modo relevo al 50% y 100%
     }
 
     try {
-        // Buscar si hay expedientes con documentos en estado 'Cargado' que aún no estén '100% Verificado' (onbase_verified < 2)
+        // Buscar expedientes con documentos en estado 'Cargado' que aún no estén '100% Verificados OK' (onbase_verified < 2)
         const pendingVerifyRes = await pool.query(`
-            SELECT DISTINCT e.id as expediente_id, e.expediente_code
-            FROM documents d
-            INNER JOIN expedientes e ON d.expediente_id = e.id
-            WHERE d.status = 'Cargado'
-              AND COALESCE(d.onbase_verified, 0) = 1
-              AND d.load_date::timestamp >= NOW() - INTERVAL '30 minutes'
-              AND e.expediente_code IS NOT NULL
-              AND TRIM(e.expediente_code) != ''
-            LIMIT 3
+            SELECT sub.expediente_code
+            FROM (
+                SELECT TRIM(e.expediente_code) AS expediente_code, MAX(d.load_date) AS last_load
+                FROM documents d
+                INNER JOIN expedientes e ON d.expediente_id = e.id
+                WHERE d.status = 'Cargado'
+                  AND COALESCE(d.onbase_verified, 0) < 2
+                  AND e.expediente_code IS NOT NULL
+                  AND TRIM(e.expediente_code) != ''
+                GROUP BY TRIM(e.expediente_code)
+                ORDER BY MAX(d.load_date) DESC NULLS LAST
+                LIMIT 30
+            ) sub
         `);
         const exps = pendingVerifyRes.rows || [];
         if (exps.length > 0) {
-            const expCodes = exps.map(x => x.expediente_code);
-            console.log(`[AUTO-VERIFY 5M] Iniciando verificación automática programada para ${expCodes.length} expediente(s): ${expCodes.join(', ')}`);
-            await runStandaloneVerifierBot({ expedienteCodes: expCodes, triggerSource: 'Ciclo Automático 5 Minutos' });
+            const expCodes = exps.map(x => x.expediente_code).filter(Boolean);
+            console.log(`[AUTO-VERIFY 5M] Iniciando verificación automática programada para ${expCodes.length} expediente(s): ${expCodes.slice(0, 5).join(', ')}${expCodes.length > 5 ? '...' : ''}`);
+            await runStandaloneVerifierBot({ expedienteCodes: expCodes, autoRequeueMissing: true, triggerSource: 'Ciclo Automático 5 Minutos' });
         }
     } catch (e) {
         console.warn('[AUTO-VERIFY 5M] Error en ciclo automático:', e.message);
     }
 }, 5 * 60 * 1000);
 
-// Ejecución autónoma del Bot 4 Verificador (cuando se invoca por el ciclo de 5 min o por el botón "Verificar Ahora")
-async function runStandaloneVerifierBot({ expedienteCodes = [], url = null, targetUser = null, triggerSource = 'Manual' }) {
+// Ejecución autónoma del Bot 4 Verificador por Índice Electrónico (soporta lotes masivos multi-dependencia sin límite de 5)
+async function runStandaloneVerifierBot({ expedienteCodes = [], url = null, targetUser = null, triggerSource = 'Manual', autoRequeueMissing = true, ownerOrgId = null, ownerDepKey = null }) {
     const vSession = botSessions['VERIFICADOR'];
     if (vSession.running) {
-        return { success: false, message: 'El Bot Verificador ya se encuentra ejecutando una verificación en este momento.' };
+        return { success: false, message: 'El Bot Verificador ya se encuentra ejecutando una auditoría en este momento.' };
     }
 
-    // Obtener URL de OnBase y credenciales desde BD si no se pasaron
+    const uniqueCodes = [...new Set((expedienteCodes || []).map(c => String(c || '').trim()).filter(Boolean))];
+    if (uniqueCodes.length === 0) {
+        return { success: false, message: 'No hay códigos de expediente válidos para verificar.' };
+    }
+
     if (!url) {
         const sRes = await pool.query(`SELECT value FROM system_settings WHERE key = 'ades_url' LIMIT 1`).catch(() => ({ rows: [] }));
         url = sRes.rows?.[0]?.value;
@@ -4242,201 +5379,374 @@ async function runStandaloneVerifierBot({ expedienteCodes = [], url = null, targ
     const orgRows = orgRes.rows || [];
     const orgForm = orgRows.find(o => o.subsection_code === '9224.4') || { onbase_user: 'EDHERNANDEZM', onbase_pass: 'Sena2026**onbase' };
     const orgAdmin = orgRows.find(o => o.subsection_code === '9224.2') || { onbase_user: 'luepitar', onbase_pass: 'Automatizador2026*' };
-    const orgSub = orgRows.find(o => !o.subsection_code || o.subsection_code === '') || { onbase_user: 'TVILLAMIZARJ', onbase_pass: 'Sena2026**onbase' };
+    const orgSub = orgRows.find(o => String(o.section_code || '').trim() === '9224' && (!o.subsection_code || o.subsection_code === '')) || orgRows.find(o => Number(o.id) === 6) || { onbase_user: 'TVILLAMIZARJ', onbase_pass: 'Sena2026**onbase' };
+    const orgRelCorp = orgRows.find(o => String(o.section_code || '').trim() === '681040' || String(o.center_code || '').trim() === '681040' || Number(o.id) === 9) || null;
 
     const getU = (o, fb) => String(o?.onbase_user || o?.onbase_username || fb).trim();
     const getP = (o, fb) => String(o?.onbase_pass || o?.onbase_password || fb).trim();
 
+    const accountCatalog = {
+        '9224': { depKey: '9224', label: 'Subdirección (9224)', user: getU(orgSub, 'TVILLAMIZARJ'), pass: getP(orgSub, 'Sena2026**onbase') },
+        '9224.4': { depKey: '9224.4', label: 'Formación Profesional (9224.4)', user: getU(orgForm, 'EDHERNANDEZM'), pass: getP(orgForm, 'Sena2026**onbase') },
+        '9224.2': { depKey: '9224.2', label: 'Administración Educativa (9224.2)', user: getU(orgAdmin, 'luepitar'), pass: getP(orgAdmin, 'Automatizador2026*') },
+        '681040': { depKey: '681040', label: 'Relaciones Corporativas (681040)', user: getU(orgRelCorp, ''), pass: getP(orgRelCorp, '') }
+    };
+
+    // Clasificar los expedientes por dependencia para iniciar sesión una sola vez por cuenta OnBase
+    const expMetaRes = await pool.query(
+        `SELECT DISTINCT ON (e.expediente_code) e.expediente_code, e.subserie, d.organization_id
+         FROM expedientes e
+         LEFT JOIN documents d ON d.expediente_id = e.id
+         WHERE e.expediente_code = ANY($1::text[])`,
+        [uniqueCodes]
+    ).catch(() => ({ rows: [] }));
+
+    const expDepLookup = new Map();
+    for (const r of (expMetaRes.rows || [])) {
+        const sub = String(r.subserie || '').toUpperCase();
+        let dKey = '9224';
+        if (sub.includes('681040') || sub.includes('68.1080') || Number(r.organization_id) === 9) dKey = '681040';
+        else if (sub.includes('9224.4') || Number(r.organization_id) === 8) dKey = '9224.4';
+        else if (sub.includes('9224.2') || Number(r.organization_id) === 7) dKey = '9224.2';
+        else if (sub.includes('9224-') || Number(r.organization_id) === 6) dKey = '9224';
+        expDepLookup.set(String(r.expediente_code).trim(), dKey);
+    }
+
+    let forcedAccountKey = null;
+    if (ownerDepKey && accountCatalog[ownerDepKey]) {
+        forcedAccountKey = ownerDepKey;
+    } else if (targetUser && targetUser !== 'auto') {
+        const tu = String(targetUser).toLowerCase();
+        if (tu.includes('681040') || tu.includes('68.1080') || tu.includes('relaciones')) forcedAccountKey = '681040';
+        else if (tu.includes('luepitar') || tu === '9224.2') forcedAccountKey = '9224.2';
+        else if (tu.includes('tvillamizar') || tu === '9224') forcedAccountKey = '9224';
+        else if (tu.includes('edhernandez') || tu === '9224.4') forcedAccountKey = '9224.4';
+    }
+
+    const groupedByDep = new Map();
+    for (const code of uniqueCodes) {
+        const dKey = forcedAccountKey || expDepLookup.get(code) || (ownerOrgId === 9 ? '681040' : '9224');
+        if (!groupedByDep.has(dKey)) groupedByDep.set(dKey, []);
+        groupedByDep.get(dKey).push(code);
+    }
+
     let browser = null;
     let page = null;
     vSession.running = true;
+    vSession.ownerOrgId = ownerOrgId ? Number(ownerOrgId) : null;
+    vSession.ownerDepKey = ownerDepKey || null;
     vSession.standby = false;
     vSession.completed = false;
     vSession.error = null;
     vSession.startTime = new Date().toISOString();
-    vSession.totalDocs = expedienteCodes.length;
+    vSession.totalDocs = uniqueCodes.length;
     vSession.processedDocs = 0;
     vSession.logs = [
         `==================================================`,
-        `🔍 [BOT VERIFICADOR INDEPENDIENTE] Iniciado (${triggerSource})`,
-        `📋 Expedientes a auditar en OnBase: ${expedienteCodes.join(', ')}`,
+        `🔍 [BOT VERIFICADOR · ÍNDICE ELECTRÓNICO ONBASE] Iniciado (${triggerSource})`,
+        `📦 Total Expedientes a auditar: ${uniqueCodes.length} | Auto-reencolar faltantes: ${autoRequeueMissing ? 'SÍ' : 'NO'}`,
+        `🏛️ Grupos por cuenta OnBase: ${Array.from(groupedByDep.entries()).map(([k, arr]) => `${accountCatalog[k]?.user || k} (${arr.length})`).join(' · ')}`,
         `==================================================`
     ];
 
     const profileDir = path.join(resolvePuppeteerBaseTmpDir(), 'puppeteer_aes_bot_VERIFICADOR');
+    const results = [];
+    let globalIdx = 0;
+    let totalVerifiedDocsCount = 0;
+    let totalMd5MatchedCount = 0;
+    let totalMissingDocsCount = 0;
+    let totalRequeuedDocsCount = 0;
+    let totalPendingNotUploaded = 0;
+
     try {
-
-        // Determinar credenciales según el primer expediente
-        const firstDocsRes = await pool.query(`
-            SELECT d.*, e.expediente_code, e.subserie
-            FROM documents d
-            INNER JOIN expedientes e ON d.expediente_id = e.id
-            WHERE e.expediente_code = $1
-        `, [expedienteCodes[0]]).catch(() => ({ rows: [] }));
-
-        const sampleSub = String(firstDocsRes.rows?.[0]?.subserie || '').toUpperCase();
-        let loginUser = getU(orgForm, 'EDHERNANDEZM');
-        let loginPass = getP(orgForm, 'Sena2026**onbase');
-        if (sampleSub.includes('9224.2')) {
-            loginUser = getU(orgAdmin, 'luepitar');
-            loginPass = getP(orgAdmin, 'Automatizador2026*');
-        } else if (sampleSub.includes('9224-')) {
-            loginUser = getU(orgSub, 'TVILLAMIZARJ');
-            loginPass = getP(orgSub, 'Sena2026**onbase');
-        }
-        if (targetUser && targetUser !== 'auto') {
-            if (targetUser.toLowerCase().includes('luepitar')) { loginUser = getU(orgAdmin, 'luepitar'); loginPass = getP(orgAdmin, 'Automatizador2026*'); }
-            else if (targetUser.toLowerCase().includes('tvillamizar')) { loginUser = getU(orgSub, 'TVILLAMIZARJ'); loginPass = getP(orgSub, 'Sena2026**onbase'); }
-        }
-
-        vSession.onbaseUser = loginUser;
-
-        const launchAndLoginVerifierBrowser = async (reason = null) => {
-            vSession.isRestartingBrowser = true;
-            try {
-                for (let attempt = 1; attempt <= 3; attempt++) {
-                    if (reason || attempt > 1) {
-                        vSession.logs.push(`🔄 [VERIFICADOR] Reiniciando explorador (cerrar y abrir nuevamente - intento ${attempt}/3)${reason ? `: ${reason}` : ''}...`);
-                    }
-                    if (browser) {
-                        await safeForceCloseBrowser(browser, profileDir);
-                        browser = null;
-                    }
-                    try {
-                        fs.rmSync(profileDir, { recursive: true, force: true });
-                        fs.mkdirSync(profileDir, { recursive: true });
-                    } catch {}
-
-                    browser = await puppeteer.launch(buildPuppeteerLaunchOptions(profileDir));
-                    vSession.browser = browser;
-                    page = await browser.newPage();
-                    vSession.page = page;
-                    await page.setViewport({ width: 1366, height: 900 });
-
-                    try {
-                        const cdp = await page.target().createCDPSession();
-                        await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 38, maxWidth: 800, maxHeight: 500, everyNthFrame: 6 });
-                        cdp.on('Page.screencastFrame', ev => {
-                            vSession.liveBuffer = Buffer.from(ev.data, 'base64');
-                            vSession.liveFrame = 'data:image/jpeg;base64,' + ev.data;
-                            cdp.send('Page.screencastFrameAck', { sessionId: ev.sessionId }).catch(() => {});
-                        });
-                    } catch {}
-
-                    setBotStep(vSession, `Paso 1: Ingresando a OnBase (${loginUser})...`);
-                    const ok = await paso1_login(page, url, loginUser, loginPass, vSession.logs);
-                    if (ok) return true;
-                    await wait(1500);
-                }
-                return false;
-            } finally {
-                vSession.isRestartingBrowser = false;
+        // Cargar una sola vez el catálogo de equivalencias trd_typologies.onbase_name para conciliación exacta en todas las subseries
+        const typCatRes = await pool.query(
+            `SELECT id, series_id, subseries_id, typology_name, onbase_name
+             FROM trd_typologies
+             WHERE onbase_name IS NOT NULL AND TRIM(onbase_name) != ''
+             ORDER BY id ASC`
+        ).catch(() => ({ rows: [] }));
+        const cleanTypKey = (s) => String(s || '')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/^[0-9]+\s*[._)-]\s*/, '')
+            .replace(/_[0-9]+$/, '')
+            .trim()
+            .toLowerCase();
+        const typRowsById = new Map();
+        const typRowsByClean = new Map();
+        for (const t of (typCatRes.rows || [])) {
+            typRowsById.set(Number(t.id), t);
+            const cl = cleanTypKey(t.typology_name);
+            if (cl) {
+                if (!typRowsByClean.has(cl)) typRowsByClean.set(cl, []);
+                typRowsByClean.get(cl).push(t);
             }
+        }
+        const resolveDocOnBaseName = (docRow) => {
+            const fromHardcoded = findCatalogOnBaseTypology(docRow.typology_name);
+            if (fromHardcoded) return fromHardcoded;
+            const byId = docRow.trd_typology_id ? typRowsById.get(Number(docRow.trd_typology_id)) : null;
+            if (byId?.onbase_name) return String(byId.onbase_name).trim();
+            const cl = cleanTypKey(docRow.typology_name);
+            const list = cl ? typRowsByClean.get(cl) : null;
+            if (list && list.length > 0) {
+                const sameSub = list.find(x => (docRow.trd_subseries_id && x.subseries_id === docRow.trd_subseries_id) || (docRow.trd_series_id && x.series_id === docRow.trd_series_id));
+                return String((sameSub || list[0]).onbase_name).trim();
+            }
+            return null;
         };
 
-        vSession.restartBrowserFn = launchAndLoginVerifierBrowser;
-
-        const loginOk = await launchAndLoginVerifierBrowser();
-        if (!loginOk) {
-            throw new Error(`No fue posible iniciar sesión con ${loginUser} para verificar expedientes.`);
-        }
-
-        const results = [];
-        for (let i = 0; i < expedienteCodes.length; i++) {
+        for (const [depKey, codesInGroup] of groupedByDep.entries()) {
             if (!vSession.running) break;
-            const expCode = expedienteCodes[i];
-            vSession.currentExpedienteCode = expCode;
+            const acc = accountCatalog[depKey] || (vSession.ownerOrgId === 9 ? accountCatalog['681040'] : accountCatalog['9224']);
+            const loginUser = String(acc?.user || '').trim();
+            const loginPass = String(acc?.pass || '').trim();
+            if (!loginUser || !loginPass) {
+                vSession.logs.push(`\n⚠️ [CUENTA ONBASE ${acc?.label || depKey}] Credenciales OnBase no configuradas para esta dependencia; se omiten ${codesInGroup.length} expediente(s) sin usar credenciales de otra dependencia.`);
+                continue;
+            }
+            vSession.onbaseUser = loginUser;
 
-            const docsRes = await pool.query(`
-                SELECT d.*, e.expediente_code, e.title as exp_title, e.metadata_values as exp_meta
-                FROM documents d
-                INNER JOIN expedientes e ON d.expediente_id = e.id
-                WHERE e.expediente_code = $1
-                ORDER BY d.id ASC
-            `, [expCode]).catch(() => ({ rows: [] }));
+            vSession.logs.push(`\n🔐 [CUENTA ONBASE ${acc.label}] Conectando con usuario "${loginUser}" para auditar ${codesInGroup.length} expediente(s)...`);
 
-            const expDocs = (docsRes.rows || []).map(r => {
-                let meta = {};
-                try { meta = typeof r.exp_meta === 'string' ? JSON.parse(r.exp_meta) : (r.exp_meta || {}); } catch {}
-                const joinedName = [1, 2, 3, 4, 5, 6, 7, 8]
-                    .map(idx => meta[`valor${idx}`] || meta[`Metadato ${idx}`] || '')
-                    .map(v => String(v).trim())
-                    .filter(Boolean)
-                    .join(' ')
-                    .trim() || r.exp_title || r.filename;
-                return {
-                    ...r,
-                    joinedName,
-                    onbase_name: findCatalogOnBaseTypology(r.typology_name) || r.onbase_name || null
-                };
-            });
-            const expId = expDocs[0]?.expediente_id || null;
+            const launchAndLoginVerifierBrowser = async (reason = null) => {
+                vSession.isRestartingBrowser = true;
+                try {
+                    for (let attempt = 1; attempt <= 3; attempt++) {
+                        if (reason || attempt > 1) {
+                            vSession.logs.push(`🔄 [VERIFICADOR] Reiniciando explorador (${loginUser} - intento ${attempt}/3)${reason ? `: ${reason}` : ''}...`);
+                        }
+                        if (browser) {
+                            await safeForceCloseBrowser(browser, profileDir);
+                            browser = null;
+                        }
+                        try {
+                            fs.rmSync(profileDir, { recursive: true, force: true });
+                            fs.mkdirSync(profileDir, { recursive: true });
+                        } catch {}
 
-            const checkRes = await ejecutarConsultaPersonalizadaSGDEAExpediente(
-                page,
-                browser,
-                expCode,
-                expDocs,
-                vSession.logs,
-                false
-            );
+                        browser = await puppeteer.launch(buildPuppeteerLaunchOptions(profileDir));
+                        vSession.browser = browser;
+                        page = await browser.newPage();
+                        vSession.page = page;
+                        await page.setExtraHTTPHeaders({ 'Accept-Language': 'es-ES,es;q=0.9' }).catch(() => {});
+                        await page.setViewport({ width: 1366, height: 900 });
 
-            vSession.processedDocs = i + 1;
+                        try {
+                            const cdp = await page.target().createCDPSession();
+                            await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 38, maxWidth: 800, maxHeight: 500, everyNthFrame: 6 });
+                            cdp.on('Page.screencastFrame', ev => {
+                                vSession.liveBuffer = Buffer.from(ev.data, 'base64');
+                                vSession.liveFrame = 'data:image/jpeg;base64,' + ev.data;
+                                cdp.send('Page.screencastFrameAck', { sessionId: ev.sessionId }).catch(() => {});
+                            });
+                        } catch {}
 
-            const histItem = {
-                id: Date.now() + i,
-                timestamp: new Date().toISOString(),
-                expedienteId: expId,
-                expedienteCode: expCode,
-                stage: 'Auditoría Completa',
-                expectedCount: expDocs.length,
-                foundCount: checkRes.foundCount,
-                verifiedCount: checkRes.verifiedDocs.length,
-                missingCount: checkRes.missingDocs.length,
-                missingNames: checkRes.missingDocs.map(d => d.filename),
-                status: (checkRes.missingDocs.length === 0 && expDocs.length > 0) ? 'VERIFICADO_OK' : 'INCOMPLETO',
-                onbaseUser: loginUser
+                        setBotStep(vSession, `Paso 1: Ingresando a OnBase (${loginUser} · ${acc.label})...`);
+                        const ok = await paso1_login(page, url, loginUser, loginPass, vSession.logs);
+                        if (ok) return true;
+                        await wait(1500);
+                    }
+                    return false;
+                } finally {
+                    vSession.isRestartingBrowser = false;
+                }
             };
-            verificationHistory.unshift(histItem);
-            results.push(histItem);
 
-            await pool.query(
-                `INSERT INTO onbase_verification_logs (expediente_id, expediente_code, stage, expected_count, found_count, status, details, verified_by_user)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-                [
-                    expId,
-                    expCode,
-                    'Auditoría Completa',
-                    expDocs.length,
-                    checkRes.foundCount,
-                    histItem.status,
-                    JSON.stringify({ missing: histItem.missingNames, sampleRows: (checkRes.foundRows || []).slice(0, 5) }),
-                    loginUser
-                ]
-            ).catch(() => {});
+            vSession.restartBrowserFn = launchAndLoginVerifierBrowser;
 
-            if (histItem.status === 'VERIFICADO_OK') {
-                pushSystemAlert({
-                    type: 'success',
-                    title: `✅ Expediente ${expCode} Verificado 100% en OnBase`,
-                    message: `Confirmados ${checkRes.verifiedDocs.length}/${expDocs.length} documento(s) cargados en OnBase (${checkRes.foundCount} registro(s) en SGDEA Expediente).`,
-                    expedienteCode: expCode,
-                    botKey: 'VERIFICADOR',
-                    sendMobile: true
+            const loginOk = await launchAndLoginVerifierBrowser();
+            if (!loginOk) {
+                vSession.logs.push(`[VERIFICADOR][ERROR] No fue posible iniciar sesión con "${loginUser}". Saltando este grupo...`);
+                continue;
+            }
+
+            let expsSinceRecycle = 0;
+            for (let i = 0; i < codesInGroup.length; i++) {
+                if (!vSession.running) break;
+                const expCode = codesInGroup[i];
+                vSession.currentExpedienteCode = expCode;
+
+                // Reciclaje preventivo cada 75 expedientes en barridos masivos para mantener RAM ligera
+                if (expsSinceRecycle >= 75) {
+                    expsSinceRecycle = 0;
+                    await paso7_logout(page, () => page.frames(), vSession.logs).catch(() => {});
+                    await launchAndLoginVerifierBrowser('Mantenimiento preventivo de RAM (75 expedientes)');
+                }
+
+                // Tope de memoria en logs durante auditoría masiva
+                if (vSession.logs.length > 700) {
+                    vSession.logs.splice(0, vSession.logs.length - 500);
+                }
+
+                const docsRes = await pool.query(`
+                    SELECT d.*, e.expediente_code, e.subserie, e.title as exp_title, e.metadata_values as exp_meta
+                    FROM documents d
+                    INNER JOIN expedientes e ON d.expediente_id = e.id
+                    WHERE e.expediente_code = $1
+                    ORDER BY d.id ASC
+                `, [expCode]).catch(() => ({ rows: [] }));
+
+                const expDocs = (docsRes.rows || []).map(r => {
+                    let meta = {};
+                    let docMeta = {};
+                    try { meta = typeof r.exp_meta === 'string' ? JSON.parse(r.exp_meta) : (r.exp_meta || {}); } catch {}
+                    try { docMeta = typeof r.metadata_values === 'string' ? JSON.parse(r.metadata_values) : (r.metadata_values || {}); } catch {}
+                    const combinedMeta = { ...meta, ...docMeta };
+                    const joinedName = resolveDocumentDisplayName(r, combinedMeta);
+                    return {
+                        ...r,
+                        joinedName,
+                        onbase_name: resolveDocOnBaseName(r)
+                    };
                 });
-            } else {
-                pushSystemAlert({
-                    type: 'warning',
-                    title: `⚠️ Expediente ${expCode} Incompleto en OnBase`,
-                    message: `Cargados en OnBase: ${checkRes.verifiedDocs.length}/${expDocs.length}. Faltantes (${checkRes.missingDocs.length}): ${checkRes.missingDocs.map(d => d.filename).join(', ') || 'Ningún documento en OnBase'}.`,
+                const expId = expDocs[0]?.expediente_id || null;
+
+                let checkRes;
+                try {
+                    checkRes = await ejecutarConsultaPersonalizadaSGDEAExpediente(
+                        page,
+                        browser,
+                        expCode,
+                        expDocs,
+                        vSession.logs,
+                        false,
+                        { autoRequeueMissing }
+                    );
+                } catch (expErr) {
+                    vSession.logs.push(`[VERIFICADOR][WARN] Error consultando "${expCode}" (${expErr.message}). Reconectando explorador...`);
+                    await launchAndLoginVerifierBrowser(`Recuperación tras error en ${expCode}`);
+                    checkRes = await ejecutarConsultaPersonalizadaSGDEAExpediente(
+                        page,
+                        browser,
+                        expCode,
+                        expDocs,
+                        vSession.logs,
+                        false,
+                        { autoRequeueMissing }
+                    );
+                }
+
+                // Si la lectura no fue confiable (lista/índice de otro expediente), reintentar una vez tras una pausa
+                if (checkRes?.readUnreliable) {
+                    vSession.logs.push(`[VERIFICADOR][REINTENTO] 🔁 Lectura incompleta en "${expCode}" (${checkRes.readUnreliableReason}). Reintentando una vez...`);
+                    await wait(2500);
+                    try {
+                        checkRes = await ejecutarConsultaPersonalizadaSGDEAExpediente(
+                            page,
+                            browser,
+                            expCode,
+                            expDocs,
+                            vSession.logs,
+                            false,
+                            { autoRequeueMissing }
+                        );
+                    } catch (retryErr) {
+                        vSession.logs.push(`[VERIFICADOR][WARN] Reintento fallido en "${expCode}": ${retryErr.message}`);
+                    }
+                }
+
+                expsSinceRecycle += 1;
+                globalIdx += 1;
+                vSession.processedDocs = globalIdx;
+
+                totalVerifiedDocsCount += checkRes.verifiedDocs.length;
+                totalMd5MatchedCount += (checkRes.md5MatchedCount || 0);
+                totalMissingDocsCount += checkRes.missingDocs.length;
+                totalRequeuedDocsCount += (checkRes.requeuedCount || 0);
+                totalPendingNotUploaded += (checkRes.pendingNotUploadedCount || 0);
+
+                const histItem = {
+                    id: Date.now() + globalIdx,
+                    timestamp: new Date().toISOString(),
+                    expedienteId: expId,
                     expedienteCode: expCode,
-                    botKey: 'VERIFICADOR',
-                    sendMobile: true
-                });
+                    stage: 'Índice Electrónico MD5',
+                    expectedCount: expDocs.length,
+                    foundCount: checkRes.foundCount,
+                    indiceRowsCount: checkRes.indiceRowsCount || 0,
+                    md5MatchedCount: checkRes.md5MatchedCount || 0,
+                    verifiedCount: checkRes.verifiedDocs.length,
+                    missingCount: checkRes.missingDocs.length,
+                    requeuedCount: checkRes.requeuedCount || 0,
+                    missingNames: checkRes.missingDocs.map(d => d.filename),
+                    status: checkRes.readUnreliable
+                        ? 'LECTURA_INCOMPLETA'
+                        : ((checkRes.missingDocs.length === 0 && (expDocs.length > 0 || checkRes.foundCount > 0)) ? 'VERIFICADO_OK' : 'INCOMPLETO'),
+                    onbaseUser: loginUser
+                };
+                verificationHistory.unshift(histItem);
+                if (verificationHistory.length > 150) verificationHistory.length = 150;
+                results.push(histItem);
+
+                await pool.query(
+                    `INSERT INTO onbase_verification_logs (expediente_id, expediente_code, stage, expected_count, found_count, status, details, verified_by_user)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+                    [
+                        expId,
+                        expCode,
+                        'Índice Electrónico MD5',
+                        expDocs.length,
+                        checkRes.foundCount,
+                        histItem.status,
+                        JSON.stringify({
+                            indiceRowsCount: checkRes.indiceRowsCount || 0,
+                            md5MatchedCount: checkRes.md5MatchedCount || 0,
+                            requeuedCount: checkRes.requeuedCount || 0,
+                            missing: histItem.missingNames,
+                            sampleRows: (checkRes.foundRows || []).slice(0, 8)
+                        }),
+                        loginUser
+                    ]
+                ).catch(() => {});
+
+                // En lotes grandes (>5), emitir una sola alerta consolidada al final en lugar de inundar el móvil por cada carpeta
+                if (uniqueCodes.length <= 5) {
+                    if (histItem.status === 'VERIFICADO_OK') {
+                        pushSystemAlert({
+                            type: 'success',
+                            title: `✅ Expediente ${expCode} Confirmado en Índice Electrónico`,
+                            message: `Confirmados ${checkRes.verifiedDocs.length}/${expDocs.length} doc(s) (${checkRes.md5MatchedCount || 0} por huella MD5 exacta).`,
+                            expedienteCode: expCode,
+                            botKey: 'VERIFICADOR',
+                            sendMobile: true
+                        });
+                    } else {
+                        pushSystemAlert({
+                            type: 'warning',
+                            title: `⚠️ Expediente ${expCode} Incompleto en Índice Electrónico`,
+                            message: `Confirmados: ${checkRes.verifiedDocs.length}/${expDocs.length}. Faltantes: ${checkRes.missingDocs.length}${checkRes.requeuedCount ? ` (${checkRes.requeuedCount} re-encolados a Pendiente)` : ''}.`,
+                            expedienteCode: expCode,
+                            botKey: 'VERIFICADOR',
+                            sendMobile: true
+                        });
+                    }
+                }
+            }
+
+            if (page) {
+                await paso7_logout(page, () => page.frames(), vSession.logs).catch(() => {});
+            }
+            if (browser) {
+                await safeForceCloseBrowser(browser, profileDir);
+                browser = null;
+                page = null;
             }
         }
 
-        await paso7_logout(page, () => page.frames(), vSession.logs).catch(() => {});
+        if (uniqueCodes.length > 5) {
+            const okExps = results.filter(r => r.status === 'VERIFICADO_OK').length;
+            pushSystemAlert({
+                type: okExps === results.length ? 'success' : 'warning',
+                title: `📊 Auditoría Masiva Índice Electrónico Finalizada (${results.length} carpetas)`,
+                message: `Carpetas 100% completas: ${okExps}/${results.length} | Docs confirmados: ${totalVerifiedDocsCount} (${totalMd5MatchedCount} MD5 exacto) | Faltantes: ${totalMissingDocsCount} (${totalRequeuedDocsCount} re-encolados a Pendiente).`,
+                expedienteCode: `${results.length} expedientes`,
+                botKey: 'VERIFICADOR',
+                sendMobile: true
+            });
+        }
+
+        vSession.logs.push(`\n🏁 [AUDITORÍA FINALIZADA] Expedientes auditados: ${results.length}/${uniqueCodes.length} | Docs confirmados: ${totalVerifiedDocsCount} (MD5 exacto: ${totalMd5MatchedCount}) | Faltantes: ${totalMissingDocsCount} | Pendientes de cargue (aún no subidos): ${totalPendingNotUploaded} | Re-encolados a Pendiente: ${totalRequeuedDocsCount}`);
         return { success: true, results };
     } catch (err) {
         vSession.error = err.message;
@@ -4447,25 +5757,241 @@ async function runStandaloneVerifierBot({ expedienteCodes = [], url = null, targ
         vSession.browser = null;
         vSession.page = null;
         vSession.running = false;
+        vSession.ownerOrgId = null;
+        vSession.ownerDepKey = null;
         vSession.standby = true;
         vSession.completed = true;
-        setBotStep(vSession, '⏸️ En espera (Listo para siguiente verificación en tiempo real)');
+        setBotStep(vSession, `⏸️ En espera (Última auditoría: ${results.length} carpeta(s), ${totalMd5MatchedCount} MD5 OK)`);
     }
 }
 
 // ─────────────────────────────────────────────────────────────────
 // ENDPOINTS HTTP DE ESTADO, FRAMES Y CONTROL
 // ─────────────────────────────────────────────────────────────────
+function getScopedAllowedKeys(req) {
+    if (!req?.aesScope || req.aesScope.isAdmin) return BOT_KEYS;
+    return req.aesScope.allowedBotKeys || [req.aesScope.depKey, 'VERIFICADOR'].filter(Boolean);
+}
+
+function assertBotAccess(req, botKey) {
+    if (!req?.aesScope || req.aesScope.isAdmin) return { ok: true };
+    const allowed = getScopedAllowedKeys(req);
+    if (!allowed.includes(botKey)) {
+        return { ok: false, status: 403, error: `No tiene permiso para operar o visualizar el robot ${botKey}.` };
+    }
+    if (botKey === 'VERIFICADOR') {
+        const vSession = botSessions['VERIFICADOR'];
+        if (vSession?.running && Number(vSession.ownerOrgId) !== Number(req.aesScope.orgId)) {
+            return { ok: false, status: 409, error: 'El Bot Verificador (Bot 4) está siendo utilizado en este momento por otra dependencia.' };
+        }
+    }
+    return { ok: true };
+}
+
+function sanitizeVerifierForScopedUser(vObj, vSession, orgId) {
+    const busyOther = Boolean(vSession?.running && Number(vSession.ownerOrgId) !== Number(orgId));
+    const ownedOrFree = !busyOther && (!vSession?.ownerOrgId || Number(vSession.ownerOrgId) === Number(orgId));
+    if (busyOther || !ownedOrFree) {
+        return {
+            botKey: 'VERIFICADOR',
+            label: vObj.label,
+            shortName: vObj.shortName,
+            onbaseUser: busyOther ? 'Otra dependencia' : 'Tu cuenta OnBase',
+            running: busyOther,
+            busyByOtherDep: busyOther,
+            standby: !busyOther,
+            waitingForVerifier: false,
+            jobId: null,
+            currentStep: busyOther ? '⏳ Ocupado auditando expedientes de otra dependencia...' : '⏸️ En espera (Listo para auditar con tu cuenta OnBase)',
+            logs: [],
+            error: null,
+            completed: false,
+            totalDocs: 0,
+            processedDocs: 0,
+            currentDocId: null,
+            currentDocName: '',
+            currentExpedienteCode: '',
+            stepStuckSeconds: 0,
+            unlockCount: 0,
+            startTime: null,
+            hasFrame: false,
+            liveVerification: null,
+            recentVerifications: []
+        };
+    }
+    return { ...vObj, busyByOtherDep: false };
+}
+
+exports.getMyOnBaseCredentials = async (req, res) => {
+    try {
+        const targetOrgId = (req.aesScope?.isAdmin && req.query?.orgId)
+            ? Number(req.query.orgId)
+            : Number(req.aesScope?.orgId || req.user?.organization_id || 0);
+        if (!targetOrgId) {
+            return res.status(400).json({ error: 'Usuario sin dependencia asignada.' });
+        }
+        const orgRes = await pool.query(
+            `SELECT id, section_code, section_name, subsection_code, subsection_name,
+                    onbase_user, onbase_pass
+             FROM organization_structure WHERE id = $1 LIMIT 1`,
+            [targetOrgId]
+        );
+        if (!orgRes.rows?.length) {
+            return res.status(404).json({ error: 'Dependencia no encontrada.' });
+        }
+        const row = orgRes.rows[0];
+        const onbaseUser = String(row.onbase_user || '').trim();
+        const hasPassword = Boolean(String(row.onbase_pass || '').trim());
+        const depKey = req.aesScope?.depKey || (String(row.section_code || '').trim() === '681040' || Number(row.id) === 9 ? '681040' : String(row.subsection_code || row.section_code || ''));
+        if (depKey && botSessions[depKey] && onbaseUser) {
+            botSessions[depKey].onbaseUser = onbaseUser;
+        }
+        return res.json({
+            success: true,
+            organization_id: Number(row.id),
+            depKey,
+            depName: row.subsection_name || row.section_name || depKey,
+            onbase_user: onbaseUser,
+            hasPassword
+        });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+};
+
+exports.saveMyOnBaseCredentials = async (req, res) => {
+    try {
+        const targetOrgId = req.aesScope?.isAdmin && req.body?.orgId
+            ? Number(req.body.orgId)
+            : Number(req.aesScope?.orgId || req.user?.organization_id || 0);
+        if (!targetOrgId) {
+            return res.status(400).json({ error: 'Usuario sin dependencia asignada.' });
+        }
+        const cleanUser = String(req.body?.onbase_user || '').trim();
+        const rawPass = req.body?.onbase_pass !== undefined ? String(req.body.onbase_pass) : '';
+        const cleanPass = rawPass.trim();
+
+        if (!cleanUser) {
+            return res.status(400).json({ error: 'Debe ingresar un Usuario de OnBase válido.' });
+        }
+
+        const curRes = await pool.query(
+            `SELECT id, section_code, subsection_code, onbase_pass
+             FROM organization_structure WHERE id = $1 LIMIT 1`,
+            [targetOrgId]
+        );
+        if (!curRes.rows?.length) {
+            return res.status(404).json({ error: 'Dependencia no encontrada.' });
+        }
+        const existingPass = String(curRes.rows[0].onbase_pass || '').trim();
+        const finalPass = cleanPass || existingPass;
+        if (!finalPass) {
+            return res.status(400).json({ error: 'Debe ingresar la Contraseña de OnBase.' });
+        }
+
+        await pool.query(
+            `UPDATE organization_structure
+             SET onbase_user = $1, onbase_pass = $2
+             WHERE id = $3`,
+            [cleanUser, finalPass, targetOrgId]
+        );
+
+        const row = curRes.rows[0];
+        const depKey = req.aesScope?.depKey || (String(row.section_code || '').trim() === '681040' || Number(row.id) === 9 ? '681040' : String(row.subsection_code || row.section_code || ''));
+        if (depKey && botSessions[depKey]) {
+            botSessions[depKey].onbaseUser = cleanUser;
+        }
+
+        return res.json({
+            success: true,
+            organization_id: targetOrgId,
+            depKey,
+            onbase_user: cleanUser,
+            hasPassword: true,
+            message: `Credenciales OnBase actualizadas correctamente para "${cleanUser}".`
+        });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+};
+
 exports.getAutomationStatus = async (req, res) => {
     try {
+        const isScoped = Boolean(req.aesScope && !req.aesScope.isAdmin);
+        const scopedOrgId = req.aesScope?.orgId ? Number(req.aesScope.orgId) : null;
+        const scopedDepKey = req.aesScope?.depKey || null;
+        const allowedKeys = getScopedAllowedKeys(req);
+
         const requestedBot = req.query?.bot;
-        const targetSession = getActiveOrRequestedBot(requestedBot);
+        let targetSession = getActiveOrRequestedBot(requestedBot);
+        if (isScoped) {
+            if (requestedBot && requestedBot !== 'all' && requestedBot !== 'auto') {
+                const reqKey = resolveBotKey(requestedBot);
+                if (!allowedKeys.includes(reqKey)) {
+                    return res.status(403).json({ error: `Acceso denegado al robot ${reqKey}.` });
+                }
+                targetSession = botSessions[reqKey] || botSessions[scopedDepKey];
+            } else {
+                const vSess = botSessions['VERIFICADOR'];
+                if (vSess?.running && Number(vSess.ownerOrgId) === scopedOrgId) {
+                    targetSession = vSess;
+                } else {
+                    targetSession = botSessions[scopedDepKey] || targetSession;
+                }
+            }
+        }
+
+        const botsMapFull = buildBotsStatusMap();
+        const vSession = botSessions['VERIFICADOR'];
+
+        if (isScoped) {
+            const scopedBotsMap = {};
+            for (const k of allowedKeys) {
+                if (!botsMapFull[k]) continue;
+                scopedBotsMap[k] = k === 'VERIFICADOR'
+                    ? sanitizeVerifierForScopedUser(botsMapFull[k], vSession, scopedOrgId)
+                    : botsMapFull[k];
+            }
+            const ownVerifierRunning = Boolean(vSession?.running && Number(vSession.ownerOrgId) === scopedOrgId);
+            const ownRunning = Boolean(botSessions[scopedDepKey]?.running || ownVerifierRunning);
+            const ownCompleted = Boolean(botSessions[scopedDepKey]?.completed || (!vSession?.running && Number(vSession?.ownerOrgId) === scopedOrgId && vSession?.completed));
+            const isSpecificBot = requestedBot && requestedBot !== 'all' && requestedBot !== 'auto';
+            const sanitizedTarget = targetSession?.botKey === 'VERIFICADOR'
+                ? scopedBotsMap['VERIFICADOR']
+                : targetSession;
+
+            return res.json({
+                success: true,
+                activeBotKey: sanitizedTarget?.botKey || scopedDepKey,
+                running: isSpecificBot ? Boolean(sanitizedTarget?.running && !sanitizedTarget?.busyByOtherDep) : ownRunning,
+                anyRunning: ownRunning,
+                jobId: sanitizedTarget?.jobId || null,
+                currentStep: sanitizedTarget?.currentStep || '',
+                logs: (sanitizedTarget?.logs || []).slice(-100),
+                error: sanitizedTarget?.error || null,
+                completed: isSpecificBot ? Boolean(sanitizedTarget?.completed) : (!ownRunning && ownCompleted),
+                totalDocs: sanitizedTarget?.totalDocs || 0,
+                processedDocs: sanitizedTarget?.processedDocs || 0,
+                currentDocName: sanitizedTarget?.currentDocName || '',
+                hasFrame: Boolean(sanitizedTarget?.hasFrame),
+                bots: scopedBotsMap,
+                liveVerification: ownVerifierRunning ? (vSession?.liveVerification || null) : null,
+                recentVerifications: (ownVerifierRunning && Number(vSession?.ownerOrgId) === scopedOrgId && Array.isArray(vSession?.recentVerifications))
+                    ? vSession.recentVerifications.slice(0, 3)
+                    : [],
+                alerts: systemAlerts.filter(a => a.botKey === scopedDepKey || (a.botKey === 'VERIFICADOR' && Number(vSession?.ownerOrgId) === scopedOrgId)).slice(0, 15),
+                verificationHistory: [],
+                alertSettings: {
+                    autoVerifyEvery5Min: false,
+                    nextAutoVerifyAt: null,
+                    ntfyTopic: ''
+                }
+            });
+        }
+
         const anyRunning = BOT_KEYS.some(k => botSessions[k].running);
         const anyCompleted = BOT_KEYS.some(k => botSessions[k].completed);
-        const botsMap = buildBotsStatusMap();
-
         const isSpecificBot = requestedBot && requestedBot !== 'all' && requestedBot !== 'auto';
-        const vSession = botSessions['VERIFICADOR'];
 
         return res.json({
             success: true,
@@ -4481,9 +6007,9 @@ exports.getAutomationStatus = async (req, res) => {
             processedDocs: targetSession.processedDocs,
             currentDocName: targetSession.currentDocName,
             hasFrame: !!(targetSession.liveBuffer || targetSession.liveFrame || targetSession.screenshot),
-            bots: botsMap,
-            liveVerification: vSession?.liveVerification || null,
-            recentVerifications: Array.isArray(vSession?.recentVerifications) ? vSession.recentVerifications.slice(0, 15) : [],
+            bots: botsMapFull,
+            liveVerification: vSession?.running ? (vSession?.liveVerification || null) : null,
+            recentVerifications: (vSession?.running && Array.isArray(vSession?.recentVerifications)) ? vSession.recentVerifications.slice(0, 3) : [],
             alerts: systemAlerts.slice(0, 15),
             verificationHistory: verificationHistory.slice(0, 20),
             alertSettings: {
@@ -4499,7 +6025,18 @@ exports.getAutomationStatus = async (req, res) => {
 
 exports.getAutomationFrame = async (req, res) => {
     try {
-        const session = getActiveOrRequestedBot(req.query?.bot);
+        const reqBot = req.query?.bot;
+        const resolvedKey = reqBot && reqBot !== 'all' && reqBot !== 'auto'
+            ? resolveBotKey(reqBot)
+            : (req.aesScope && !req.aesScope.isAdmin ? req.aesScope.depKey : getActiveOrRequestedBot(reqBot).botKey);
+        const access = assertBotAccess(req, resolvedKey);
+        if (!access.ok) {
+            return res.status(access.status).send(access.error);
+        }
+        const session = botSessions[resolvedKey] || getActiveOrRequestedBot(reqBot);
+        if (session.botKey === 'VERIFICADOR' && req.aesScope && !req.aesScope.isAdmin && Number(session.ownerOrgId) !== Number(req.aesScope.orgId)) {
+            return res.status(403).send('Sin frame disponible para esta dependencia');
+        }
         if (session.liveBuffer) {
             res.writeHead(200, {
                 'Content-Type': 'image/jpeg',
@@ -4553,10 +6090,18 @@ async function stopSingleBotSession(session, reasonMsg = 'Detenido por el usuari
 
 exports.killActiveAutomation = async (req, res) => {
     try {
+        const isScoped = Boolean(req.aesScope && !req.aesScope.isAdmin);
         const botParam = req.body?.bot || req.query?.bot;
         if (botParam && botParam !== 'all') {
             const key = resolveBotKey(botParam);
+            const access = assertBotAccess(req, key);
+            if (!access.ok) {
+                return res.status(access.status).json({ success: false, error: access.error });
+            }
             const session = botSessions[key];
+            if (key === 'VERIFICADOR' && isScoped && Number(session.ownerOrgId) !== Number(req.aesScope.orgId)) {
+                return res.status(403).json({ success: false, error: 'El Bot Verificador está siendo utilizado por otra dependencia.' });
+            }
             await stopSingleBotSession(session, 'Detenido individualmente por el usuario');
             return res.json({
                 success: true,
@@ -4566,19 +6111,23 @@ exports.killActiveAutomation = async (req, res) => {
             });
         }
 
-        for (const k of BOT_KEYS) {
-            if (botSessions[k].running || botSessions[k].browser) {
+        const keysToStop = isScoped
+            ? getScopedAllowedKeys(req).filter(k => k !== 'VERIFICADOR' || Number(botSessions['VERIFICADOR']?.ownerOrgId) === Number(req.aesScope?.orgId))
+            : BOT_KEYS;
+
+        for (const k of keysToStop) {
+            if (botSessions[k]?.running || botSessions[k]?.browser) {
                 await stopSingleBotSession(botSessions[k], 'Detenido por el usuario');
             }
         }
-        if (activeBrowser) {
+        if (!isScoped && activeBrowser) {
             await safeForceCloseBrowser(activeBrowser);
             activeBrowser = null;
             activePage = null;
         }
         return res.json({
             success: true,
-            message: 'Todas las sesiones de automatización han sido detenidas.',
+            message: isScoped ? 'Tu robot de automatización ha sido detenido.' : 'Todas las sesiones de automatización han sido detenidas.',
             bots: buildBotsStatusMap()
         });
     } catch (err) {
@@ -4786,17 +6335,43 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
         }
 
         // ── AGRUPAR POR SUBCATEGORÍA (SUBSERIE DOCUMENTAL TRD) Y EJECUTAR POR OLEADAS DE TIPOLOGÍA + ESPERA 3 MIN + VERIFICACIÓN ONBASE ──
-        const normTypKey = (t, filename = '') => {
+        const normTypKey = (t, filename = '', docRow = null) => {
             const base = String(t || '')
                 .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
                 .replace(/^[0-9]+\s*[._)-]\s*/, '')
+                .replace(/\s*\(\s*ANEXO[^)]*\)\s*/gi, '')
                 .replace(/_[0-9]+$/, '')
                 .toUpperCase()
                 .replace(/[^A-Z0-9\s]/g, ' ')
                 .replace(/\s+/g, ' ')
                 .trim();
+            const isHistoriaAcademica = docRow && (
+                Number(docRow.trd_series_id) === 97 ||
+                String(docRow.subserie || docRow.subseries_code || docRow.series_code || '').includes('68.9224.4-37')
+            );
+            if (isHistoriaAcademica) {
+                const fileId = String(docRow.path || docRow.storage_path || filename || '').trim().toUpperCase();
+                if (fileId) return `${base}__HA_FILE_${fileId}`;
+            }
+            const isCompetenciasLaborales = docRow && (
+                Number(docRow.trd_series_id) === 105 ||
+                String(docRow.subserie || docRow.subseries_code || docRow.series_code || '').includes('68.9224.4-77')
+            );
+            if (isCompetenciasLaborales) {
+                const fileId = String(docRow.path || docRow.storage_path || filename || '').trim().toUpperCase();
+                if (fileId) return `${base}__COMP_FILE_${fileId}`;
+            }
+            const radMatch = String(filename || '').match(/_([0-9]+(?:-[0-9]+){1,4})(?=\.[^.]+$|$)/);
+            if (radMatch) return `${base}__RAD_${radMatch[1]}`;
             const suffixMatch = String(filename || '').match(/_([2-9]|[1-9][0-9]+)(?=\.[^.]+$|$)/);
-            return suffixMatch ? `${base}__ANEXO_${suffixMatch[1]}` : base;
+            if (suffixMatch) return `${base}__ANEXO_${suffixMatch[1]}`;
+            const parenAnexo = String(filename || '').match(/\(\s*ANEXO\s*([0-9]*)\s*\)/i);
+            if (parenAnexo) {
+                const num = parenAnexo[1] ? parenAnexo[1].trim() : '1';
+                const leadMatch = String(filename || '').match(/^([0-9]+)_/);
+                return `${base}__PAREN_ANEXO_${num}_${leadMatch ? leadMatch[1] : ''}`;
+            }
+            return base;
         };
 
         // 1. Pre-filtro Anti-Duplicados contra BD (verificar qué tipologías/archivos ya están Cargados en cada expediente)
@@ -4805,14 +6380,17 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
         if (expIdsInBatch.length > 0) {
             try {
                 const loadedRes = await pool.query(
-                    `SELECT expediente_id, typology_name, filename FROM documents WHERE expediente_id = ANY($1::int[]) AND status = 'Cargado'`,
+                    `SELECT d.expediente_id, d.typology_name, d.filename, d.path, d.storage_path, d.trd_series_id, e.subserie
+                     FROM documents d
+                     LEFT JOIN expedientes e ON e.id = d.expediente_id
+                     WHERE d.expediente_id = ANY($1::int[]) AND d.status = 'Cargado'`,
                     [expIdsInBatch]
                 );
                 for (const r of (loadedRes.rows || [])) {
                     if (!alreadyLoadedTypByExp.has(r.expediente_id)) {
                         alreadyLoadedTypByExp.set(r.expediente_id, new Set());
                     }
-                    const tk = normTypKey(r.typology_name || r.filename, r.filename);
+                    const tk = normTypKey(r.typology_name || r.filename, r.filename, r);
                     if (tk) alreadyLoadedTypByExp.get(r.expediente_id).add(tk);
                 }
             } catch {}
@@ -4823,7 +6401,7 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
         const deduplicatedDocs = [];
         for (const d of batchDocs) {
             const expKey = d.expediente_id || d.expediente_code || `DOC_${d.id}`;
-            const tk = normTypKey(d.typology_name || d.filename, d.filename);
+            const tk = normTypKey(d.typology_name || d.filename, d.filename, d);
             if (!seenInBatchByExp.has(expKey)) seenInBatchByExp.set(expKey, new Set());
             const batchSet = seenInBatchByExp.get(expKey);
             const loadedSet = d.expediente_id ? alreadyLoadedTypByExp.get(d.expediente_id) : null;
@@ -4911,8 +6489,8 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
         const currentBatchId = `BATCH-${session.botKey || 'AES'}-${Date.now()}`;
         session.batchId = currentBatchId;
 
-        // Función auxiliar que sube 1 documento a OnBase con hasta 2 intentos y control anti-duplicado
-        const uploadSingleDocToOnBase = async (docInfo, docLabel, hasMoreInBatch) => {
+        // Función auxiliar que sube 1 documento a OnBase con detección de casilla en rojo y control anti-duplicado
+        const uploadSingleDocToOnBase = async (docInfo, docLabel, hasMoreInBatch, maxDocAttempts = 1) => {
             const docStartedAtIso = new Date().toISOString();
             // Doble chequeo en BD justo antes de subir para garantizar 0 duplicados
             if (docInfo?.id) {
@@ -4926,7 +6504,6 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
                 } catch {}
             }
 
-            const maxDocAttempts = 2;
             for (let attempt = 1; attempt <= maxDocAttempts; attempt++) {
                 try {
                     const stuckState = await isPageStuckOrCloseWindow(session.page || page, browser);
@@ -4969,10 +6546,13 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
                         if (result?.formFrame) formFrame = result.formFrame;
                     }
 
-                    // PASO 4: LLENAR CAMPOS
+                    // PASO 4: LLENAR CAMPOS Y VALIDAR CASILLAS EN ROJO
                     setBotStep(session, `[${docLabel}] PASO 4: Llenar Campos (${docInfo.filename?.substring(0, 28)})`);
                     if (docInfo) {
-                        await paso4_llenarCampos(formPage, formFrame, docInfo, session.logs);
+                        const p4Res = await paso4_llenarCampos(formPage, formFrame, docInfo, session.logs);
+                        if (p4Res && p4Res.ok === false) {
+                            throw new Error(`Casilla en rojo en formulario OnBase: ${(p4Res.redFields || []).join(', ')}`);
+                        }
                     }
                     await wait(500);
 
@@ -4994,13 +6574,20 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
 
                     if (docInfo?.id) {
                         const confirmedAtIso = new Date().toISOString();
-                        await new Promise(resolve => {
-                            db.run(
-                                'UPDATE documents SET status = ?, load_date = ? WHERE id = ?',
-                                ['Cargado', confirmedAtIso, docInfo.id],
-                                () => resolve()
-                            );
-                        });
+                        await pool.query(
+                            `UPDATE documents
+                             SET status = 'Cargado',
+                                 load_date = $1,
+                                 onbase_verified = CASE WHEN COALESCE(onbase_verified, 0) <= 0 THEN 1 ELSE onbase_verified END,
+                                 onbase_verify_stage = CASE
+                                     WHEN COALESCE(onbase_verified, 0) <= 0 OR COALESCE(onbase_verify_stage, '') ILIKE '%Faltante%'
+                                     THEN 'Radicado en OnBase ✅'
+                                     ELSE onbase_verify_stage
+                                 END,
+                                 onbase_verified_at = CURRENT_TIMESTAMP
+                             WHERE id = $2`,
+                            [confirmedAtIso, docInfo.id]
+                        ).catch(() => {});
                         try {
                             const confRec = await recordAesDocConfirmation({
                                 documentId: docInfo.id,
@@ -5075,12 +6662,13 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
                 session.logs.push(`🌊 ════════════════════════════════════════════════════════════════`);
 
                 const expedientesTouchedInWave = [];
+                const failedInWave = [];
 
                 for (let wIdx = 0; wIdx < waveItems.length; wIdx++) {
                     if (!session.running) break;
                     const { expObj, docInfo } = waveItems[wIdx];
                     docsRemainingOverall = Math.max(0, docsRemainingOverall - 1);
-                    const hasMoreOverall = docsRemainingOverall > 0;
+                    const hasMoreOverall = docsRemainingOverall > 0 || failedInWave.length > 0;
 
                     session.currentExpedienteCode = expObj.expedienteCode || `Exp #${expObj.expedienteId}`;
                     session.currentDocId = docInfo.id;
@@ -5104,7 +6692,8 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
                         await launchOrRestartBotBrowser(`Mantenimiento preventivo de RAM (${BROWSER_RECYCLE_EVERY_DOCS} docs)`);
                     }
 
-                    const uploadedOk = await uploadSingleDocToOnBase(docInfo, docLabel, hasMoreOverall);
+                    // En la pasada principal de la oleada se intenta 1 vez; si sale casilla en rojo o error, se encola para reintentar al finalizar la oleada
+                    const uploadedOk = await uploadSingleDocToOnBase(docInfo, docLabel, hasMoreOverall, 1);
                     docsSinceBrowserRecycle += 1;
                     if (uploadedOk) {
                         session.processedDocs += 1;
@@ -5113,10 +6702,54 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
                             expedientesTouchedInWave.push(expObj);
                         }
                         session.logs.push(`${botTag} ✅ [${docLabel}] Radicado en OnBase (${session.processedDocs}/${session.totalDocs} del lote total)`);
+                    } else {
+                        failedInWave.push({ expObj, docInfo });
+                        session.logs.push(`${botTag} ⏳ [REINTENTO AGENDADO FIN DE OLEADA #${waveNumber}] "${docInfo.filename}" (${session.currentExpedienteCode}) presentó casilla en rojo o error; se reintentará al terminar esta oleada antes de pasar a la Oleada #${waveNumber + 1}.`);
                     }
 
                     if (wIdx < waveItems.length - 1 && session.running) {
                         await wait(1500);
+                    }
+                }
+
+                // ── REINTENTO AUTOMÁTICO AL FINALIZAR LA OLEADA (Para documentos que presentaron casilla en rojo o error durante la oleada) ──
+                if (failedInWave.length > 0 && session.running) {
+                    session.logs.push(`\n🔄 ════════════════════════════════════════════════════════════════`);
+                    session.logs.push(`${botTag} 🔄 [REINTENTO FIN DE OLEADA #${waveNumber}/${maxWaves}] Reintentando ${failedInWave.length} documento(s) pendientes de esta oleada antes de avanzar a la siguiente...`);
+                    session.logs.push(`🔄 ════════════════════════════════════════════════════════════════`);
+
+                    // Reiniciar limpio el formulario / navegador antes de la tanda de reintento de fin de oleada
+                    await launchOrRestartBotBrowser(`Reintento de fin de Oleada #${waveNumber} (${failedInWave.length} doc(s))`);
+                    docsSinceBrowserRecycle = 0;
+
+                    for (let rIdx = 0; rIdx < failedInWave.length; rIdx++) {
+                        if (!session.running) break;
+                        const { expObj, docInfo } = failedInWave[rIdx];
+                        const hasMoreRetry = (rIdx < failedInWave.length - 1) || (docsRemainingOverall > 0);
+
+                        session.currentExpedienteCode = expObj.expedienteCode || `Exp #${expObj.expedienteId}`;
+                        session.currentDocId = docInfo.id;
+                        session.currentDocName = docInfo.filename || `Doc #${docInfo.id}`;
+
+                        const retryLabel = `REINTENTO Oleada #${waveNumber}/${maxWaves} (${rIdx + 1}/${failedInWave.length}) · ${session.currentExpedienteCode}`;
+                        session.logs.push(`${botTag} 🔄 [${retryLabel}] Reintentando cargue de "${docInfo.filename}" (${docInfo.typology_name || 'Doc'})...`);
+
+                        const retryOk = await uploadSingleDocToOnBase(docInfo, retryLabel, hasMoreRetry, 2);
+                        docsSinceBrowserRecycle += 1;
+                        if (retryOk) {
+                            session.processedDocs += 1;
+                            expObj.uploadedDocs.push(docInfo);
+                            if (expObj.expedienteCode && !expedientesTouchedInWave.includes(expObj)) {
+                                expedientesTouchedInWave.push(expObj);
+                            }
+                            session.logs.push(`${botTag} ✅ [${retryLabel}] ¡Recuperado y radicado con éxito en OnBase! (${session.processedDocs}/${session.totalDocs})`);
+                        } else {
+                            session.logs.push(`${botTag} ⚠️ [${retryLabel}] No se pudo radicar tras reintento de fin de oleada; queda en estado Pendiente para revisión.`);
+                        }
+
+                        if (rIdx < failedInWave.length - 1 && session.running) {
+                            await wait(1500);
+                        }
                     }
                 }
 
@@ -5157,6 +6790,39 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
         session.waitingForVerifier = false;
         session.completed = true;
         session.currentDocId = null;
+        if (session.processedDocs > 0 && Array.isArray(session.documentIds) && session.documentIds.length > 0) {
+            const loadedDocIdsSnapshot = [...session.documentIds];
+            setTimeout(async () => {
+                try {
+                    const anyLoaderActive = ['9224', '9224.4', '9224.2', '681040'].some(k => botSessions[k]?.running);
+                    if (anyLoaderActive || botSessions['VERIFICADOR']?.running) return;
+                    const expRes = await pool.query(`
+                        SELECT DISTINCT TRIM(e.expediente_code) AS expediente_code
+                        FROM documents d
+                        INNER JOIN expedientes e ON d.expediente_id = e.id
+                        WHERE d.id = ANY($1::int[])
+                          AND d.status = 'Cargado'
+                          AND COALESCE(d.onbase_verified, 0) < 2
+                          AND e.expediente_code IS NOT NULL
+                          AND TRIM(e.expediente_code) != ''
+                        LIMIT 50
+                    `, [loadedDocIdsSnapshot]);
+                    const expCodes = (expRes.rows || []).map(r => r.expediente_code).filter(Boolean);
+                    if (expCodes.length > 0) {
+                        console.log(`[AUTO-AUDIT POST-CARGUE] Disparando Bot 4 Auditoría sobre ${expCodes.length} expediente(s) recién cargados...`);
+                        await runStandaloneVerifierBot({
+                            expedienteCodes: expCodes,
+                            autoRequeueMissing: true,
+                            triggerSource: 'Auto-Auditoría Post-Cargue',
+                            ownerOrgId: session.botKey === '681040' ? 9 : null,
+                            ownerDepKey: session.botKey === '681040' ? '681040' : null
+                        });
+                    }
+                } catch (autoErr) {
+                    console.warn('[AUTO-AUDIT POST-CARGUE] Error:', autoErr.message);
+                }
+            }, 4000);
+        }
         if (session.processedDocs > 0 && session.batchId) {
             sendAesBatchSummaryEmail({
                 batchId: session.batchId,
@@ -5188,31 +6854,72 @@ exports.executeAutomation = async (req, res) => {
             force_restart
         } = req.body || {};
 
+        if (!url) {
+            const urlRes = await pool.query(`SELECT value FROM system_settings WHERE key = 'ades_url' LIMIT 1`).catch(() => ({ rows: [] }));
+            url = urlRes.rows?.[0]?.value || '';
+        }
+        if (!url) {
+            return res.status(400).json({ success: false, error: 'URL de OnBase (ades_url) no configurada en el sistema.' });
+        }
+
         const orgRows = await new Promise(resolve => {
-            db.all("SELECT id, section_name, subsection_name, section_code, subsection_code, onbase_user, onbase_pass, onbase_username, onbase_password FROM organization_structure", [], (err, rows) => {
+            db.all("SELECT id, section_name, subsection_name, section_code, subsection_code, center_code, onbase_user, onbase_pass FROM organization_structure", [], (err, rows) => {
                 resolve(rows || []);
             });
         });
 
+        const isScopedUser = Boolean(req.aesScope && !req.aesScope.isAdmin);
+        const scopedOrgId = isScopedUser ? Number(req.aesScope.orgId) : null;
+        const scopedDepKey = isScopedUser ? req.aesScope.depKey : null;
+        if (isScopedUser && scopedDepKey) {
+            bot_key = scopedDepKey;
+        }
+
         const findOrg = (subCode) => {
-            return orgRows.find(o => subCode ? o.subsection_code === subCode : (!o.subsection_code || o.subsection_code === '')) || null;
+            if (subCode) return orgRows.find(o => o.subsection_code === subCode) || null;
+            return orgRows.find(o => String(o.section_code || '').trim() === '9224' && (!o.subsection_code || o.subsection_code === ''))
+                || orgRows.find(o => Number(o.id) === 6)
+                || null;
         };
 
         const orgSub = findOrg('') || { id: 6, section_name: 'Subdirección de Centro', subsection_code: '', onbase_user: 'TVILLAMIZARJ', onbase_pass: 'Sena2026**onbase' };
         const orgAdmin = findOrg('9224.2') || { id: 7, subsection_name: 'Grupo Administración Educativa', subsection_code: '9224.2', onbase_user: 'luepitar', onbase_pass: 'Automatizador2026*' };
         const orgForm = findOrg('9224.4') || { id: 8, subsection_name: 'Grupo de Formación Profesional Integral', subsection_code: '9224.4', onbase_user: 'EDHERNANDEZM', onbase_pass: 'Sena2026**onbase' };
+        const orgRelCorp = orgRows.find(o => String(o.section_code || '').trim() === '681040' || String(o.center_code || '').trim() === '681040' || Number(o.id) === 9) || null;
 
-        const getU = (org, fallbackU) => (org?.onbase_user || org?.onbase_username || fallbackU).trim();
-        const getP = (org, fallbackP) => (org?.onbase_pass || org?.onbase_password || fallbackP).trim();
+        const getU = (org, fallbackU) => String(org?.onbase_user || org?.onbase_username || fallbackU).trim();
+        const getP = (org, fallbackP) => String(org?.onbase_pass || org?.onbase_password || fallbackP).trim();
 
         botSessions['9224'].onbaseUser = getU(orgSub, 'TVILLAMIZARJ');
         botSessions['9224.4'].onbaseUser = getU(orgForm, 'EDHERNANDEZM');
         botSessions['9224.2'].onbaseUser = getU(orgAdmin, 'luepitar');
+        botSessions['681040'].onbaseUser = getU(orgRelCorp, 'Sin configurar');
+
+        const buildRelCorpCreds = () => {
+            const relU = getU(orgRelCorp, '');
+            const relP = getP(orgRelCorp, '');
+            return {
+                depKey: '681040',
+                depName: orgRelCorp?.section_name || 'Grupo de Promoción y Relaciones Corporativas',
+                depCode: '681040',
+                username: relU,
+                password: relP,
+                missingCredentials: (!relU || !relP),
+                rule: 'Bot 5 · Relaciones Corporativas (681040)'
+            };
+        };
 
         const resolveDocCreds = (doc) => {
+            if (isScopedUser && scopedDepKey === '681040') {
+                return buildRelCorpCreds();
+            }
+
             const explicitTarget = bot_key || (target_user && target_user !== 'auto' ? target_user : null);
             if (explicitTarget) {
                 const tu = String(explicitTarget).toLowerCase().trim();
+                if (tu.includes('681040') || tu.includes('68.1080') || tu.includes('relaciones') || tu.includes('corporativas')) {
+                    return buildRelCorpCreds();
+                }
                 if (tu.includes('edhernandezm') || tu.includes('formacion') || tu.includes('9224.4')) {
                     return {
                         depKey: '9224.4',
@@ -5246,6 +6953,9 @@ exports.executeAutomation = async (req, res) => {
             }
 
             if (!doc) {
+                if (req.user && Number(req.user.organization_id) === 9) {
+                    return buildRelCorpCreds();
+                }
                 return {
                     depKey: '9224.4',
                     depName: orgForm.subsection_name || 'Grupo de Formación Profesional Integral',
@@ -5257,6 +6967,10 @@ exports.executeAutomation = async (req, res) => {
             }
 
             const text = `${doc.subserie || ''} ${doc.subseries_code || ''} ${doc.series_code || ''} ${doc.expediente_code || ''} ${doc.filename || ''}`.toUpperCase();
+
+            if (text.includes('681040') || text.includes('68.1080') || Number(doc.organization_id) === 9 || Number(doc.series_dep_id) === 9) {
+                return buildRelCorpCreds();
+            }
 
             if (text.includes('9224.4') || text.includes('68.9224.4') || doc.organization_id === 8 || doc.series_dep_id === 8) {
                 return {
@@ -5291,6 +7005,9 @@ exports.executeAutomation = async (req, res) => {
                 };
             }
 
+            if (req.user && Number(req.user.organization_id) === 9) {
+                return buildRelCorpCreds();
+            }
             if (req.user && req.user.organization_id === 8) {
                 return {
                     depKey: '9224.4',
@@ -5326,17 +7043,28 @@ exports.executeAutomation = async (req, res) => {
         if (Array.isArray(documentIds) && documentIds.length > 0) {
             try {
                 const validDocIds = documentIds.map(x => parseInt(x, 10)).filter(x => Number.isInteger(x) && x > 0);
+                const docScopeSql = isScopedUser
+                    ? `SELECT d.*, e.expediente_code, e.title as exp_title, e.opening_date, e.subserie, e.metadata_values as exp_meta
+                       FROM documents d
+                       LEFT JOIN expedientes e ON d.expediente_id = e.id
+                       WHERE d.id = ANY($1::int[]) AND d.organization_id = $2`
+                    : `SELECT d.*, e.expediente_code, e.title as exp_title, e.opening_date, e.subserie, e.metadata_values as exp_meta
+                       FROM documents d
+                       LEFT JOIN expedientes e ON d.expediente_id = e.id
+                       WHERE d.id = ANY($1::int[])`;
+                const docScopeParams = isScopedUser ? [validDocIds, scopedOrgId] : [validDocIds];
                 const [typCatRes, serCatRes, subCatRes, docsQueryRes] = await Promise.all([
                     pool.query('SELECT id, series_id, subseries_id, typology_name, onbase_name FROM trd_typologies ORDER BY id ASC'),
                     pool.query('SELECT id, series_code, series_name, dependency_id FROM trd_series'),
                     pool.query('SELECT id, series_id, subseries_code, subseries_name FROM trd_subseries'),
-                    pool.query(`
-                        SELECT d.*, e.expediente_code, e.title as exp_title, e.opening_date, e.subserie, e.metadata_values as exp_meta
-                        FROM documents d
-                        LEFT JOIN expedientes e ON d.expediente_id = e.id
-                        WHERE d.id = ANY($1::int[])
-                    `, [validDocIds])
+                    pool.query(docScopeSql, docScopeParams)
                 ]);
+                if (isScopedUser && validDocIds.length > 0 && (!docsQueryRes.rows || docsQueryRes.rows.length === 0)) {
+                    return res.status(403).json({
+                        success: false,
+                        error: 'No tiene permisos para cargar documentos de otras dependencias.'
+                    });
+                }
 
                 const serById = new Map();
                 const serByCode = new Map();
@@ -5424,14 +7152,7 @@ exports.executeAutomation = async (req, res) => {
                     try { docMeta = typeof r.metadata_values === 'string' ? JSON.parse(r.metadata_values) : (r.metadata_values || {}); } catch {}
                     const combinedMeta = { ...meta, ...docMeta };
 
-                    const metaString = [1, 2, 3, 4, 5, 6, 7, 8]
-                        .map(i => combinedMeta[`valor${i}`] || combinedMeta[`Metadato ${i}`] || '')
-                        .map(v => String(v).trim())
-                        .filter(Boolean)
-                        .join(' ')
-                        .trim();
-
-                    const joinedName = metaString || r.exp_title || r.filename;
+                    const joinedName = resolveDocumentDisplayName(r, combinedMeta);
                     const catalogTyp = findCatalogOnBaseTypology(r.typology_name);
                     const aesTypology = catalogTyp || r.typology_onbase_name || null;
 
@@ -5479,6 +7200,16 @@ exports.executeAutomation = async (req, res) => {
                 depKey: bKey,
                 docs: []
             });
+        }
+
+        for (const batch of depBatches) {
+            if (batch.missingCredentials || !batch.username || !batch.password) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'ONBASE_CREDS_REQUIRED',
+                    error: `Debe configurar primero su Usuario y Contraseña de OnBase para ${batch.depName || batch.depKey} en el botón "🔐 Mis Credenciales OnBase" antes de iniciar su robot.`
+                });
+            }
         }
 
         const launchedBots = [];
@@ -5587,53 +7318,383 @@ exports.executeAutomation = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────
 exports.verifyExpedientesOnBase = async (req, res) => {
     try {
-        const { expedienteCodes, expedienteIds, url, target_user } = req.body || {};
-        let codesToVerify = Array.isArray(expedienteCodes) ? expedienteCodes.filter(Boolean) : [];
+        const isScopedUser = Boolean(req.aesScope && !req.aesScope.isAdmin);
+        const scopedOrgId = isScopedUser ? Number(req.aesScope.orgId) : null;
+        const scopedDepKey = isScopedUser ? req.aesScope.depKey : null;
+
+        const {
+            expedienteCodes,
+            expedienteIds,
+            scope, // 'selected' | 'por_revisar' | 'cargados_sin_verificar' | 'todos_con_codigo'
+            dependency,
+            subserie,
+            search,
+            limit,
+            autoReuploadMissing,
+            autoRequeueMissing,
+            url,
+            target_user
+        } = req.body || {};
+
+        if (botSessions['VERIFICADOR'].running) {
+            if (isScopedUser && Number(botSessions['VERIFICADOR'].ownerOrgId) !== scopedOrgId) {
+                return res.status(409).json({
+                    success: false,
+                    error: 'El Bot Auditor (Bot 4) está siendo utilizado en este momento por otra dependencia. Por favor intente nuevamente en unos minutos.'
+                });
+            }
+            return res.status(409).json({
+                success: false,
+                error: 'El Bot Verificador ya se encuentra ejecutando una auditoría activa en OnBase. Puede ver su progreso en tiempo real o detenerlo si desea cambiar el lote.'
+            });
+        }
+
+        if (isScopedUser && scopedOrgId) {
+            const credCheck = await pool.query(
+                `SELECT onbase_user, onbase_pass FROM organization_structure WHERE id = $1 LIMIT 1`,
+                [scopedOrgId]
+            );
+            const cr = credCheck.rows?.[0];
+            const crUser = String(cr?.onbase_user || '').trim();
+            const crPass = String(cr?.onbase_pass || '').trim();
+            if (!crUser || !crPass) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'ONBASE_CREDS_REQUIRED',
+                    error: 'Debe configurar primero su Usuario y Contraseña de OnBase antes de usar el Bot Auditor.'
+                });
+            }
+        }
+
+        const effectiveAutoRequeue = autoRequeueMissing !== undefined
+            ? !!autoRequeueMissing
+            : (autoReuploadMissing !== undefined ? !!autoReuploadMissing : true);
+
+        let codesToVerify = Array.isArray(expedienteCodes)
+            ? [...new Set(expedienteCodes.map(c => String(c || '').trim()).filter(Boolean))]
+            : [];
+
+        if (isScopedUser && codesToVerify.length > 0 && scopedOrgId) {
+            const allowedCodesRes = await pool.query(
+                `SELECT DISTINCT TRIM(e.expediente_code) AS expediente_code
+                 FROM expedientes e
+                 LEFT JOIN documents d ON d.expediente_id = e.id
+                 WHERE TRIM(e.expediente_code) = ANY($1::text[])
+                   AND (d.organization_id = $2 OR e.subserie LIKE '%681040%')`,
+                [codesToVerify, scopedOrgId]
+            );
+            codesToVerify = (allowedCodesRes.rows || []).map(r => r.expediente_code).filter(Boolean);
+            if (codesToVerify.length === 0) {
+                return res.status(403).json({
+                    success: false,
+                    error: 'No tiene permisos para auditar los expedientes seleccionados.'
+                });
+            }
+        }
 
         if (codesToVerify.length === 0 && Array.isArray(expedienteIds) && expedienteIds.length > 0) {
             const validIds = expedienteIds.map(id => parseInt(id, 10)).filter(id => !isNaN(id));
             if (validIds.length > 0) {
-                const qRes = await pool.query(`SELECT DISTINCT expediente_code FROM expedientes WHERE id = ANY($1::int[]) AND expediente_code IS NOT NULL`, [validIds]);
+                const qSql = isScopedUser
+                    ? `SELECT DISTINCT TRIM(e.expediente_code) AS expediente_code
+                       FROM expedientes e
+                       LEFT JOIN documents d ON d.expediente_id = e.id
+                       WHERE e.id = ANY($1::int[]) AND e.expediente_code IS NOT NULL AND TRIM(e.expediente_code) != ''
+                         AND (d.organization_id = $2 OR e.subserie LIKE '%681040%')`
+                    : `SELECT DISTINCT TRIM(expediente_code) AS expediente_code
+                       FROM expedientes
+                       WHERE id = ANY($1::int[]) AND expediente_code IS NOT NULL AND TRIM(expediente_code) != ''`;
+                const qRes = await pool.query(qSql, isScopedUser ? [validIds, scopedOrgId] : [validIds]);
                 codesToVerify = (qRes.rows || []).map(r => r.expediente_code).filter(Boolean);
             }
         }
 
+        // Selección masiva por alcance (sin cuello de botella de 5 expedientes)
+        if (codesToVerify.length === 0 && scope) {
+            const maxLimit = Math.min(Math.max(parseInt(limit || '500', 10) || 500, 1), 3000);
+            const conds = [`e.expediente_code IS NOT NULL`, `TRIM(e.expediente_code) != ''`];
+            const qParams = [];
+
+            if (isScopedUser && scopedOrgId) {
+                qParams.push(scopedOrgId);
+                conds.push(`d.organization_id = $${qParams.length}`);
+            }
+
+            if (scope === 'cargados_sin_verificar') {
+                conds.push(`d.status = 'Cargado' AND COALESCE(d.onbase_verified, 0) < 2`);
+            } else if (scope === 'por_revisar') {
+                conds.push(`COALESCE(d.onbase_verified, 0) < 2`);
+            }
+
+            const effDep = isScopedUser ? scopedDepKey : dependency;
+            if (effDep && effDep !== 'all') {
+                if (effDep === '9224.4') conds.push(`(e.subserie LIKE '%9224.4%' OR d.organization_id = 8)`);
+                else if (effDep === '9224.2') conds.push(`(e.subserie LIKE '%9224.2%' OR d.organization_id = 7)`);
+                else if (effDep === '9224') conds.push(`(e.subserie LIKE '%9224-%' OR d.organization_id = 6)`);
+                else if (effDep === '681040') conds.push(`(e.subserie LIKE '%681040%' OR d.organization_id = 9)`);
+            }
+
+            if (subserie && subserie !== 'all') {
+                qParams.push(String(subserie).trim());
+                conds.push(`TRIM(e.subserie) = $${qParams.length}`);
+            }
+
+            if (search && String(search).trim()) {
+                qParams.push(`%${String(search).trim()}%`);
+                const pIdx = qParams.length;
+                conds.push(`(e.expediente_code ILIKE $${pIdx} OR COALESCE(e.title, '') ILIKE $${pIdx} OR COALESCE(e.subserie, '') ILIKE $${pIdx} OR COALESCE(CAST(e.metadata_values AS TEXT), '') ILIKE $${pIdx})`);
+            }
+
+            qParams.push(maxLimit);
+            const scopeSql = `
+                SELECT sub.expediente_code
+                FROM (
+                    SELECT DISTINCT TRIM(e.expediente_code) AS expediente_code, MIN(e.subserie) AS subserie
+                    FROM documents d
+                    INNER JOIN expedientes e ON d.expediente_id = e.id
+                    WHERE ${conds.join(' AND ')}
+                    GROUP BY TRIM(e.expediente_code)
+                    ORDER BY MIN(e.subserie) ASC NULLS LAST, TRIM(e.expediente_code) ASC
+                    LIMIT $${qParams.length}
+                ) sub
+            `;
+            const qRes = await pool.query(scopeSql, qParams);
+            codesToVerify = (qRes.rows || []).map(r => r.expediente_code).filter(Boolean);
+        }
+
         if (codesToVerify.length === 0) {
-            // Tomar los últimos 5 expedientes con documentos Cargados pendientes de verificar
-            const qRes = await pool.query(`
-                SELECT DISTINCT e.expediente_code
-                FROM documents d
-                INNER JOIN expedientes e ON d.expediente_id = e.id
-                WHERE d.status = 'Cargado' AND COALESCE(d.onbase_verified, 0) < 2 AND e.expediente_code IS NOT NULL
-                LIMIT 5
-            `);
+            const fbSql = isScopedUser
+                ? `SELECT DISTINCT TRIM(e.expediente_code) AS expediente_code
+                   FROM documents d
+                   INNER JOIN expedientes e ON d.expediente_id = e.id
+                   WHERE d.organization_id = $1 AND d.status = 'Cargado' AND COALESCE(d.onbase_verified, 0) < 2 AND e.expediente_code IS NOT NULL AND TRIM(e.expediente_code) != ''
+                   LIMIT 25`
+                : `SELECT DISTINCT TRIM(e.expediente_code) AS expediente_code
+                   FROM documents d
+                   INNER JOIN expedientes e ON d.expediente_id = e.id
+                   WHERE d.status = 'Cargado' AND COALESCE(d.onbase_verified, 0) < 2 AND e.expediente_code IS NOT NULL AND TRIM(e.expediente_code) != ''
+                   LIMIT 25`;
+            const qRes = await pool.query(fbSql, isScopedUser ? [scopedOrgId] : []);
             codesToVerify = (qRes.rows || []).map(r => r.expediente_code).filter(Boolean);
         }
 
         if (codesToVerify.length === 0) {
             return res.status(400).json({
                 success: false,
-                error: 'Seleccione al menos un expediente con código válido para verificar en OnBase.'
+                error: 'No se encontraron expedientes con código OnBase válido para los filtros seleccionados.'
             });
         }
 
-        // Lanzar el Bot Verificador Independiente en segundo plano y responder de inmediato
         runStandaloneVerifierBot({
             expedienteCodes: codesToVerify,
             url,
-            targetUser: target_user,
-            triggerSource: 'Verificación Manual Solicitada'
+            targetUser: isScopedUser ? scopedDepKey : target_user,
+            autoRequeueMissing: effectiveAutoRequeue,
+            triggerSource: scope ? `Auditoría Masiva Índice Electrónico (${scope})` : 'Auditoría Índice Electrónico Solicitada',
+            ownerOrgId: isScopedUser ? scopedOrgId : null,
+            ownerDepKey: isScopedUser ? scopedDepKey : null
         }).catch(err => console.error('[VERIFY-EXP-ERR]', err));
+
+        const previewCodes = codesToVerify.length <= 6
+            ? codesToVerify.join(', ')
+            : `${codesToVerify.slice(0, 5).join(', ')} ... (+${codesToVerify.length - 5} más)`;
+
+        const vSessSnap = botSessions['VERIFICADOR'];
+        const botsOut = isScopedUser
+            ? {
+                ...(scopedDepKey && botSessions[scopedDepKey] ? { [scopedDepKey]: buildBotsStatusMap()[scopedDepKey] } : {}),
+                VERIFICADOR: sanitizeVerifierForScopedUser(buildBotsStatusMap().VERIFICADOR, vSessSnap, scopedOrgId)
+            }
+            : buildBotsStatusMap();
 
         return res.json({
             success: true,
             activeBotKey: 'VERIFICADOR',
+            totalExpedientes: codesToVerify.length,
             expedienteCodes: codesToVerify,
-            message: `🔍 Bot Verificador Independiente iniciado para auditar ${codesToVerify.length} expediente(s) en OnBase (${codesToVerify.join(', ')}).`,
-            bots: buildBotsStatusMap()
+            autoRequeueMissing: effectiveAutoRequeue,
+            message: `🔍 Bot Verificador por Índice Electrónico iniciado sobre ${codesToVerify.length} expediente(s) (${previewCodes}).`,
+            bots: botsOut
         });
     } catch (err) {
         return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
+exports.exportVerificationExcel = async (req, res) => {
+    try {
+        if (!XLSX) {
+            return res.status(500).json({ error: 'Librería XLSX no disponible en el servidor.' });
+        }
+        const isScopedUser = Boolean(req.aesScope && !req.aesScope.isAdmin);
+        const scopedOrgId = isScopedUser ? Number(req.aesScope.orgId) : null;
+        const { dependency, subserie, filter, search } = req.query || {};
+        const conds = [`e.expediente_code IS NOT NULL`, `TRIM(e.expediente_code) != ''`];
+        const params = [];
+
+        if (isScopedUser && scopedOrgId) {
+            params.push(scopedOrgId);
+            conds.push(`d.organization_id = $${params.length}`);
+        } else if (dependency && dependency !== 'all') {
+            if (dependency === '9224.4') conds.push(`(e.subserie LIKE '%9224.4%' OR d.organization_id = 8)`);
+            else if (dependency === '9224.2') conds.push(`(e.subserie LIKE '%9224.2%' OR d.organization_id = 7)`);
+            else if (dependency === '9224') conds.push(`(e.subserie LIKE '%9224-%' OR d.organization_id = 6)`);
+            else if (dependency === '681040') conds.push(`(e.subserie LIKE '%681040%' OR d.organization_id = 9)`);
+        }
+        if (subserie && subserie !== 'all') {
+            params.push(String(subserie).trim());
+            conds.push(`TRIM(e.subserie) = $${params.length}`);
+        }
+        if (search && String(search).trim()) {
+            params.push(`%${String(search).trim()}%`);
+            const pIdx = params.length;
+            conds.push(`(e.expediente_code ILIKE $${pIdx} OR COALESCE(e.title, '') ILIKE $${pIdx} OR COALESCE(d.filename, '') ILIKE $${pIdx} OR COALESCE(d.typology_name, '') ILIKE $${pIdx})`);
+        }
+
+        const sql = `
+            SELECT
+                d.id AS doc_id,
+                d.expediente_id,
+                TRIM(e.expediente_code) AS expediente_code,
+                e.title AS expediente_title,
+                e.subserie,
+                d.filename,
+                d.typology_name,
+                d.status,
+                d.file_size,
+                d.file_md5,
+                d.onbase_doc_id,
+                d.ades_id,
+                d.onbase_orden,
+                d.onbase_incorporated_at,
+                COALESCE(d.onbase_verified, 0) AS onbase_verified,
+                d.onbase_verify_stage,
+                d.onbase_verified_at,
+                d.onbase_found_count,
+                d.load_date
+            FROM documents d
+            INNER JOIN expedientes e ON e.id = d.expediente_id
+            WHERE ${conds.join(' AND ')}
+            ORDER BY e.subserie ASC NULLS LAST, TRIM(e.expediente_code) ASC, d.id ASC
+        `;
+        const qRes = await pool.query(sql, params);
+        const rows = qRes.rows || [];
+
+        const expMap = new Map();
+        for (const r of rows) {
+            const code = r.expediente_code;
+            if (!expMap.has(code)) {
+                const sub = String(r.subserie || '');
+                const dep = sub.includes('681040')
+                    ? '681040 Relaciones Corporativas'
+                    : (sub.includes('9224.4') ? '9224.4 Formación Profesional' : (sub.includes('9224.2') ? '9224.2 Administración Educativa' : '9224 Subdirección de Centro'));
+                const usr = sub.includes('681040')
+                    ? (botSessions['681040']?.onbaseUser || 'Rel. Corporativas')
+                    : (sub.includes('9224.4') ? 'EDHERNANDEZM' : (sub.includes('9224.2') ? 'luepitar' : 'TVILLAMIZARJ'));
+                expMap.set(code, {
+                    expediente_code: code,
+                    title: r.expediente_title || '',
+                    subserie: sub,
+                    dependencia: dep,
+                    usuario_onbase: usr,
+                    total_docs: 0,
+                    ok_docs: 0,
+                    md5_docs: 0,
+                    cargado_sin_ok: 0,
+                    pendientes: 0,
+                    faltantes_indice: 0,
+                    onbase_found_count: r.onbase_found_count ?? '',
+                    last_verified_at: null,
+                    docs: []
+                });
+            }
+            const g = expMap.get(code);
+            g.total_docs += 1;
+            if (Number(r.onbase_verified) === 2) g.ok_docs += 1;
+            else if (r.status === 'Cargado') g.cargado_sin_ok += 1;
+            if (r.status === 'Pendiente') g.pendientes += 1;
+            if (Number(r.onbase_verified) === -1) g.faltantes_indice += 1;
+            if (String(r.onbase_verify_stage || '').includes('MD5')) g.md5_docs += 1;
+            if (r.onbase_found_count !== null && r.onbase_found_count !== undefined) g.onbase_found_count = r.onbase_found_count;
+            if (r.onbase_verified_at && (!g.last_verified_at || new Date(r.onbase_verified_at) > new Date(g.last_verified_at))) {
+                g.last_verified_at = r.onbase_verified_at;
+            }
+            g.docs.push(r);
+        }
+
+        let expGroups = Array.from(expMap.values());
+        if (filter === 'VerificadosOK') expGroups = expGroups.filter(g => g.total_docs > 0 && g.ok_docs === g.total_docs);
+        else if (filter === 'PorRevisar') expGroups = expGroups.filter(g => g.ok_docs < g.total_docs);
+        else if (filter === 'ConPendientes') expGroups = expGroups.filter(g => g.pendientes > 0 || g.faltantes_indice > 0);
+
+        const summarySheetData = expGroups.map(g => {
+            const pct = g.total_docs > 0 ? Math.round((g.ok_docs / g.total_docs) * 100) : 0;
+            let auditStatus = 'PENDIENTE DE AUDITORÍA';
+            if (g.total_docs > 0 && g.ok_docs === g.total_docs) auditStatus = '100% COMPLETO EN ONBASE ✅';
+            else if (g.faltantes_indice > 0) auditStatus = 'INCOMPLETO EN ÍNDICE ELECTRÓNICO ⚠️';
+            else if (g.ok_docs > 0) auditStatus = 'PARCIALMENTE VERIFICADO';
+
+            return {
+                'Código Expediente OnBase': g.expediente_code,
+                'Expediente / Titular': g.title,
+                'Subserie TRD': g.subserie,
+                'Dependencia': g.dependencia,
+                'Cuenta OnBase': g.usuario_onbase,
+                'Docs Locales': g.total_docs,
+                'Docs en Índice OnBase': g.onbase_found_count !== '' ? g.onbase_found_count : '-',
+                'Confirmados OK': g.ok_docs,
+                'Confirmados por MD5 Exacto': g.md5_docs,
+                'Cargados Sin Auditar': g.cargado_sin_ok,
+                'En Cola Pendientes': g.pendientes,
+                '% Integridad AES': `${pct}%`,
+                'Estado Conciliación': auditStatus,
+                'Última Verificación': g.last_verified_at ? new Date(g.last_verified_at).toLocaleString('es-CO') : '-'
+            };
+        });
+
+        const allowedCodes = new Set(expGroups.map(g => g.expediente_code));
+        const detailSheetData = rows.filter(r => allowedCodes.has(r.expediente_code)).map(r => ({
+            'ID Documento Local': r.doc_id,
+            'Código Expediente OnBase': r.expediente_code,
+            'Expediente / Titular': r.expediente_title || '',
+            'Subserie TRD': r.subserie || '',
+            'Archivo Local': r.filename || '',
+            'Tipología Documental': r.typology_name || '',
+            'Tamaño (Bytes)': r.file_size || '',
+            'Huella MD5 Local': r.file_md5 || '',
+            'ID Documento OnBase': r.onbase_doc_id || r.ades_id || '',
+            'Orden en Índice Electrónico': r.onbase_orden || '',
+            'Fecha Incorporación OnBase': r.onbase_incorporated_at || '',
+            'Estado Automatizador': r.status || 'Pendiente',
+            'Resultado Auditoría Índice Electrónico': r.onbase_verify_stage || (Number(r.onbase_verified) === 2 ? 'Confirmado OK ✅' : 'Sin auditar'),
+            'Fecha Verificación': r.onbase_verified_at ? new Date(r.onbase_verified_at).toLocaleString('es-CO') : ''
+        }));
+
+        const wb = XLSX.utils.book_new();
+        const ws1 = XLSX.utils.json_to_sheet(summarySheetData.length > 0 ? summarySheetData : [{ Estado: 'Sin registros para el filtro seleccionado' }]);
+        ws1['!cols'] = [
+            { wch: 20 }, { wch: 42 }, { wch: 18 }, { wch: 28 }, { wch: 16 },
+            { wch: 13 }, { wch: 18 }, { wch: 15 }, { wch: 22 }, { wch: 18 },
+            { wch: 16 }, { wch: 15 }, { wch: 34 }, { wch: 22 }
+        ];
+        XLSX.utils.book_append_sheet(wb, ws1, 'Resumen Expedientes AES');
+
+        const ws2 = XLSX.utils.json_to_sheet(detailSheetData.length > 0 ? detailSheetData : [{ Estado: 'Sin documentos' }]);
+        ws2['!cols'] = [
+            { wch: 14 }, { wch: 20 }, { wch: 36 }, { wch: 16 }, { wch: 38 },
+            { wch: 36 }, { wch: 14 }, { wch: 36 }, { wch: 18 }, { wch: 14 },
+            { wch: 18 }, { wch: 16 }, { wch: 42 }, { wch: 22 }
+        ];
+        XLSX.utils.book_append_sheet(wb, ws2, 'Detalle Documentos y MD5');
+
+        const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+        const dateSlug = new Date().toISOString().slice(0, 10);
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="Conciliacion_Indice_Electronico_AES_${dateSlug}.xlsx"`);
+        return res.send(buf);
+    } catch (err) {
+        console.error('[EXPORT-VERIFY-EXCEL]', err);
+        return res.status(500).json({ error: err.message });
     }
 };
 
@@ -5679,9 +7740,14 @@ exports.toggleAutoVerify = async (req, res) => {
 exports.unlockBotSession = async (req, res) => {
     try {
         const { bot } = req.body || {};
-        const key = resolveBotKey(bot || '9224.4');
+        const defaultKey = (req.aesScope && !req.aesScope.isAdmin) ? req.aesScope.depKey : '9224.4';
+        const key = resolveBotKey(bot || defaultKey);
+        const access = assertBotAccess(req, key);
+        if (!access.ok) {
+            return res.status(access.status).json({ success: false, error: access.error });
+        }
         const session = botSessions[key];
-        const result = await performBotUnlockProcedure(session, 'Trámite de desbloqueo remoto solicitado por el Director');
+        const result = await performBotUnlockProcedure(session, 'Trámite de desbloqueo remoto solicitado');
         return res.json({
             ...result,
             botKey: key,
@@ -5696,9 +7762,12 @@ exports.skipVerifierWait = async (req, res) => {
     try {
         const { bot } = req.body || {};
         let skippedAny = false;
-        for (const k of ['9224', '9224.4', '9224.2']) {
+        const candidateKeys = (req.aesScope && !req.aesScope.isAdmin)
+            ? [req.aesScope.depKey].filter(Boolean)
+            : ['9224', '9224.4', '9224.2', '681040'];
+        for (const k of candidateKeys) {
             if (!bot || bot === 'all' || resolveBotKey(bot) === k) {
-                if (botSessions[k].waitingForVerifier) {
+                if (botSessions[k]?.waitingForVerifier) {
                     botSessions[k].skipVerifierWait = true;
                     skippedAny = true;
                 }
@@ -6022,8 +8091,13 @@ exports.getPM2Logs = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────
 exports.clickActivePage = async (req, res) => {
     const { x, y, clickCount = 1, button = 'left', bot } = req.body || {};
-    const session = getActiveOrRequestedBot(bot || req.query?.bot);
-    const targetPage = session?.page || activePage;
+    const targetKey = (bot || req.query?.bot)
+        ? resolveBotKey(bot || req.query?.bot)
+        : (req.aesScope && !req.aesScope.isAdmin ? req.aesScope.depKey : getActiveOrRequestedBot().botKey);
+    const access = assertBotAccess(req, targetKey);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const session = botSessions[targetKey] || getActiveOrRequestedBot(bot || req.query?.bot);
+    const targetPage = session?.page || (!req.aesScope?.isAdmin ? null : activePage);
     if (!targetPage) {
         return res.status(400).json({ error: `No hay sesión activa en ${session?.label || 'el navegador'}` });
     }
@@ -6043,8 +8117,13 @@ exports.clickActivePage = async (req, res) => {
 
 exports.typeActivePage = async (req, res) => {
     const { text, bot } = req.body || {};
-    const session = getActiveOrRequestedBot(bot || req.query?.bot);
-    const targetPage = session?.page || activePage;
+    const targetKey = (bot || req.query?.bot)
+        ? resolveBotKey(bot || req.query?.bot)
+        : (req.aesScope && !req.aesScope.isAdmin ? req.aesScope.depKey : getActiveOrRequestedBot().botKey);
+    const access = assertBotAccess(req, targetKey);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const session = botSessions[targetKey] || getActiveOrRequestedBot(bot || req.query?.bot);
+    const targetPage = session?.page || (!req.aesScope?.isAdmin ? null : activePage);
     if (!targetPage) {
         return res.status(400).json({ error: `No hay sesión activa en ${session?.label || 'el navegador'}` });
     }
@@ -6060,8 +8139,13 @@ exports.typeActivePage = async (req, res) => {
 
 exports.pressKeyActivePage = async (req, res) => {
     const { key, bot } = req.body || {};
-    const session = getActiveOrRequestedBot(bot || req.query?.bot);
-    const targetPage = session?.page || activePage;
+    const targetKey = (bot || req.query?.bot)
+        ? resolveBotKey(bot || req.query?.bot)
+        : (req.aesScope && !req.aesScope.isAdmin ? req.aesScope.depKey : getActiveOrRequestedBot().botKey);
+    const access = assertBotAccess(req, targetKey);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const session = botSessions[targetKey] || getActiveOrRequestedBot(bot || req.query?.bot);
+    const targetPage = session?.page || (!req.aesScope?.isAdmin ? null : activePage);
     if (!targetPage) {
         return res.status(400).json({ error: `No hay sesión activa en ${session?.label || 'el navegador'}` });
     }
@@ -6074,3 +8158,57 @@ exports.pressKeyActivePage = async (req, res) => {
         return res.status(500).json({ error: err.message });
     }
 };
+
+// Sincronizar en memoria del Bot Verificador cuando el Director da OK manual o devuelve a Pendiente
+exports.syncManualVerifyInVerifierMemory = ({ action = 'ok', documentIds = [], expedienteIds = [] } = {}) => {
+    const vSession = botSessions['VERIFICADOR'];
+    if (!vSession) return;
+    const isOk = action === 'ok';
+    const docIdSet = new Set((Array.isArray(documentIds) ? documentIds : []).map(Number).filter(Boolean));
+    const expIdSet = new Set((Array.isArray(expedienteIds) ? expedienteIds : []).map(Number).filter(Boolean));
+    if (docIdSet.size === 0 && expIdSet.size === 0) return;
+
+    const patchSnapshot = (snap) => {
+        if (!snap || !Array.isArray(snap.documents)) return;
+        const expMatch = snap.expedienteId && expIdSet.has(Number(snap.expedienteId));
+        let changed = false;
+        snap.documents.forEach(ld => {
+            if (!ld) return;
+            const docMatch = expMatch || (ld.id && docIdSet.has(Number(ld.id)));
+            if (!docMatch) return;
+            changed = true;
+            if (isOk) {
+                ld.verifyState = 'cargado';
+                ld.dbStatus = 'Cargado';
+                ld.onbase_verify_stage = 'Verificado Manualmente OK ✅';
+                ld.matchedRow = 'Aprobado Manualmente OK ✅';
+                ld.updatedAt = new Date().toISOString();
+            } else {
+                ld.verifyState = 'pendiente';
+                ld.dbStatus = 'Pendiente';
+                ld.onbase_verify_stage = null;
+                ld.matchedRow = 'Devuelto manualmente a Pendiente';
+                ld.updatedAt = new Date().toISOString();
+            }
+        });
+        if (changed) {
+            const vCnt = snap.documents.filter(d => d.verifyState === 'cargado').length;
+            const mCnt = snap.documents.filter(d => d.verifyState === 'no_cargado').length;
+            snap.verifiedCount = vCnt;
+            snap.missingCount = mCnt;
+            if (mCnt === 0 && vCnt === snap.documents.length && snap.documents.length > 0) {
+                snap.status = 'VERIFICADO_OK';
+            } else if (mCnt > 0) {
+                snap.status = 'INCOMPLETO';
+            }
+            snap.updatedAt = new Date().toISOString();
+        }
+    };
+
+    if (vSession.liveVerification) patchSnapshot(vSession.liveVerification);
+    if (Array.isArray(vSession.recentVerifications)) {
+        vSession.recentVerifications.forEach(patchSnapshot);
+    }
+};
+
+exports._internals = { findCatalogOnBaseTypology, resolveDocumentDisplayName };

@@ -17,14 +17,21 @@ router.post('/login', (req, res) => {
 
     const cleanDoc = String(document_no || '').trim();
 
-    db.get("SELECT * FROM users WHERE document_no::text = ?", [cleanDoc], async (err, user) => {
+    db.get(
+        `SELECT * FROM users
+         WHERE TRIM(document_no::text) = ?
+            OR (email IS NOT NULL AND TRIM(email) <> '' AND LOWER(TRIM(email)) = LOWER(?))
+         ORDER BY CASE WHEN TRIM(document_no::text) = ? THEN 0 ELSE 1 END, id ASC
+         LIMIT 1`,
+        [cleanDoc, cleanDoc, cleanDoc],
+        async (err, user) => {
         if (err) {
             console.error('[AUTH] DB Error:', err);
             return res.status(500).json({ error: `Error de base de datos: ${err.message}` });
         }
         if (!user) {
             console.warn('[AUTH] User not found');
-            try { logActivity(null, 'Invitado', 'anonimo', 'LOGIN_FALLIDO_USUARIO_INEXISTENTE', `Intento de login con documento: ${document_no}`, req.ip); } catch (e) {}
+            try { logActivity(null, 'Invitado', 'anonimo', 'LOGIN_FALLIDO_USUARIO_INEXISTENTE', `Intento de login con documento/correo: ${document_no}`, req.ip); } catch (e) {}
             return res.status(401).json({ error: 'Usuario no encontrado' });
         }
 
@@ -35,7 +42,9 @@ router.post('/login', (req, res) => {
         }
 
         console.log(`[AUTH] User found: ${user.full_name}, checking password...`);
-        const validPassword = bcrypt.compareSync(password, user.password_hash);
+        const rawPass = String(password || '');
+        const validPassword = bcrypt.compareSync(rawPass, user.password_hash)
+            || (rawPass.includes('@') && bcrypt.compareSync(rawPass.trim().toLowerCase(), user.password_hash));
         if (!validPassword) {
             console.warn('[AUTH] Invalid password');
             try { logActivity(user.id, user.full_name, user.role, 'LOGIN_FALLIDO_CONTRASENA_INCORRECTA', `Contraseña incorrecta para: ${user.full_name}`, req.ip); } catch (e) {}
@@ -57,12 +66,26 @@ router.post('/login', (req, res) => {
 
         console.log('[AUTH] Login successful');
         const token = jwt.sign(
-            { id: user.id, role: user.role, name: user.full_name, organization_id: user.organization_id || null },
+            {
+                id: user.id,
+                role: user.role,
+                name: user.full_name,
+                organization_id: user.organization_id || null,
+                is_supervisor: Number(user.is_supervisor) === 1 ? 1 : 0,
+                supervisor_id: user.supervisor_id || null
+            },
             SECRET_KEY,
             { expiresIn: '8h' }
         );
 
         try { logActivity(user.id, user.full_name, user.role, 'LOGIN_EXITOSO', `Inicio de sesión exitoso`, req.ip); } catch (e) {}
+
+        // Cookie HttpOnly de seguridad para bloquear acceso directo a /api/documents/file/:id o /uploads en perfiles de solo descarga FUID
+        if (user.role === 'instructor_fuid') {
+            res.setHeader('Set-Cookie', 'sena_fuid_only=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800');
+        } else {
+            res.setHeader('Set-Cookie', 'sena_fuid_only=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+        }
 
         res.json({
             token,
@@ -71,7 +94,12 @@ router.post('/login', (req, res) => {
                 name: user.full_name,
                 role: user.role,
                 organization_id: user.organization_id || null,
-                mustChangePassword: user.must_change_password === 1 || user.must_change_password === true
+                is_supervisor: Number(user.is_supervisor) === 1 ? 1 : 0,
+                supervisor_id: user.supervisor_id || null,
+                contract_number: user.contract_number || null,
+                mustChangePassword: user.role === 'instructor_fuid'
+                    ? false
+                    : (user.must_change_password === 1 || user.must_change_password === true)
             }
         });
     });

@@ -128,25 +128,32 @@ function AesSettings() {
     if (loading) return <div className="p-4">Cargando configuración de AES y Dependencias...</div>;
 
     return (
-        <div className="settings-container" style={{ padding: '24px', maxWidth: '1000px', margin: '0 auto' }}>
-            <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#111827', marginBottom: '8px' }}>
-                Configuraciones del Sistema
-            </h2>
-            <p className="text-muted" style={{ color: '#4b5563', fontSize: '13px', marginBottom: '24px' }}>
-                Establezca los parámetros de conexión de automatización y claves de servicios.
-            </p>
+        <div className="settings-container" style={{ padding: 0, maxWidth: '1180px', width: '100%', minWidth: 0 }}>
+            <div className="module-hero">
+                <div className="module-hero-inner">
+                    <div style={{ minWidth: 0 }}>
+                        <h1 style={{ fontSize: '22px', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
+                            Configuración AES / OnBase
+                        </h1>
+                        <p style={{ color: 'rgba(226, 232, 240, 0.88)', fontSize: '12.5px', margin: '4px 0 0' }}>
+                            Establezca los parámetros de conexión de automatización y claves de servicios.
+                        </p>
+                    </div>
+                </div>
+                <div className="tricolor-bar" />
+            </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
                 {/* CARD 1: General Web Client */}
                 <form onSubmit={handleSaveGeneral} className="card" style={{ padding: '24px', backgroundColor: '#fff', borderRadius: '12px', border: '1px solid #e5e7eb', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
-                        <Globe size={22} className="text-purple-600" />
+                        <Globe size={22} className="text-[#003893]" />
                         <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 'semibold', color: '#1f2937' }}>
                             Acceso al Sistema ECM (OnBase / AES) - General
                         </h3>
                     </div>
                     
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '16px', marginBottom: '20px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '16px', marginBottom: '20px' }}>
                         <div className="form-group">
                             <label style={{ fontSize: '12px', fontWeight: '500', color: '#374151', marginBottom: '6px', display: 'block' }}>
                                 URL del Web Client (Única para todas las dependencias)
@@ -162,7 +169,7 @@ function AesSettings() {
                             />
                         </div>
                         
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '16px' }}>
                             <div className="form-group">
                                 <label style={{ fontSize: '12px', fontWeight: '500', color: '#374151', marginBottom: '6px', display: 'block' }}>
                                     Usuario General (Fallback)
@@ -324,14 +331,14 @@ function AesSettings() {
                                 style={{ width: '100%', padding: '8px 12px', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '13px' }}
                             />
                             <small style={{ color: '#6b7280', marginTop: '6px', display: 'block', lineHeight: '1.4', fontSize: '11px' }}>
-                                Obtenga una clave API gratuita en <a href="https://aistudio.google.com/" target="_blank" rel="noopener noreferrer" style={{ color: '#7c3aed', fontWeight: 'bold', textDecoration: 'underline' }}>Google AI Studio</a> para habilitar las clasificaciones, resúmenes y asistente de chat de IA.
+                                Obtenga una clave API gratuita en <a href="https://aistudio.google.com/" target="_blank" rel="noopener noreferrer" style={{ color: '#003893', fontWeight: 'bold', textDecoration: 'underline' }}>Google AI Studio</a> para habilitar las clasificaciones, resúmenes y asistente de chat de IA.
                             </small>
                         </div>
                     </div>
                 )}
 
                 {message.text && (
-                    <div className={`status ${message.type}`} style={{ padding: '12px', borderRadius: '8px', border: '1px solid', fontSize: '13px', backgroundColor: message.type === 'success' ? '#f0fdf4' : '#fef2f2', borderColor: message.type === 'success' ? '#bbf7d0' : '#fca5a5', color: message.type === 'success' ? '#15803d' : '#b91c1c' }}>
+                    <div className={`status ${message.type}`} style={{ padding: '12px', borderRadius: '8px', border: '1px solid', fontSize: '13px', backgroundColor: message.type === 'success' ? '#F0F5FF' : '#fef2f2', borderColor: message.type === 'success' ? '#93C5FD' : '#fca5a5', color: message.type === 'success' ? '#003893' : '#b91c1c' }}>
                         {message.text}
                     </div>
                 )}

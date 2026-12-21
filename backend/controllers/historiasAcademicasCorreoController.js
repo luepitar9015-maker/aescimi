@@ -6,6 +6,10 @@ const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 const sharp = require('sharp');
 const mammoth = require('mammoth');
 const { pool } = require('../database_pg');
+const { convertFileToPdfBuffer, buildRichPreview } = require('../utils/multiformatService');
+
+let JSZip = null;
+try { JSZip = require('jszip'); } catch (_) {}
 
 let pdfParse = null;
 try { pdfParse = require('pdf-parse'); } catch (_) {}
@@ -163,29 +167,85 @@ async function getOfficial37Typologies() {
         WHERE series_id = 97
         ORDER BY id ASC
     `);
-    return res.rows || [];
+    return (res.rows || []).map((r, idx) => ({ ...r, trd_order: idx + 1 }));
 }
 
-function classifyHistoriaTypology(textSample, typologiesList = []) {
+/**
+ * Determina si un correo de PQRS RESPONDIDAS / PRODUCIDAS pertenece realmente a Historias Académicas (68.9224.4-37)
+ */
+function isHistoriaAcademicaRelevant(combinedText, matchInfo) {
+    if (matchInfo && matchInfo.matchedExp) return true;
+    const norm = normStr(combinedText);
+    if (!norm || norm.length < 15) return false;
+
+    const academicKeywords = /\b(APRENDIZ|APRENDICES|HISTORIA ACADEMICA|HISTORIAS ACADEMICAS|FICHA\s*(?:NO|N|#|:)?\s*\d{6,8}|SOFIA\s*PLUS|ETAPA PRODUCTIVA|ETAPA LECTIVA|ETAPA PRACTICA|RETIRO VOLUNTARIO|APLAZAMIENTO|REINGRESO|TRASLADO DE FICHA|CONDICIONAMIENTO DE MATRICULA|CANCELACION DE MATRICULA|DESERCION|COMITE DE EVALUACION Y SEGUIMIENTO|COMITE DE SEGUIMIENTO|BITACORA|SABER TYT|SABER 11|PAZ Y SALVO ACADEMICO|ARTICULACION CON LA MEDIA|SIMAT|NOVEDAD ACADEMICA|SOLICITUD DE NOVEDAD|RESPUESTA A SOLICITUD DE NOVEDAD|CERTIFICADO DE APROBACION EMPRESA|CARTA DE PRESENTACION|PROCESO DE FORMACION|RECURSO DE REPOSICION.*MATRICULA|PLAN DE MEJORAMIENTO ACADEMICO)\b/i;
+
+    const nonAcademicExclusions = /\b(COTIZACION DE BIENES|ESTUDIOS PREVIOS CONTRATACION|SECOP II|CUENTA DE COBRO|PAGO DE PLANILLA SEGURIDAD SOCIAL|SOLICITUD REGISTRO PRESUPUESTAL|REINTEGRO #\d+|ENCARGO PRESUPUESTAL)\b/i;
+    if (nonAcademicExclusions.test(norm) && !/\b(HISTORIA ACADEMICA|NOVEDAD ACADEMICA|RETIRO VOLUNTARIO|DESERCION|CANCELACION DE MATRICULA|FICHA\s*(?:NO|N|#|:)?\s*\d{6,8})\b/i.test(norm)) {
+        return false;
+    }
+
+    return academicKeywords.test(norm);
+}
+
+function classifyHistoriaTypology(textSample, typologiesList = [], folderContext = '') {
     const cleanSample = normStr(textSample);
-    for (const rule of TYPOLOGY_RULES) {
-        if (rule.match.test(cleanSample)) {
-            const found = typologiesList.find(t => normStr(t.typology_name) === normStr(rule.name))
-                || typologiesList.find(t => normStr(t.typology_name).includes(normStr(rule.name).slice(0, 32)));
-            return {
-                stage: found?.stage || rule.stage,
-                typology_id: found?.id || null,
-                typology_name: found?.typology_name || rule.name
-            };
+    const cleanFolder = normStr(folderContext);
+    const isOutboundResponseFolder = /PQRS\s*RESPONDID|PRODUCID|ELEMENTOS ENVIADOS/i.test(cleanFolder);
+
+    const resolveTyp = (ruleName, fallbackStage = '2. Ejecución') => {
+        const found = typologiesList.find(t => normStr(t.typology_name) === normStr(ruleName))
+            || typologiesList.find(t => normStr(t.typology_name).includes(normStr(ruleName).slice(0, 32)));
+        return {
+            stage: found?.stage || fallbackStage,
+            typology_id: found?.id || null,
+            typology_name: found?.typology_name || ruleName,
+            trd_order: found?.trd_order || null
+        };
+    };
+
+    // Reglas prioritarias sensibles a carpeta de salida (PQRS RESPONDIDAS y PRODUCIDAS)
+    if (isOutboundResponseFolder) {
+        if (/RECURSO DE REPOSICION/i.test(cleanSample) && /RESUELVE|RESPUESTA|DECISION|CONFIRMA|REVOCA|ACTO ADMINISTRATIVO/i.test(cleanSample)) {
+            return resolveTyp('ACTO ADMINISTRATIVO RECURSO REPOSICION', '2. Ejecución');
+        }
+        if (/RESOLUCION.*(CANCELACION|DESERCION|SANCION|REINGRESO)|ACTO SANCIONATORIO|CANCELACION DE LA MATRICULA/i.test(cleanSample)) {
+            return resolveTyp('RESOLUCION DE REINGRESO, SANCIONATORIA O CANCELACION MATRICULA, PLAN DE MEJORAMIENTO ACADEMICO O DISCIPLINARIO', '2. Ejecución');
+        }
+        if (/(RESPUESTA|SE INFORMA|EN ATENCION A SU SOLICITUD|DANDO ALCANCE|RADICADO\s+2-|COMUNICACION OFICIAL|APROBACION|AUTORIZACION).*(NOVEDAD|APLAZAMIENTO|RETIRO VOLUNTARIO|TRASLADO|REINGRESO|CONDICIONAMIENTO)/i.test(cleanSample)
+            || /(NOVEDAD|APLAZAMIENTO|RETIRO VOLUNTARIO|TRASLADO|REINGRESO).*(APROBADA|AUTORIZADO|RESPUESTA|SE INFORMA|NO PROCEDE|PROCEDE)/i.test(cleanSample)) {
+            return resolveTyp('RESPUESTA A SOLICITUD DE NOVEDAD', '2. Ejecución');
+        }
+        if (/CARTA DE PRESENTACION|COMUNICACION DE PRESENTACION|PRESENTACION.*ETAPA (PRACTICA|PRODUCTIVA)/i.test(cleanSample)) {
+            return resolveTyp('COMUNICACION DE PRESENTACION ETAPA PRACTICA LECTIVA', '2. Ejecución');
+        }
+        if (/CITACION A COMITE|LLAMADO DE ATENCION|INICIO.*PROCESO.*DESERCION|REPORTE DE DESERCION/i.test(cleanSample)) {
+            return resolveTyp('LLAMADO DE ATENCION ESCRITO ACADEMICO O DISCIPLINARIO', '2. Ejecución');
         }
     }
+
+    for (const rule of TYPOLOGY_RULES) {
+        if (rule.match.test(cleanSample)) {
+            // Si es carpeta de PQRS Respondidas / Producidas y cae en SOLICITUD DE NOVEDADES pero el correo es claramente una respuesta de salida
+            if (isOutboundResponseFolder && rule.name.startsWith('SOLICITUD DE NOVEDADES') && /\b(RESPUESTA|EN ATENCION|CORDIAL SALUDO.*INFORMAMOS|RADICADO\s*2-|DAMOS RESPUESTA)\b/i.test(cleanSample)) {
+                return resolveTyp('RESPUESTA A SOLICITUD DE NOVEDAD', '2. Ejecución');
+            }
+            return resolveTyp(rule.name, rule.stage);
+        }
+    }
+
+    if (isOutboundResponseFolder && /PQRS|RESPUESTA|RADICADO/i.test(cleanSample)) {
+        return resolveTyp('RESPUESTA A SOLICITUD DE NOVEDAD', '2. Ejecución');
+    }
+
     const fallback = typologiesList.find(t => normStr(t.typology_name).includes('SOLICITUD DE NOVEDADES'))
         || typologiesList[0]
-        || { id: null, typology_name: 'SOLICITUD DE NOVEDADES REINGRESO, APLAZAMIENTO, RETIRO VOLUNTARIO, TRASLADO Y CONDICIONAMIENTO', stage: '2. Ejecución' };
+        || { id: null, typology_name: 'SOLICITUD DE NOVEDADES REINGRESO, APLAZAMIENTO, RETIRO VOLUNTARIO, TRASLADO Y CONDICIONAMIENTO', stage: '2. Ejecución', trd_order: 13 };
     return {
         stage: fallback.stage || '2. Ejecución',
         typology_id: fallback.id || null,
-        typology_name: fallback.typology_name
+        typology_name: fallback.typology_name,
+        trd_order: fallback.trd_order || 13
     };
 }
 
@@ -364,7 +424,7 @@ const outlookSyncState = {
     isRunning: false,
     status: 'idle', // 'idle' | 'running' | 'waiting_auth' | 'completed' | 'error'
     mailboxEmail: 'leparadam@sena.edu.co',
-    folderName: 'Bandeja de entrada',
+    folderName: 'PQRS RESPONDIDAS + PRODUCIDAS',
     mfaNumber: null,
     authPrompt: null,
     logs: [],
@@ -379,7 +439,7 @@ const outlookSyncState = {
     _clickedAuthPushCount: 0,
     _troubleReloadCount: 0,
     _lastMfaLogged: null,
-    stats: { scanned: 0, savedToInbox: 0, matched: 0, duplicates: 0 }
+    stats: { scanned: 0, savedToInbox: 0, matched: 0, autoLoadedPdf: 0, skippedNonAcademic: 0, duplicates: 0 }
 };
 
 function addOutlookLog(msg) {
@@ -851,12 +911,148 @@ async function renderEmailCoverAndBodyPdf(item, expInfo, typologyName) {
     }
 }
 
+/**
+ * Extrae texto útil de cualquier adjunto (PDF, Word, Excel, PPT, TXT, CSV, EML, MSG) para cruce con aprendiz y tipología
+ */
+async function extractSnippetFromAttachment(filePath) {
+    if (!filePath || !fs.existsSync(filePath)) return '';
+    const ext = path.extname(filePath).toLowerCase();
+    try {
+        if (ext === '.pdf' && pdfParse) {
+            const parsed = await pdfParse(fs.readFileSync(filePath));
+            if (parsed?.text && parsed.text.trim().length > 5) {
+                return parsed.text.slice(0, 2500);
+            }
+        }
+        const prev = await buildRichPreview(filePath, path.basename(filePath));
+        if (!prev) return '';
+        if (prev.kind === 'html_doc') {
+            return String(prev.html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 2500);
+        }
+        if (prev.kind === 'spreadsheet') {
+            return (prev.sheets || [])
+                .map(s => `${s.name} ${(s.rows || []).slice(0, 40).map(r => r.join(' ')).join(' ')}`)
+                .join('\n')
+                .slice(0, 2500);
+        }
+        if (prev.kind === 'slides') {
+            return (prev.slides || [])
+                .map(sl => `${sl.title || ''} ${(sl.bullets || []).join(' ')}`)
+                .join('\n')
+                .slice(0, 2500);
+        }
+        if (prev.kind === 'email') {
+            return `${prev.subject || ''} ${prev.textBody || ''}`.slice(0, 2500);
+        }
+        if (prev.kind === 'text') {
+            return String(prev.content || '').slice(0, 2500);
+        }
+        return '';
+    } catch (_) {
+        return '';
+    }
+}
+
+/**
+ * Desempaqueta archivos .zip (ej. "Descargar todo" de Outlook 365) y devuelve todos los archivos reales listos para anexar
+ */
+async function normalizeAndUnpackDownloadedAttachments(rawDir, dstDir) {
+    fs.mkdirSync(dstDir, { recursive: true });
+    const resultFiles = [];
+    const entries = fs.existsSync(rawDir)
+        ? fs.readdirSync(rawDir).filter(f => !f.endsWith('.crdownload') && !f.endsWith('.tmp'))
+        : [];
+
+    for (const fn of entries) {
+        const srcPath = path.join(rawDir, fn);
+        if (!fs.existsSync(srcPath) || fs.statSync(srcPath).isDirectory()) continue;
+
+        if (fn.toLowerCase().endsWith('.zip') && JSZip) {
+            try {
+                const zipBuf = fs.readFileSync(srcPath);
+                const zip = await JSZip.loadAsync(zipBuf);
+                let extractedIdx = 0;
+                for (const [relName, zipEntry] of Object.entries(zip.files)) {
+                    if (zipEntry.dir) continue;
+                    if (/__MACOSX|\.DS_Store|Thumbs\.db/i.test(relName)) continue;
+                    const cleanBase = path.basename(relName).replace(/[^a-zA-Z0-9._ -]/g, '_');
+                    if (!cleanBase) continue;
+                    extractedIdx++;
+                    const targetPath = path.join(dstDir, `${extractedIdx}_${cleanBase}`);
+                    const contentBuf = await zipEntry.async('nodebuffer');
+                    fs.writeFileSync(targetPath, contentBuf);
+                    const snippet = await extractSnippetFromAttachment(targetPath);
+                    resultFiles.push({ filename: cleanBase, path: targetPath, textSnippet: snippet });
+                }
+                try { fs.unlinkSync(srcPath); } catch (_) {}
+                continue;
+            } catch (zipErr) {
+                console.warn('[HISTORIAS-CORREO] Error descomprimiendo ZIP de adjuntos:', zipErr.message);
+            }
+        }
+
+        const safeName = fn.replace(/[^a-zA-Z0-9._ -]/g, '_');
+        const dstPath = path.join(dstDir, safeName);
+        try {
+            fs.renameSync(srcPath, dstPath);
+        } catch (_) {
+            fs.copyFileSync(srcPath, dstPath);
+            try { fs.unlinkSync(srcPath); } catch (_e) {}
+        }
+        const snippet = await extractSnippetFromAttachment(dstPath);
+        resultFiles.push({ filename: fn, path: dstPath, textSnippet: snippet });
+    }
+
+    return resultFiles;
+}
+
+/**
+ * Convierte cualquier adjunto (.pdf, .docx, .doc, .xlsx, .xls, .pptx, .ppt, imágenes, .txt, .csv, .eml, .msg, o .zip de anexos) en Buffer PDF
+ */
 async function convertAttachmentToPdfBuffer(attPath) {
     if (!attPath || !fs.existsSync(attPath)) return null;
     const ext = path.extname(attPath).toLowerCase();
+
     if (ext === '.pdf') {
         return fs.readFileSync(attPath);
     }
+
+    // Si el adjunto es un .zip con múltiples anexos dentro, convertir cada uno y unirlos en orden
+    if (ext === '.zip' && JSZip) {
+        try {
+            const zip = await JSZip.loadAsync(fs.readFileSync(attPath));
+            const tmpExtractDir = path.join(INBOX_STORAGE_DIR, `zip_tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+            fs.mkdirSync(tmpExtractDir, { recursive: true });
+            const combinedZipPdf = await PDFDocument.create();
+            for (const [relName, zEntry] of Object.entries(zip.files)) {
+                if (zEntry.dir || /__MACOSX|\.DS_Store|Thumbs\.db/i.test(relName)) continue;
+                const innerName = path.basename(relName).replace(/[^a-zA-Z0-9._ -]/g, '_');
+                const innerPath = path.join(tmpExtractDir, innerName);
+                fs.writeFileSync(innerPath, await zEntry.async('nodebuffer'));
+                const subBuf = await convertAttachmentToPdfBuffer(innerPath).catch(() => null);
+                if (subBuf) {
+                    const subDoc = await PDFDocument.load(subBuf, { ignoreEncryption: true });
+                    const copied = await combinedZipPdf.copyPages(subDoc, subDoc.getPageIndices());
+                    copied.forEach(p => combinedZipPdf.addPage(p));
+                }
+            }
+            try { fs.rmSync(tmpExtractDir, { recursive: true, force: true }); } catch (_) {}
+            if (combinedZipPdf.getPageCount() > 0) {
+                return Buffer.from(await combinedZipPdf.save());
+            }
+        } catch (_) {}
+    }
+
+    // Usar el conversor multiformato institucional (LibreOffice / Sharp / HTML-PDF / PDF-Lib) -> devuelve { buffer, pageCount }
+    try {
+        const converted = await convertFileToPdfBuffer(attPath, path.basename(attPath));
+        const pdfBuf = converted?.buffer || (Buffer.isBuffer(converted) ? converted : null);
+        if (pdfBuf && pdfBuf.length > 100) {
+            return Buffer.isBuffer(pdfBuf) ? pdfBuf : Buffer.from(pdfBuf);
+        }
+    } catch (_) {}
+
+    // Fallback directo para imágenes y DOCX si multiformatService fallara
     if (['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
         const pngBuf = await sharp(attPath).png().toBuffer();
         const doc = await PDFDocument.create();
@@ -871,9 +1067,9 @@ async function convertAttachmentToPdfBuffer(attPath) {
     if (ext === '.docx') {
         const rawTxt = await mammoth.extractRawText({ path: attPath });
         return await renderEmailCoverAndBodyPdf(
-            { subject: path.basename(attPath), body_text: rawTxt.value || '', sender_email: 'Adjunto DOCX' },
+            { subject: path.basename(attPath), body_text: rawTxt.value || '', sender_email: 'Anexo DOCX' },
             { ficha: '', doc_tipo: '', doc_numero: '', aprendiz_nombre: '' },
-            'ANEXO DOCX CONVERTIDO A PDF'
+            'ANEXO CONVERTIDO A PDF'
         );
     }
     return null;
@@ -889,23 +1085,36 @@ async function buildAndAssignHistoriaPdf({
     typologyName,
     pdfMode = 'UNIFICADO',
     documentDate = null,
-    userId = null
+    userId = null,
+    reviewStatus = 'VALIDADO_USUARIO'
 }) {
-    const expRes = await pool.query('SELECT * FROM expedientes WHERE id = $1 LIMIT 1', [expedienteId]);
+    const [expRes, officialTyps] = await Promise.all([
+        pool.query('SELECT * FROM expedientes WHERE id = $1 LIMIT 1', [expedienteId]),
+        getOfficial37Typologies()
+    ]);
     if (!expRes.rows || expRes.rows.length === 0) {
         throw new Error('No se encontró el expediente de Historia Académica seleccionado.');
     }
     const expInfo = parseExp37Meta(expRes.rows[0]);
+
+    const matchedTypObj = officialTyps.find(t => normStr(t.typology_name) === normStr(typologyName))
+        || officialTyps.find(t => normStr(t.typology_name).includes(normStr(typologyName).slice(0, 32)));
+    const canonicalTypName = matchedTypObj ? matchedTypObj.typology_name : typologyName;
+    const trdOrderNum = matchedTypObj?.trd_order || 99;
 
     const attachments = Array.isArray(bandejaItem.attachments_json)
         ? bandejaItem.attachments_json
         : (() => { try { return JSON.parse(bandejaItem.attachments_json || '[]'); } catch { return []; } })();
 
     const validAttBuffers = [];
+    const convertedAttNames = [];
     for (const att of attachments) {
         if (att && att.path && fs.existsSync(att.path)) {
             const b = await convertAttachmentToPdfBuffer(att.path).catch(() => null);
-            if (b) validAttBuffers.push(b);
+            if (b) {
+                validAttBuffers.push(b);
+                convertedAttNames.push(att.filename || path.basename(att.path));
+            }
         }
     }
 
@@ -915,7 +1124,7 @@ async function buildAndAssignHistoriaPdf({
     const includeAttachments = (pdfMode === 'UNIFICADO' || pdfMode === 'SOLO_ADJUNTO') && validAttBuffers.length > 0;
 
     if (includeCover) {
-        const coverBuf = await renderEmailCoverAndBodyPdf(bandejaItem, expInfo, typologyName);
+        const coverBuf = await renderEmailCoverAndBodyPdf(bandejaItem, expInfo, canonicalTypName);
         const coverDoc = await PDFDocument.load(coverBuf, { ignoreEncryption: true });
         const pages = await mergedPdf.copyPages(coverDoc, coverDoc.getPageIndices());
         pages.forEach(p => mergedPdf.addPage(p));
@@ -951,16 +1160,26 @@ async function buildAndAssignHistoriaPdf({
     }
     fs.mkdirSync(targetFolder, { recursive: true });
 
-    // Calcular consecutivo siguiente en el expediente
-    const cntRes = await pool.query('SELECT COUNT(*)::int AS c FROM documents WHERE expediente_id = $1', [expedienteId]);
-    const nextNum = String((cntRes.rows?.[0]?.c || 0) + 1).padStart(2, '0');
-    const safeTypFile = normStr(typologyName)
+    // Consecutivo por tipología oficial TRD (evita colisiones y respeta orden TRD 01..36)
+    const sameTypCntRes = await pool.query(
+        'SELECT COUNT(*)::int AS c FROM documents WHERE expediente_id = $1 AND UPPER(TRIM(typology_name)) = UPPER(TRIM($2))',
+        [expedienteId, canonicalTypName]
+    );
+    const sameTypIndex = (sameTypCntRes.rows?.[0]?.c || 0) + 1;
+    const paddedTrd = String(trdOrderNum).padStart(2, '0');
+    const safeTypFile = normStr(canonicalTypName)
         .replace(/[^A-Z0-9 ]/g, '')
         .trim()
         .slice(0, 72)
         .replace(/\s+/g, ' ');
-    const finalFilename = `${nextNum}_${safeTypFile}.pdf`;
-    const finalPath = path.join(targetFolder, finalFilename);
+    let finalFilename = sameTypIndex > 1
+        ? `${paddedTrd}_${safeTypFile}_${sameTypIndex}.pdf`
+        : `${paddedTrd}_${safeTypFile}.pdf`;
+    let finalPath = path.join(targetFolder, finalFilename);
+    if (fs.existsSync(finalPath)) {
+        finalFilename = `${paddedTrd}_${safeTypFile}_${Date.now().toString().slice(-5)}.pdf`;
+        finalPath = path.join(targetFolder, finalFilename);
+    }
 
     fs.writeFileSync(finalPath, finalPdfBytes);
 
@@ -969,6 +1188,8 @@ async function buildAndAssignHistoriaPdf({
 
     const metaValues = {
         source: 'SINCRONIZACION_CORREO_HISTORIAS',
+        review_status: reviewStatus, // 'PENDIENTE_REVISION_USUARIO' | 'VALIDADO_USUARIO'
+        folder_origin: bandejaItem.folder_name || '',
         subject: bandejaItem.subject || '',
         sender_email: bandejaItem.sender_email || '',
         radicado: bandejaItem.radicado || '',
@@ -976,27 +1197,29 @@ async function buildAndAssignHistoriaPdf({
         ficha: expInfo.ficha,
         aprendiz_documento: expInfo.doc_numero,
         aprendiz_nombre: expInfo.aprendiz_nombre,
-        pdf_mode: pdfMode
+        pdf_mode: pdfMode,
+        converted_attachments: convertedAttNames
     };
 
     const insRes = await pool.query(`
         INSERT INTO documents (
             organization_id, trd_series_id, trd_subseries_id, expediente_id,
             filename, path, storage_path, typology_name, document_date,
-            page_count, status, origen, metadata_values, user_id
+            page_count, file_ext, mime_type, file_size, status, origen, metadata_values, user_id
         ) VALUES (
             8, 97, NULL, $1,
             $2, $3, $3, $4, $5,
-            $6, 'Pendiente', 'ELECTRONICO', $7, $8
+            $6, '.pdf', 'application/pdf', $7, 'Pendiente', 'ELECTRONICO', $8, $9
         )
         RETURNING id
     `, [
         expedienteId,
         finalFilename,
         finalPath,
-        typologyName,
+        canonicalTypName,
         effDocDate,
         pageCount,
+        finalPdfBytes.length,
         JSON.stringify(metaValues),
         userId || null
     ]);
@@ -1004,8 +1227,10 @@ async function buildAndAssignHistoriaPdf({
     return {
         document_id: insRes.rows[0].id,
         filename: finalFilename,
+        typology_name: canonicalTypName,
         path: finalPath,
         page_count: pageCount,
+        attachments_converted: convertedAttNames.length,
         expediente: expInfo
     };
 }
@@ -1054,15 +1279,125 @@ async function interactWithOutlookPage({ type, x, y, text, pressEnter }) {
     return { lastFrame: outlookSyncState.lastFrame };
 }
 
-// ─── ESCANEO EN VIVO DE OUTLOOK 365 WEB ──────────────────────────────────────
+// ─── ESCANEO EN VIVO DE OUTLOOK 365 WEB (CARPETAS: PQRS RESPONDIDAS Y PRODUCIDAS) ───
+async function openOutlookFolderByName(page, targetFolderName) {
+    for (let pass = 0; pass < 6; pass++) {
+        // 1. Cerrar posibles modales de bienvenida / avisos de Outlook que tapen el panel izquierdo
+        await page.evaluate(() => {
+            const dismissBtns = Array.from(document.querySelectorAll(
+                'button[aria-label*="Cerrar" i], button[aria-label*="Close" i], button[aria-label*="Descartar" i], button[aria-label*="Dismiss" i]'
+            ));
+            dismissBtns.forEach(btn => {
+                if (btn.closest('[role="dialog"], .ms-Modal, .fui-DialogSurface')) {
+                    try { btn.click(); } catch (_) {}
+                }
+            });
+        }).catch(() => {});
+
+        // 2. Si el panel izquierdo de carpetas está oculto, pulsar el botón de mostrar panel de navegación
+        const treeCount = await page.evaluate(() => document.querySelectorAll('[role="treeitem"]').length).catch(() => 0);
+        if (treeCount === 0) {
+            await page.evaluate(() => {
+                const navToggle = document.querySelector(
+                    'button[aria-label*="Panel de navegación" i], button[aria-label*="Navigation pane" i], button[aria-label*="Mostrar panel" i], button[aria-label*="Toggle Left Pane" i]'
+                );
+                if (navToggle) navToggle.click();
+            }).catch(() => {});
+            await sleep(1200);
+        }
+
+        // 3. Buscar la carpeta objetivo ("PQRS RESPONDIDAS", "PRODUCIDAS", etc.)
+        const foundInfo = await page.evaluate((targetFolder, passIdx) => {
+            const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+            const tf = norm(targetFolder);
+
+            // En la primera pasada: salir de búsqueda activa si la hubiera y subir el árbol al inicio
+            if (passIdx === 0) {
+                const exitSearch = document.querySelector('button[aria-label*="Salir de la búsqueda" i], button[aria-label*="Exit search" i], button[aria-label*="Borrar búsqueda" i]');
+                if (exitSearch) { try { exitSearch.click(); } catch (_) {} }
+                const tTop = document.querySelector('[role="tree"]')?.parentElement || document.querySelector('[data-app-section="NavigationPane"]');
+                if (tTop) tTop.scrollTop = 0;
+            }
+
+            let aliases = [tf];
+            if (tf.includes('pqrs') && tf.includes('respondid')) {
+                aliases = ['pqrs respondidas', 'pqr respondidas', 'pqrs respondida', 'pqrs'];
+            } else if (tf.includes('producid')) {
+                aliases = ['producidas', 'producida', 'comunicaciones producidas'];
+            } else if (tf.includes('enviad')) {
+                aliases = ['elementos enviados', 'sent items', 'enviados'];
+            } else if (tf.includes('bandeja') || tf.includes('inbox')) {
+                aliases = ['bandeja de entrada', 'inbox'];
+            }
+
+            const candidates = Array.from(document.querySelectorAll('[role="treeitem"], [data-folder-name], div[title], span'));
+            for (const el of candidates) {
+                if (el.offsetParent === null) continue;
+                if (!el.closest('[role="tree"], [data-app-section="NavigationPane"]')) continue;
+                const titleAttr = norm(el.getAttribute('title') || '');
+                const folderAttr = norm(el.getAttribute('data-folder-name') || '');
+                const ariaAttr = norm(el.getAttribute('aria-label') || '');
+                const ownText = norm(el.childNodes.length === 1 ? el.textContent : '');
+
+                const matchesAlias = aliases.some(alias =>
+                    titleAttr === alias ||
+                    folderAttr === alias ||
+                    ownText === alias ||
+                    ariaAttr === alias ||
+                    ariaAttr.startsWith(alias + ' ') ||
+                    ariaAttr.includes(' ' + alias + ' ') ||
+                    (alias.length >= 6 && (titleAttr.includes(alias) || folderAttr.includes(alias) || ownText.includes(alias)))
+                );
+
+                if (matchesAlias) {
+                    const clickable = el.closest('[role="treeitem"]') || el;
+                    clickable.scrollIntoView({ block: 'center' });
+                    const rect = clickable.getBoundingClientRect();
+                    clickable.click();
+                    return {
+                        status: 'FOUND',
+                        matchedText: ownText || titleAttr || folderAttr || ariaAttr,
+                        x: Math.round(rect.left + rect.width / 2),
+                        y: Math.round(rect.top + rect.height / 2)
+                    };
+                }
+            }
+
+            // Expandir únicamente nodos del árbol de carpetas (evitando contraer el panel lateral)
+            const collapsedNodes = Array.from(document.querySelectorAll('[role="tree"] [role="treeitem"][aria-expanded="false"]'));
+            collapsedNodes.forEach(node => {
+                const chevron = node.querySelector('[data-icon-name*="Chevron"], i, svg') || node;
+                try { chevron.click(); } catch (_) {}
+            });
+
+            // Hacer scroll en el árbol de carpetas
+            const treeEl = document.querySelector('[role="tree"]')?.parentElement || document.querySelector('[data-app-section="NavigationPane"]');
+            if (treeEl && passIdx > 0) {
+                treeEl.scrollTop += 240;
+            }
+            return { status: 'EXPANDED' };
+        }, targetFolderName, pass).catch(() => ({ status: 'ERROR' }));
+
+        if (foundInfo && foundInfo.status === 'FOUND') {
+            if (foundInfo.x > 0 && foundInfo.y > 0) {
+                await page.mouse.click(foundInfo.x, foundInfo.y).catch(() => {});
+            }
+            return true;
+        }
+        await sleep(1300);
+    }
+    return false;
+}
+
 async function startOutlookHistoriasSync({
     mailboxEmail = 'leparadam@sena.edu.co',
     password = '',
-    folderName = 'Bandeja de entrada',
+    folderName = 'PQRS RESPONDIDAS + PRODUCIDAS',
     searchQuery = '',
-    maxMessages = 35,
+    maxMessages = 60,
     ownerUserId = null,
-    forceRestart = false
+    forceRestart = false,
+    autoLoadMatched = true
 }) {
     const cleanEmail = String(mailboxEmail || 'leparadam@sena.edu.co').trim().toLowerCase();
 
@@ -1103,7 +1438,7 @@ async function startOutlookHistoriasSync({
     outlookSyncState._clickedAuthPushCount = 0;
     outlookSyncState._troubleReloadCount = 0;
     outlookSyncState._lastMfaLogged = null;
-    outlookSyncState.stats = { scanned: 0, savedToInbox: 0, matched: 0, duplicates: 0 };
+    outlookSyncState.stats = { scanned: 0, savedToInbox: 0, matched: 0, autoLoadedPdf: 0, skippedNonAcademic: 0, duplicates: 0 };
 
     // Ejecución 100% en segundo plano para responder < 50ms al cliente HTTP (nunca 504)
     (async () => {
@@ -1410,216 +1745,370 @@ async function startOutlookHistoriasSync({
                 throw new Error('Tiempo de espera agotado esperando aprobación en Outlook 365. El visor sigue abierto para completar el ingreso.');
             }
 
-            // Seleccionar carpeta solicitada
-            if (folderName) {
-                const clickedFolder = await page.evaluate((targetFolder) => {
-                    const norm = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-                    const tf = norm(targetFolder);
-                    const aliases = tf.includes('enviad') ? ['elementos enviados', 'sent items', 'enviados']
-                        : tf.includes('producid') ? ['producidas']
-                        : [tf, 'bandeja de entrada', 'inbox'];
-                    const treeItems = Array.from(document.querySelectorAll('[role="treeitem"], [data-folder-name]'));
-                    const match = treeItems.find(el => {
-                        const t = norm(el.getAttribute('data-folder-name') || el.getAttribute('title') || el.innerText || '');
-                        return aliases.some(a => t === a || t.startsWith(a + ' '));
-                    });
-                    if (match) { match.click(); return true; }
-                    return false;
-                }, folderName);
-                if (clickedFolder) {
-                    addOutlookLog(`📂 Carpeta "${folderName}" abierta.`);
-                    await sleep(2500);
+            // Determinar lista de carpetas a recorrer (por defecto: PQRS RESPONDIDAS y PRODUCIDAS)
+            const rawFolderReq = String(folderName || 'PQRS RESPONDIDAS + PRODUCIDAS').trim();
+            const foldersToScan = (() => {
+                const upper = rawFolderReq.toUpperCase();
+                if (upper.includes('+') || (upper.includes('PQRS') && upper.includes('PRODUCID')) || upper === 'AMBAS' || upper === 'TODAS') {
+                    return ['PQRS RESPONDIDAS', 'Producidas'];
                 }
-            }
-
-            // Si hay filtro de búsqueda en Outlook
-            if (searchQuery && String(searchQuery).trim()) {
-                const sq = String(searchQuery).trim();
-                const searchInput = await page.$('#topSearchInput, input[aria-label*="Buscar" i], input[aria-label*="Search" i]');
-                if (searchInput) {
-                    addOutlookLog(`🔎 Buscando en Outlook: "${sq}"...`);
-                    await searchInput.click({ clickCount: 3 });
-                    await page.keyboard.type(sq, { delay: 18 });
-                    await page.keyboard.press('Enter');
-                    await sleep(3200);
-                }
-            }
+                return [rawFolderReq];
+            })();
 
             const [typologies, historiasIdx] = await Promise.all([
                 getOfficial37Typologies(),
                 loadHistoriasIndex()
             ]);
 
-            const limit = Math.min(80, Math.max(5, parseInt(maxMessages, 10) || 30));
+            const totalLimit = Math.min(200, Math.max(10, parseInt(maxMessages, 10) || 60));
+            const perFolderLimit = Math.max(10, Math.ceil(totalLimit / foldersToScan.length));
             const seenUidsInRun = new Set();
 
-            for (let idx = 0; idx < limit && outlookSyncState.isRunning; idx++) {
-                const clickedMsg = await page.evaluate((targetIdx) => {
-                    const items = Array.from(document.querySelectorAll('[role="option"][data-convid], [role="listbox"] [role="option"]'));
-                    if (targetIdx >= items.length) return null;
-                    const el = items[targetIdx];
-                    el.scrollIntoView({ block: 'center' });
-                    el.click();
-                    return {
-                        convId: el.getAttribute('data-convid') || '',
-                        aria: (el.getAttribute('aria-label') || el.innerText || '').slice(0, 260)
-                    };
-                }, idx);
+            for (const currentFolder of foldersToScan) {
+                if (!outlookSyncState.isRunning) break;
 
-                if (!clickedMsg) {
-                    // Intentar hacer scroll para cargar más mensajes
-                    const moreCount = await page.evaluate(() => {
-                        const lb = document.querySelector('[role="listbox"]');
-                        if (lb) lb.scrollTop += 600;
-                        return document.querySelectorAll('[role="option"]').length;
-                    });
-                    await sleep(1500);
-                    if (idx >= moreCount) break;
-                    continue;
+                const runSafeOutlookTopSearch = async (termToSearch) => {
+                    const boxInfo = await page.evaluate(() => {
+                        const sb = document.querySelector('#topSearchInput, input[aria-label*="Buscar" i], input[aria-label*="Search" i]');
+                        if (!sb) return { ok: false };
+                        sb.focus();
+                        sb.value = '';
+                        sb.dispatchEvent(new Event('input', { bubbles: true }));
+                        const r = sb.getBoundingClientRect();
+                        return { ok: true, x: Math.round(r.left + Math.min(80, r.width / 2)), y: Math.round(r.top + r.height / 2) };
+                    }).catch(() => ({ ok: false }));
+                    if (boxInfo && boxInfo.ok) {
+                        if (boxInfo.x > 0 && boxInfo.y > 0) {
+                            await page.mouse.click(boxInfo.x, boxInfo.y, { clickCount: 3 }).catch(() => {});
+                        }
+                        await page.keyboard.press('Backspace').catch(() => {});
+                        await page.keyboard.type(termToSearch, { delay: 18 }).catch(() => {});
+                        await page.keyboard.press('Enter').catch(() => {});
+                        await sleep(3400);
+                    }
+                };
+
+                addOutlookLog(`📂 Localizando y abriendo carpeta "${currentFolder}" en Outlook 365...`);
+                const opened = await openOutlookFolderByName(page, currentFolder);
+                if (opened) {
+                    addOutlookLog(`✅ Carpeta "${currentFolder}" abierta exitosamente.`);
+                    await sleep(2800);
+                } else {
+                    const defaultFallbackTerm = /producid/i.test(currentFolder) ? '"CPE No."' : currentFolder;
+                    const effSearch = searchQuery && String(searchQuery).trim()
+                        ? `${defaultFallbackTerm} ${String(searchQuery).trim()}`
+                        : defaultFallbackTerm;
+                    addOutlookLog(`🔎 "${currentFolder}" no está como carpeta independiente; buscando comunicaciones (${effSearch}) en Outlook...`);
+                    await runSafeOutlookTopSearch(effSearch);
                 }
 
-                await sleep(1600);
+                // Si además el usuario indicó un filtro específico y la carpeta sí abrió normalmente
+                if (opened && searchQuery && String(searchQuery).trim()) {
+                    const sq = String(searchQuery).trim();
+                    addOutlookLog(`🔎 Filtrando en "${currentFolder}": "${sq}"...`);
+                    await runSafeOutlookTopSearch(sq);
+                }
+
+                // Volver al inicio del listado de correos de esta carpeta
+                await page.evaluate(() => {
+                    const scroller = document.querySelector('.customScrollBar.jEpCF') ||
+                        document.querySelector('[role="listbox"].customScrollBar') ||
+                        document.querySelector('[role="listbox"]');
+                    if (scroller) scroller.scrollTop = 0;
+                }).catch(() => {});
+                await sleep(900);
                 await captureOutlookFrame();
 
-                const pane = await page.evaluate(() => {
-                    const rp =
-                        document.querySelector('#ReadingPaneContainerId') ||
-                        document.querySelector('[data-app-section="ReadingPane"]') ||
-                        document.querySelector('[data-app-section="ConversationContainer"]');
-                    if (!rp) return null;
-                    const subj =
-                        (rp.querySelector('[role="heading"][aria-level="2"]')?.innerText || '').trim() ||
-                        (document.querySelector('[role="heading"][aria-level="2"]')?.innerText || '').trim();
-                    const fullText = rp.innerText || '';
-                    const fullHtml = rp.innerHTML || '';
-                    const emails = Array.from(new Set((fullText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || []).map(e => e.toLowerCase())));
-                    const dateEl = rp.querySelector('time[datetime]');
-                    const isoDate = dateEl ? dateEl.getAttribute('datetime') : null;
-                    return {
-                        subject: subj,
-                        bodyText: fullText,
-                        bodyHtml: fullHtml,
-                        emails,
-                        isoDate
-                    };
-                }).catch(() => null);
+                const visitedFolderKeys = new Set();
+                let folderScanned = 0;
+                let emptyScrollPasses = 0;
+                let triedProducidasSearchFallback = false;
 
-                if (!pane || (!pane.subject && !pane.bodyText)) continue;
+                while (folderScanned < perFolderLimit && emptyScrollPasses < 6 && outlookSyncState.isRunning) {
+                    let visibleRows = await page.evaluate(() => {
+                        const scroller = document.querySelector('.customScrollBar.jEpCF') || document;
+                        const items = Array.from(
+                            scroller.querySelectorAll('[role="option"][data-convid], [role="listbox"] [role="option"], [data-convid]')
+                        ).filter(el => !el.closest('#ReadingPaneContainerId, [data-app-section="ReadingPane"], [data-app-section="ConversationContainer"]'));
+                        return items.map((el, i) => {
+                            const convId = el.getAttribute('data-convid') || '';
+                            const rowId = el.id || '';
+                            const aria = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+                            const text = (el.innerText || '').replace(/\s+/g, ' ').trim();
+                            const key = convId || rowId || aria.slice(0, 150) || text.slice(0, 150) || `row-${i}`;
+                            return { key, aria: aria.slice(0, 260), text: text.slice(0, 260) };
+                        }).filter(r => r.aria.length > 8 || r.text.length > 8);
+                    }).catch(() => []);
 
-                outlookSyncState.stats.scanned++;
-                const rawHash = crypto
-                    .createHash('sha256')
-                    .update(`${pane.subject}|${(pane.bodyText || '').slice(0, 1200)}`)
-                    .digest('hex')
-                    .slice(0, 24);
-                const messageUid = `OWA-${rawHash}`;
-                if (seenUidsInRun.has(messageUid)) continue;
-                seenUidsInRun.add(messageUid);
-
-                // Intentar descargar adjuntos visibles si tiene botón "Descargar" / "Download"
-                const savedAttachments = [];
-                try {
-                    for (const f of fs.readdirSync(dlDir)) {
-                        try { fs.unlinkSync(path.join(dlDir, f)); } catch (_) {}
+                    // Si la carpeta "Producidas" abrió vacía (0 mensajes), buscar automáticamente las Comunicaciones Producidas ("CPE No.") en todo el buzón
+                    if (visibleRows.length === 0 && folderScanned === 0 && /producid/i.test(currentFolder) && !triedProducidasSearchFallback) {
+                        triedProducidasSearchFallback = true;
+                        const cpeQuery = searchQuery && String(searchQuery).trim() ? `"CPE No." ${String(searchQuery).trim()}` : '"CPE No."';
+                        addOutlookLog(`🔎 Carpeta "${currentFolder}" sin mensajes directos; buscando Comunicaciones Producidas (${cpeQuery}) en el buzón...`);
+                        await runSafeOutlookTopSearch(cpeQuery);
+                        continue;
                     }
-                    const hasDownloadBtn = await page.evaluate(() => {
-                        const rp = document.querySelector('#ReadingPaneContainerId') || document;
-                        const dlBtns = Array.from(rp.querySelectorAll('button, [role="menuitem"], a'));
-                        const dAll = dlBtns.find(b => /descargar todo|download all|^descargar$|^download$/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
-                        if (dAll) { dAll.click(); return true; }
-                        return false;
-                    });
-                    if (hasDownloadBtn) {
-                        await sleep(2400);
-                        const dlFiles = fs.readdirSync(dlDir).filter(f => !f.endsWith('.crdownload'));
-                        for (const fn of dlFiles) {
-                            const src = path.join(dlDir, fn);
-                            const dstDir = path.join(INBOX_STORAGE_DIR, messageUid);
-                            fs.mkdirSync(dstDir, { recursive: true });
-                            const dst = path.join(dstDir, fn);
-                            fs.renameSync(src, dst);
-                            let extractedPdfText = '';
-                            if (pdfParse && fn.toLowerCase().endsWith('.pdf')) {
-                                try {
-                                    const parsedPdf = await pdfParse(fs.readFileSync(dst));
-                                    extractedPdfText = parsedPdf?.text || '';
-                                } catch (_) {}
+
+                    let clickedInPass = 0;
+
+                    for (const row of visibleRows) {
+                        if (!outlookSyncState.isRunning || folderScanned >= perFolderLimit) break;
+                        if (visitedFolderKeys.has(row.key)) continue;
+                        visitedFolderKeys.add(row.key);
+                        clickedInPass++;
+                        folderScanned++;
+
+                        const clickCoords = await page.evaluate((targetKey) => {
+                            const scroller = document.querySelector('.customScrollBar.jEpCF') || document;
+                            const items = Array.from(
+                                scroller.querySelectorAll('[role="option"][data-convid], [role="listbox"] [role="option"]')
+                            ).filter(el => !el.closest('#ReadingPaneContainerId, [data-app-section="ReadingPane"], [data-app-section="ConversationContainer"]'));
+                            for (const el of items) {
+                                const convId = el.getAttribute('data-convid') || '';
+                                const rowId = el.id || '';
+                                const aria = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+                                const text = (el.innerText || '').replace(/\s+/g, ' ').trim();
+                                const key = convId || rowId || aria.slice(0, 150) || text.slice(0, 150);
+                                if (key === targetKey) {
+                                    el.scrollIntoView({ block: 'nearest' });
+                                    const rect = el.getBoundingClientRect();
+                                    el.click();
+                                    return {
+                                        ok: true,
+                                        x: Math.round(rect.left + Math.min(120, rect.width / 2)),
+                                        y: Math.round(rect.top + rect.height / 2)
+                                    };
+                                }
                             }
-                            savedAttachments.push({ filename: fn, path: dst, textSnippet: extractedPdfText.slice(0, 1500) });
+                            return { ok: false };
+                        }, row.key).catch(() => ({ ok: false }));
+
+                        if (!clickCoords || !clickCoords.ok) continue;
+                        if (clickCoords.x > 0 && clickCoords.y > 0) {
+                            await page.mouse.click(clickCoords.x, clickCoords.y).catch(() => {});
+                        }
+
+                        await sleep(1400);
+                        await captureOutlookFrame();
+
+                        const pane = await page.evaluate(() => {
+                            const rp =
+                                document.querySelector('#ReadingPaneContainerId') ||
+                                document.querySelector('[data-app-section="ReadingPane"]') ||
+                                document.querySelector('[data-app-section="ConversationContainer"]');
+                            if (!rp) return null;
+
+                            const stripGlyphs = (s) => String(s || '').replace(/[\uE000-\uF8FF]/g, '').trim();
+                            const rawFullText = stripGlyphs(rp.innerText || '');
+
+                            // 1. Buscar heading real dentro del panel de lectura (nunca el global "Panel de navegación")
+                            const rpHeadings = Array.from(rp.querySelectorAll('[role="heading"], span[title], div[aria-label*="Asunto" i]'))
+                                .map(el => stripGlyphs(el.innerText || el.getAttribute('title') || ''))
+                                .filter(t => t.length > 3 && !/^(panel de navegaci[oó]n|panel de lectura|lista de mensajes|navigation pane|reading pane)$/i.test(t));
+
+                            const lines = rawFullText
+                                .split(/\r?\n/)
+                                .map(l => l.trim())
+                                .filter(l => l.length > 2 && !/^(resumir este correo electr[oó]nico|p[uú]blica|importancia alta|ocultar historial de mensajes|responder|responder a todos|reenviar)$/i.test(l));
+
+                            const subj = rpHeadings[0] || lines[0] || '';
+
+                            // Limpiar líneas de barra de herramientas de Outlook Web para el texto del PDF
+                            const cleanBodyText = rawFullText
+                                .replace(/Resumir este correo electr[oó]nico/gi, '')
+                                .replace(/Ocultar historial de mensajes/gi, '')
+                                .replace(/\n{3,}/g, '\n\n')
+                                .trim();
+
+                            // Preferir el contenedor limpio del cuerpo del mensaje para el HTML del PDF
+                            const msgBodyEl = rp.querySelector('#UniqueMessageBody, [aria-label*="Cuerpo del mensaje" i], [aria-label*="Message body" i], [id*="UniqueMessageBody"]');
+                            const cleanHtml = msgBodyEl ? msgBodyEl.innerHTML : '';
+
+                            const emails = Array.from(new Set((rawFullText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || []).map(e => e.toLowerCase())));
+                            const dateEl = rp.querySelector('time[datetime]');
+                            const isoDate = dateEl ? dateEl.getAttribute('datetime') : null;
+                            return {
+                                subject: subj.slice(0, 240),
+                                bodyText: cleanBodyText,
+                                bodyHtml: cleanHtml,
+                                emails,
+                                isoDate
+                            };
+                        }).catch(() => null);
+
+                        if (!pane || (!pane.subject && !pane.bodyText)) continue;
+
+                        outlookSyncState.stats.scanned++;
+                        const rawHash = crypto
+                            .createHash('sha256')
+                            .update(`${pane.subject}|${(pane.bodyText || '').slice(0, 1200)}`)
+                            .digest('hex')
+                            .slice(0, 24);
+                        const messageUid = `OWA-${rawHash}`;
+                        if (seenUidsInRun.has(messageUid)) continue;
+                        seenUidsInRun.add(messageUid);
+
+                        // Intentar descargar adjuntos visibles (botón "Descargar todo" -> .zip o descarga individual)
+                        let savedAttachments = [];
+                        try {
+                            for (const f of fs.readdirSync(dlDir)) {
+                                try { fs.rmSync(path.join(dlDir, f), { recursive: true, force: true }); } catch (_) {}
+                            }
+                            const hasDownloadBtn = await page.evaluate(() => {
+                                const rp = document.querySelector('#ReadingPaneContainerId') || document.querySelector('[data-app-section="ReadingPane"]') || document;
+                                const dlBtns = Array.from(rp.querySelectorAll('button, [role="menuitem"], a'));
+                                const dAll = dlBtns.find(b => /descargar todo|download all/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
+                                if (dAll) { dAll.click(); return 'ALL'; }
+                                const singleDl = dlBtns.filter(b => /^descargar$|^download$|descargar archivo|download attachment/i.test((b.innerText || b.getAttribute('aria-label') || b.getAttribute('title') || '').trim()));
+                                if (singleDl.length > 0) {
+                                    singleDl.forEach(btn => { try { btn.click(); } catch (_) {} });
+                                    return 'SINGLE';
+                                }
+                                return null;
+                            });
+                            if (hasDownloadBtn) {
+                                // Esperar a que finalicen descargas en curso (.crdownload) hasta máx 6.5s
+                                for (let w = 0; w < 15; w++) {
+                                    await sleep(420);
+                                    const cur = fs.readdirSync(dlDir);
+                                    if (cur.length > 0 && !cur.some(f => f.endsWith('.crdownload') || f.endsWith('.tmp'))) {
+                                        break;
+                                    }
+                                }
+                                const dstDir = path.join(INBOX_STORAGE_DIR, messageUid);
+                                savedAttachments = await normalizeAndUnpackDownloadedAttachments(dlDir, dstDir);
+                            }
+                        } catch (_) {}
+
+                        const attText = savedAttachments.map(a => `${a.filename} ${a.textSnippet || ''}`).join('\n');
+                        const combinedForMatch = `${pane.subject}\n${pane.bodyText}\n${attText}`;
+
+                        const matchInfo = matchTextAgainstHistoriasIndex(combinedForMatch, historiasIdx);
+
+                        // Filtrar estrictamente: solo correos y anexos referentes a Historias Académicas (68.9224.4-37)
+                        if (!isHistoriaAcademicaRelevant(combinedForMatch, matchInfo)) {
+                            outlookSyncState.stats.skippedNonAcademic++;
+                            addOutlookLog(`⏭️ [${currentFolder}] Omitido (no corresponde a Historia Académica): "${(pane.subject || '').slice(0, 52)}"`);
+                            continue;
+                        }
+
+                        const typInfo = classifyHistoriaTypology(`${pane.subject}\n${attText}\n${pane.bodyText.slice(0, 2500)}`, typologies, currentFolder);
+
+                        const senderEmail = pane.emails[0] || mailboxEmail;
+                        const recipientEmails = pane.emails.slice(1).join(', ');
+                        const defaultPdfMode = savedAttachments.length > 0 ? 'UNIFICADO' : 'SOLO_CORREO';
+
+                        const ins = await pool.query(`
+                            INSERT INTO historias_correo_bandeja (
+                                owner_user_id, mailbox_email, folder_name, message_uid,
+                                subject, sender_email, recipient_emails, email_date,
+                                radicado, nis, body_text, body_html, attachments_json,
+                                detected_doc_tipo, detected_doc_numero, detected_ficha, detected_aprendiz_nombre,
+                                matched_expediente_id, candidate_expedientes_json, match_confidence,
+                                suggested_stage, suggested_typology_id, suggested_typology_name, pdf_mode
+                            ) VALUES (
+                                $1, $2, $3, $4,
+                                $5, $6, $7, $8,
+                                $9, $10, $11, $12, $13,
+                                $14, $15, $16, $17,
+                                $18, $19, $20,
+                                $21, $22, $23, $24
+                            )
+                            ON CONFLICT (message_uid) DO NOTHING
+                            RETURNING *
+                        `, [
+                            ownerUserId || null,
+                            mailboxEmail,
+                            currentFolder,
+                            messageUid,
+                            pane.subject || '(Sin asunto)',
+                            senderEmail,
+                            recipientEmails,
+                            pane.isoDate ? new Date(pane.isoDate).toISOString() : new Date().toISOString(),
+                            matchInfo.radicado || null,
+                            matchInfo.nis || null,
+                            pane.bodyText || '',
+                            pane.bodyHtml || '',
+                            JSON.stringify(savedAttachments.map(a => ({ filename: a.filename, path: a.path }))),
+                            matchInfo.detected_doc_tipo,
+                            matchInfo.detected_doc_numero,
+                            matchInfo.detected_ficha,
+                            matchInfo.detected_aprendiz_nombre,
+                            matchInfo.matchedExp?.id || null,
+                            JSON.stringify(matchInfo.candidates || []),
+                            matchInfo.confidence,
+                            typInfo.stage,
+                            typInfo.typology_id,
+                            typInfo.typology_name,
+                            defaultPdfMode
+                        ]);
+
+                        if (ins.rows && ins.rows.length > 0) {
+                            const insertedBandeja = ins.rows[0];
+                            outlookSyncState.stats.savedToInbox++;
+                            if (matchInfo.matchedExp) {
+                                outlookSyncState.stats.matched++;
+                                const highConfidence = ['EXACTO_FICHA_DOC', 'DOC_UNICO', 'POR_NOMBRE_Y_FICHA'].includes(matchInfo.confidence);
+                                if (autoLoadMatched && highConfidence) {
+                                    try {
+                                        // NOTA CRÍTICA: userId = null para que la sincronización automática NO infle el Inventario Documental (FUID) de ningún usuario hasta que cargue documentos propios
+                                        const autoSaved = await buildAndAssignHistoriaPdf({
+                                            bandejaItem: insertedBandeja,
+                                            expedienteId: matchInfo.matchedExp.id,
+                                            typologyName: typInfo.typology_name,
+                                            pdfMode: defaultPdfMode,
+                                            userId: null,
+                                            reviewStatus: 'PENDIENTE_REVISION_USUARIO'
+                                        });
+                                        await pool.query(`
+                                            UPDATE historias_correo_bandeja
+                                            SET verification_status = 'Cargado_Por_Revisar',
+                                                generated_document_id = $2,
+                                                generated_pdf_path = $3
+                                            WHERE id = $1
+                                        `, [insertedBandeja.id, autoSaved.document_id, autoSaved.path]);
+                                        outlookSyncState.stats.autoLoadedPdf++;
+                                        addOutlookLog(`✅ [${currentFolder}] PDF + ${autoSaved.attachments_converted} anexo(s) cargado en Historia de ${matchInfo.detected_aprendiz_nombre} (Ficha ${matchInfo.detected_ficha}) · Tipología: ${autoSaved.typology_name.slice(0, 44)} (Pendiente Revisión)`);
+                                    } catch (pdfErr) {
+                                        addOutlookLog(`⚠️ [${currentFolder}] Vinculado en bandeja pero falló auto-PDF (${pdfErr.message}); disponible para aprobar manual.`);
+                                    }
+                                } else {
+                                    addOutlookLog(`🎯 [${currentFolder}] Correo vinculado -> ${matchInfo.detected_aprendiz_nombre} (Ficha ${matchInfo.detected_ficha}) · [${typInfo.typology_name.slice(0, 42)}...]`);
+                                }
+                            } else {
+                                addOutlookLog(`📩 [${currentFolder}] Correo académico guardado en bandeja para asignar aprendiz: "${(pane.subject || '').slice(0, 55)}"`);
+                            }
+                        } else {
+                            outlookSyncState.stats.duplicates++;
                         }
                     }
-                } catch (_) {}
 
-                const attText = savedAttachments.map(a => `${a.filename} ${a.textSnippet || ''}`).join('\n');
-                const combinedForMatch = `${pane.subject}\n${pane.bodyText}\n${attText}`;
-
-                const matchInfo = matchTextAgainstHistoriasIndex(combinedForMatch, historiasIdx);
-                const typInfo = classifyHistoriaTypology(`${pane.subject}\n${attText}\n${pane.bodyText.slice(0, 2000)}`, typologies);
-
-                const senderEmail = pane.emails[0] || mailboxEmail;
-                const recipientEmails = pane.emails.slice(1).join(', ');
-                const defaultPdfMode = savedAttachments.some(a => a.filename.toLowerCase().endsWith('.pdf')) ? 'UNIFICADO' : 'SOLO_CORREO';
-
-                const ins = await pool.query(`
-                    INSERT INTO historias_correo_bandeja (
-                        owner_user_id, mailbox_email, folder_name, message_uid,
-                        subject, sender_email, recipient_emails, email_date,
-                        radicado, nis, body_text, body_html, attachments_json,
-                        detected_doc_tipo, detected_doc_numero, detected_ficha, detected_aprendiz_nombre,
-                        matched_expediente_id, candidate_expedientes_json, match_confidence,
-                        suggested_stage, suggested_typology_id, suggested_typology_name, pdf_mode
-                    ) VALUES (
-                        $1, $2, $3, $4,
-                        $5, $6, $7, $8,
-                        $9, $10, $11, $12, $13,
-                        $14, $15, $16, $17,
-                        $18, $19, $20,
-                        $21, $22, $23, $24
-                    )
-                    ON CONFLICT (message_uid) DO NOTHING
-                    RETURNING id
-                `, [
-                    ownerUserId || null,
-                    mailboxEmail,
-                    folderName,
-                    messageUid,
-                    pane.subject || '(Sin asunto)',
-                    senderEmail,
-                    recipientEmails,
-                    pane.isoDate ? new Date(pane.isoDate).toISOString() : new Date().toISOString(),
-                    matchInfo.radicado || null,
-                    matchInfo.nis || null,
-                    pane.bodyText || '',
-                    pane.bodyHtml || '',
-                    JSON.stringify(savedAttachments.map(a => ({ filename: a.filename, path: a.path }))),
-                    matchInfo.detected_doc_tipo,
-                    matchInfo.detected_doc_numero,
-                    matchInfo.detected_ficha,
-                    matchInfo.detected_aprendiz_nombre,
-                    matchInfo.matchedExp?.id || null,
-                    JSON.stringify(matchInfo.candidates || []),
-                    matchInfo.confidence,
-                    typInfo.stage,
-                    typInfo.typology_id,
-                    typInfo.typology_name,
-                    defaultPdfMode
-                ]);
-
-                if (ins.rows && ins.rows.length > 0) {
-                    outlookSyncState.stats.savedToInbox++;
-                    if (matchInfo.matchedExp) {
-                        outlookSyncState.stats.matched++;
-                        addOutlookLog(`🎯 Correo vinculado -> ${matchInfo.detected_aprendiz_nombre} (Ficha ${matchInfo.detected_ficha}) · [${typInfo.typology_name.slice(0, 42)}...]`);
+                    if (clickedInPass === 0) {
+                        emptyScrollPasses++;
                     } else {
-                        addOutlookLog(`📩 Correo guardado en bandeja para asignación manual: "${(pane.subject || '').slice(0, 55)}"`);
+                        emptyScrollPasses = 0;
                     }
-                } else {
-                    outlookSyncState.stats.duplicates++;
+
+                    const scrolled = await page.evaluate(() => {
+                        const scroller = document.querySelector('.customScrollBar.jEpCF') ||
+                            document.querySelector('[role="listbox"].customScrollBar') ||
+                            Array.from(document.querySelectorAll('#MailList, [role="listbox"], [data-app-section="MessageList"], #MailList *, [role="listbox"] *, [data-app-section="MessageList"] *'))
+                                .find(el => !el.closest('#ReadingPaneContainerId, [data-app-section="ReadingPane"]') && el.scrollHeight > el.clientHeight + 20 && /auto|scroll/i.test(window.getComputedStyle(el).overflowY));
+                        if (scroller) {
+                            const prev = scroller.scrollTop;
+                            scroller.scrollTop += 480;
+                            return scroller.scrollTop > prev;
+                        }
+                        return false;
+                    }).catch(() => false);
+
+                    if (!scrolled && clickedInPass === 0) break;
+                    await sleep(1000);
                 }
             }
 
             outlookSyncState.status = 'completed';
-            addOutlookLog(`🎉 Sincronización finalizada: ${outlookSyncState.stats.scanned} escaneados, ${outlookSyncState.stats.savedToInbox} nuevos (${outlookSyncState.stats.matched} cruzados con Historias Académicas).`);
+            addOutlookLog(`🎉 Sincronización finalizada: ${outlookSyncState.stats.scanned} escaneados, ${outlookSyncState.stats.savedToInbox} académicos extraídos (${outlookSyncState.stats.autoLoadedPdf} cargados en PDF a su Historia Académica para revisión, ${outlookSyncState.stats.skippedNonAcademic} no académicos omitidos).`);
         } catch (err) {
             outlookSyncState.status = 'error';
             addOutlookLog(`❌ Error: ${err.message}`);
@@ -1635,10 +2124,14 @@ async function startOutlookHistoriasSync({
 module.exports = {
     ensureHistoriasCorreoSchema,
     getOfficial37Typologies,
+    isHistoriaAcademicaRelevant,
     classifyHistoriaTypology,
     parseExp37Meta,
     loadHistoriasIndex,
     matchTextAgainstHistoriasIndex,
+    convertAttachmentToPdfBuffer,
+    normalizeAndUnpackDownloadedAttachments,
+    extractSnippetFromAttachment,
     buildAndAssignHistoriaPdf,
     renderEmailCoverAndBodyPdf,
     startOutlookHistoriasSync,
