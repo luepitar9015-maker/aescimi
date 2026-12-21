@@ -188,42 +188,56 @@ const getStoragePath = async () => {
     return localUploads;
 };
 
-/** Construye un árbol de nodos a partir de un directorio */
-const buildTree = (dir, relativeTo) => {
-    let items = [];
+const HIDDEN_STORAGE_DIRS = new Set(['.puppeteer_tmp', 'backups_pg', 'lost+found', '.git', 'node_modules']);
+
+/** Lista de forma asíncrona y no bloqueante un directorio (1 nivel bajo demanda, sin congelar el Event Loop con 80,000 archivos) */
+const listDirectoryLevelAsync = async (dir, relativeTo) => {
+    const items = [];
     try {
-        const entries = fs.readdirSync(dir, { withFileTypes: true });
-        for (const entry of entries) {
-            const fullPath  = path.join(dir, entry.name);
-            const relPath   = path.relative(relativeTo, fullPath).replace(/\\/g, '/');
-            if (entry.isDirectory()) {
-                items.push({
-                    type: 'folder',
-                    name: entry.name,
-                    path: relPath,
-                    children: buildTree(fullPath, relativeTo),
-                });
-            } else {
-                const stat = fs.statSync(fullPath);
-                items.push({
-                    type: 'file',
-                    name: entry.name,
-                    path: relPath,
-                    size: stat.size,
-                    modified: stat.mtime,
-                    ext: path.extname(entry.name).toLowerCase().replace('.', ''),
-                });
+        const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+        // Procesar en lotes de 40 stats asíncronos para no saturar descriptores ni bloquear Event Loop
+        for (let i = 0; i < entries.length; i += 40) {
+            const slice = entries.slice(i, i + 40);
+            const batch = await Promise.all(slice.map(async (entry) => {
+                if (entry.name.startsWith('.') || HIDDEN_STORAGE_DIRS.has(entry.name)) return null;
+                const fullPath = path.join(dir, entry.name);
+                const relPath = path.relative(relativeTo, fullPath).replace(/\\/g, '/');
+                if (entry.isDirectory()) {
+                    return {
+                        type: 'folder',
+                        name: entry.name,
+                        path: relPath,
+                        hasSubfolders: true
+                    };
+                }
+                try {
+                    const stat = await fs.promises.stat(fullPath);
+                    return {
+                        type: 'file',
+                        name: entry.name,
+                        path: relPath,
+                        size: stat.size,
+                        modified: stat.mtime,
+                        ext: path.extname(entry.name).toLowerCase().replace('.', ''),
+                    };
+                } catch (_) {
+                    return null;
+                }
+            }));
+            for (const b of batch) {
+                if (b) items.push(b);
             }
         }
     } catch (_) { /* carpeta inaccesible */ }
     return items;
 };
 
-// GET /api/superuser/files — lista el árbol completo o subdirectorio
+// GET /api/superuser/files — lista asíncrona e instantánea por carpeta bajo demanda
 router.get('/files', async (req, res) => {
     try {
-        const root    = await getStoragePath();
-        const subdir  = req.query.path ? path.join(root, req.query.path) : root;
+        const root = await getStoragePath();
+        const rawRel = String(req.query.path || '').replace(/^\/+/, '');
+        const subdir = rawRel ? path.resolve(root, rawRel) : root;
 
         // Seguridad: evitar path traversal
         if (!subdir.startsWith(root)) {
@@ -233,8 +247,8 @@ router.get('/files', async (req, res) => {
             return res.json({ items: [], root: '', storageRoot: root });
         }
 
-        const items = buildTree(subdir, root);
-        res.json({ items, root: req.query.path || '', storageRoot: root });
+        const items = await listDirectoryLevelAsync(subdir, root);
+        res.json({ items, root: rawRel, storageRoot: root });
     } catch (err) {
         console.error('[EXPLORADOR] Error:', err);
         res.status(500).json({ error: 'Error al listar archivos.' });

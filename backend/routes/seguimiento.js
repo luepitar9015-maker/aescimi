@@ -169,14 +169,35 @@ async function ensureUserTrdPermsOnAssign(client, userId, expedienteIds) {
     }
 }
 
+const zlib = require('zlib');
+const { promisify } = require('util');
+const gzipAsync = promisify(zlib.gzip);
+
 const estadisticasCache = new Map();
 const estadisticasInFlight = new Map();
-const ESTADISTICAS_CACHE_TTL_MS = 60000;
-const ESTADISTICAS_STALE_TTL_MS = 300000;
+const ESTADISTICAS_CACHE_TTL_MS = 5 * 60 * 1000;   // 5 min fresco
+const ESTADISTICAS_STALE_TTL_MS = 30 * 60 * 1000;  // 30 min stale-while-revalidate
 function invalidateEstadisticasCache() {
     estadisticasCache.clear();
 }
 router.invalidateEstadisticasCache = invalidateEstadisticasCache;
+
+function sendCachedEstadisticas(req, res, entry) {
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    if (entry.gzipBuf && acceptEnc.includes('gzip')) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', entry.gzipBuf.length);
+        return res.end(entry.gzipBuf);
+    }
+    if (entry.jsonBuf) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Length', entry.jsonBuf.length);
+        return res.end(entry.jsonBuf);
+    }
+    return res.json(entry.payload);
+}
 
 router.get('/estadisticas', requireAuth, async (req, res) => {
     const isAdminRole = req.user?.role === 'admin' || req.user?.role === 'superadmin';
@@ -189,7 +210,7 @@ router.get('/estadisticas', requireAuth, async (req, res) => {
             return estadisticasInFlight.get(cacheKey);
         }
         const promise = (async () => {
-        // 1. Avance individual por expediente (pre-agregado sin producto cartesiano, incluyendo estado AES y usuarios asignados)
+        // 1. Avance individual por expediente (optimizado con Hash Joins directos sin explosión cartesiana expedientes × tipologías)
         const expAvance = await pool.query(`
             WITH doc_typs AS (
                 SELECT expediente_id, UPPER(UNACCENT(typology_name)) AS norm_typ
@@ -228,9 +249,74 @@ router.get('/estadisticas', requireAuth, async (req, res) => {
                 LEFT JOIN users u ON u.id = uel.user_id
                 GROUP BY uel.expediente_id
             ),
-            tt_norm AS (
-                SELECT id, subseries_id, series_id, UPPER(UNACCENT(typology_name)) AS norm_typ
+            sub_lookup AS (
+                SELECT DISTINCT ON (UPPER(TRIM(subseries_code)))
+                    id, series_id, subseries_code, subseries_name, metadata_labels,
+                    UPPER(TRIM(subseries_code)) AS clean_code
+                FROM trd_subseries
+                WHERE subseries_code IS NOT NULL
+                ORDER BY UPPER(TRIM(subseries_code)), id ASC
+            ),
+            ser_lookup AS (
+                SELECT DISTINCT ON (UPPER(TRIM(series_code)))
+                    id, dependency_id, series_code, series_name, metadata_labels,
+                    UPPER(TRIM(series_code)) AS clean_code
+                FROM trd_series
+                WHERE series_code IS NOT NULL
+                ORDER BY UPPER(TRIM(series_code)), id ASC
+            ),
+            exp_trd AS (
+                SELECT
+                    e.id AS exp_id,
+                    COALESCE(sub_exact.id, sub_tail.id) AS sub_id,
+                    COALESCE(sub_exact.subseries_name, sub_tail.subseries_name) AS subseries_name,
+                    COALESCE(sub_exact.metadata_labels, sub_tail.metadata_labels) AS sub_meta_labels,
+                    COALESCE(ser_via_sub.id, ser_exact.id, ser_tail.id) AS ser_id,
+                    COALESCE(ser_via_sub.dependency_id, ser_exact.dependency_id, ser_tail.dependency_id) AS dep_id,
+                    COALESCE(ser_via_sub.series_name, ser_exact.series_name, ser_tail.series_name) AS series_name,
+                    COALESCE(ser_via_sub.metadata_labels, ser_exact.metadata_labels, ser_tail.metadata_labels) AS ser_meta_labels
+                FROM expedientes e
+                LEFT JOIN sub_lookup sub_exact ON sub_exact.clean_code = UPPER(TRIM(e.subserie))
+                LEFT JOIN sub_lookup sub_tail  ON sub_exact.id IS NULL AND POSITION('-' IN e.subserie) > 0
+                    AND sub_tail.clean_code = UPPER(TRIM(REGEXP_REPLACE(e.subserie, '^.*-', '')))
+                LEFT JOIN trd_series ser_via_sub ON ser_via_sub.id = COALESCE(sub_exact.series_id, sub_tail.series_id)
+                LEFT JOIN ser_lookup ser_exact ON ser_via_sub.id IS NULL AND ser_exact.clean_code = UPPER(TRIM(e.subserie))
+                LEFT JOIN ser_lookup ser_tail  ON ser_via_sub.id IS NULL AND ser_exact.id IS NULL AND POSITION('-' IN e.subserie) > 0
+                    AND ser_tail.clean_code = UPPER(TRIM(REGEXP_REPLACE(e.subserie, '^.*-', '')))
+            ),
+            tt_sub_unique AS (
+                SELECT subseries_id, UPPER(UNACCENT(typology_name)) AS norm_typ, COUNT(*)::int AS typ_ids_cnt
                 FROM trd_typologies
+                WHERE subseries_id IS NOT NULL AND typology_name IS NOT NULL
+                GROUP BY subseries_id, UPPER(UNACCENT(typology_name))
+            ),
+            tt_ser_unique AS (
+                SELECT series_id, UPPER(UNACCENT(typology_name)) AS norm_typ, COUNT(*)::int AS typ_ids_cnt
+                FROM trd_typologies
+                WHERE subseries_id IS NULL AND series_id IS NOT NULL AND typology_name IS NOT NULL
+                GROUP BY series_id, UPPER(UNACCENT(typology_name))
+            ),
+            tt_sub_req AS (
+                SELECT subseries_id, SUM(typ_ids_cnt)::int AS req_cnt FROM tt_sub_unique GROUP BY subseries_id
+            ),
+            tt_ser_req AS (
+                SELECT series_id, SUM(typ_ids_cnt)::int AS req_cnt FROM tt_ser_unique GROUP BY series_id
+            ),
+            exp_cargados_agg AS (
+                SELECT
+                    dt.expediente_id,
+                    SUM(COALESCE(tsu.typ_ids_cnt, tseru.typ_ids_cnt, 0))::int AS cargados
+                FROM doc_typs dt
+                JOIN exp_trd et ON et.exp_id = dt.expediente_id
+                LEFT JOIN tt_sub_unique tsu ON et.sub_id IS NOT NULL AND tsu.subseries_id = et.sub_id AND tsu.norm_typ = dt.norm_typ
+                LEFT JOIN tt_ser_unique tseru ON et.sub_id IS NULL AND et.ser_id IS NOT NULL AND tseru.series_id = et.ser_id AND tseru.norm_typ = dt.norm_typ
+                WHERE tsu.norm_typ IS NOT NULL OR tseru.norm_typ IS NOT NULL
+                GROUP BY dt.expediente_id
+            ),
+            ready_exps AS (
+                SELECT DISTINCT UNNEST(expediente_ids) AS exp_id
+                FROM expediente_ready_notifications
+                WHERE estado != 'DEVUELTO_AJUSTES'
             )
             SELECT 
                 e.id, 
@@ -245,14 +331,14 @@ router.get('/estadisticas', requireAuth, async (req, res) => {
                 e.subserie,
                 COALESCE(NULLIF(TRIM(e.subserie), ''), 'SIN_TRD') as codigo_trd,
                 COALESCE(
-                    NULLIF(TRIM(sub.subseries_name), ''),
-                    NULLIF(TRIM(ser.series_name), ''),
+                    NULLIF(TRIM(et.subseries_name), ''),
+                    NULLIF(TRIM(et.series_name), ''),
                     NULLIF(TRIM(e.subserie), ''),
                     'Sin Clasificar TRD'
                 ) as nombre_trd,
                 CASE
-                    WHEN sub.id IS NOT NULL THEN 'SUBSERIE'
-                    WHEN ser.id IS NOT NULL THEN 'SERIE'
+                    WHEN et.sub_id IS NOT NULL THEN 'SUBSERIE'
+                    WHEN et.ser_id IS NOT NULL THEN 'SERIE'
                     ELSE 'TRD'
                 END as tipo_trd,
                 COALESCE(
@@ -276,15 +362,15 @@ router.get('/estadisticas', requireAuth, async (req, res) => {
                 COALESCE(eu.assigned_user_ids, ARRAY[]::int[]) as assigned_user_ids,
                 COALESCE(eu.assigned_supervisor_ids, ARRAY[]::int[]) as assigned_supervisor_ids,
                 COALESCE(eu.responsables_nombres, 'Sin Asignar') as responsables_nombres,
-                COUNT(DISTINCT tt.id)::int as total_requeridos,
-                COUNT(DISTINCT CASE WHEN dt.norm_typ IS NOT NULL THEN tt.id END)::int as cargados,
+                COALESCE(tsr.req_cnt, tserr.req_cnt, 0)::int as total_requeridos,
+                COALESCE(eca.cargados, 0)::int as cargados,
                 COALESCE(dc.docs_cargados_aes, 0)::int as docs_cargados_aes,
                 COALESCE(dc.docs_pendientes_aes, 0)::int as docs_pendientes_aes,
                 COALESCE(dc.docs_verificados_aes, 0)::int as docs_verificados_aes,
                 COALESCE(dc.total_docs, 0)::int as total_docs,
                 ROUND(
-                    CASE WHEN COUNT(DISTINCT tt.id) > 0
-                         THEN COUNT(DISTINCT CASE WHEN dt.norm_typ IS NOT NULL THEN tt.id END)::NUMERIC / COUNT(DISTINCT tt.id) * 100
+                    CASE WHEN COALESCE(tsr.req_cnt, tserr.req_cnt, 0) > 0
+                         THEN COALESCE(eca.cargados, 0)::NUMERIC / COALESCE(tsr.req_cnt, tserr.req_cnt) * 100
                          ELSE 0
                     END, 1
                 ) as avance,
@@ -302,22 +388,17 @@ router.get('/estadisticas', requireAuth, async (req, res) => {
                 END as estado_aes,
                 COALESCE(NULLIF(TRIM(e.storage_type), ''), 'ELECTRÓNICO') as storage_type,
                 e.metadata_values,
-                COALESCE(sub.metadata_labels, ser.metadata_labels) as raw_metadata_labels,
-                EXISTS(
-                    SELECT 1 FROM expediente_ready_notifications ern
-                    WHERE e.id = ANY(ern.expediente_ids) AND ern.estado != 'DEVUELTO_AJUSTES'
-                ) as notificado_listo_aes
+                COALESCE(et.sub_meta_labels, et.ser_meta_labels) as raw_metadata_labels,
+                (re.exp_id IS NOT NULL) as notificado_listo_aes
             FROM expedientes e
-            LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
-            LEFT JOIN organization_structure org ON ser.dependency_id = org.id
-            LEFT JOIN tt_norm tt ON (tt.subseries_id = sub.id OR (tt.subseries_id IS NULL AND tt.series_id = ser.id))
-            LEFT JOIN doc_typs dt ON dt.expediente_id = e.id AND dt.norm_typ = tt.norm_typ
+            JOIN exp_trd et ON et.exp_id = e.id
+            LEFT JOIN organization_structure org ON org.id = et.dep_id
+            LEFT JOIN tt_sub_req tsr ON et.sub_id IS NOT NULL AND tsr.subseries_id = et.sub_id
+            LEFT JOIN tt_ser_req tserr ON et.sub_id IS NULL AND et.ser_id IS NOT NULL AND tserr.series_id = et.ser_id
+            LEFT JOIN exp_cargados_agg eca ON eca.expediente_id = e.id
             LEFT JOIN doc_counts dc ON dc.expediente_id = e.id
             LEFT JOIN exp_users eu ON eu.expediente_id = e.id
-            GROUP BY e.id, sub.id, sub.subseries_name, sub.metadata_labels, ser.id, ser.series_name, ser.metadata_labels, org.subsection_name, org.section_name,
-                     dc.docs_cargados_aes, dc.docs_pendientes_aes, dc.docs_verificados_aes, dc.total_docs,
-                     eu.assigned_user_ids, eu.assigned_supervisor_ids, eu.responsables_nombres
+            LEFT JOIN ready_exps re ON re.exp_id = e.id
             ORDER BY e.created_at DESC
         `);
 
@@ -1091,8 +1172,12 @@ router.get('/estadisticas', requireAuth, async (req, res) => {
                 tendencia: tendencia.rows
             };
             if (estadisticasCache.size > 20) estadisticasCache.clear();
-            estadisticasCache.set(cacheKey, { ts: Date.now(), payload: statsPayload });
-            return statsPayload;
+            const jsonBuf = Buffer.from(JSON.stringify(statsPayload), 'utf8');
+            let gzipBuf = null;
+            try { gzipBuf = await gzipAsync(jsonBuf, { level: 4 }); } catch (_) {}
+            const entry = { ts: Date.now(), payload: statsPayload, jsonBuf, gzipBuf };
+            estadisticasCache.set(cacheKey, entry);
+            return entry;
         })().finally(() => {
             if (estadisticasInFlight.get(cacheKey) === promise) {
                 estadisticasInFlight.delete(cacheKey);
@@ -1106,17 +1191,17 @@ router.get('/estadisticas', requireAuth, async (req, res) => {
         if (cached) {
             const age = Date.now() - cached.ts;
             if (age < ESTADISTICAS_CACHE_TTL_MS) {
-                return res.json(cached.payload);
+                return sendCachedEstadisticas(req, res, cached);
             }
             if (age < ESTADISTICAS_STALE_TTL_MS) {
                 runCompute().catch((bgErr) => {
                     console.warn('[SEGUIMIENTO] Background refresh estadisticas error:', bgErr.message);
                 });
-                return res.json(cached.payload);
+                return sendCachedEstadisticas(req, res, cached);
             }
         }
-        const statsPayload = await runCompute();
-        res.json(statsPayload);
+        const entry = await runCompute();
+        return sendCachedEstadisticas(req, res, entry);
     } catch (err) {
         console.error('[SEGUIMIENTO] estadisticas error:', err);
         res.status(500).json({ error: 'Error al obtener estadísticas: ' + err.message });

@@ -33,35 +33,27 @@ jobs:
           git fetch origin main
           git reset --hard origin/main
 
-          # 1.2. Instalar dependencias de sistema para Puppeteer en Linux
-          echo "=== Instalando dependencias de Puppeteer ==="
-          chmod +x INSTALL_DEPS_LINUX.sh
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S ./INSTALL_DEPS_LINUX.sh || echo "⚠ No se pudieron instalar las dependencias de Linux"
+          # 1.2. Instalar dependencias de sistema solo si aún no existen (evita bloqueos apt/yum en cada push)
+          if ! command -v google-chrome >/dev/null 2>&1 && ! [ -f /usr/lib64/libnss3.so ] && ! [ -f /usr/lib/x86_64-linux-gnu/libnss3.so ]; then
+            echo "=== Instalando dependencias de Puppeteer (primera vez) ==="
+            chmod +x INSTALL_DEPS_LINUX.sh
+            echo "Aut0m4t1z4d0r2026%*" | sudo -S ./INSTALL_DEPS_LINUX.sh || echo "⚠ No se pudieron instalar las dependencias de Linux"
+          fi
 
-          # 1.5. Asegurar que PostgreSQL esté activo localmente y en el servidor DB
-          echo "=== Verificando y arrancando servicio PostgreSQL ==="
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S systemctl start postgresql 2>/dev/null || echo "Aut0m4t1z4d0r2026%*" | sudo -S service postgresql start 2>/dev/null || true
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S apt-get install -y sshpass >/dev/null 2>&1
-          sshpass -p "Aut0m4t1z4d0r2026%*" ssh -o StrictHostKeyChecking=no cimi@192.168.8.164 "
-            echo 'Aut0m4t1z4d0r2026%*' | sudo -S systemctl start postgresql || echo 'Aut0m4t1z4d0r2026%*' | sudo -S service postgresql start
-          " 2>/dev/null || echo "⚠ PostgreSQL remoto verificado por auto-failover"
-
-          # 2. Verificar y liberar el puerto 3000 y 3005 con SIGKILL forzado
-          echo "=== Liberando puertos 3000 y 3005 con fuerza (SIGKILL) ==="
-          fuser -k -9 3000/tcp 2>/dev/null || true
-          fuser -k -9 3005/tcp 2>/dev/null || true
-          sleep 1
-
-          # 3. Actualizar BACKEND (sin SSL — Nginx maneja HTTPS)
+          # 3. Actualizar BACKEND (sin tumbar el servicio mientras instala)
           echo "=== Actualizando Backend (HTTP puro) ==="
           cd ~/aescimi/backend
-          npm install --omit=dev
+          npm install --omit=dev --no-audit --no-fund
 
-          # 4. Actualizar FRONTEND (Vite está en devDependencies, requiere npm install completo)
-          echo "=== Actualizando y compilando Frontend ==="
+          # 4. Usar FRONTEND precompilado del repositorio (solo compilar si dist/index.html no existe)
           cd ~/aescimi/frontend
-          npm install
-          npm run build
+          if [ ! -f "dist/index.html" ]; then
+            echo "=== Compilando Frontend (dist ausente) ==="
+            npm install --no-audit --no-fund
+            npm run build
+          else
+            echo "=== Usando Frontend precompilado en frontend/dist (cero consumo extra de CPU) ==="
+          fi
 
           # 5. Configurar Variables de Entorno en el .env del servidor
           echo "=== Configurando Variables de Entorno ==="
@@ -98,14 +90,10 @@ jobs:
           echo "Aut0m4t1z4d0r2026%*" | sudo -S cp -rf /home/cimi/aescimi/frontend/dist/* /var/www/aescimi/ 2>/dev/null || true
           echo "Aut0m4t1z4d0r2026%*" | sudo -S chmod -R 755 /var/www/html /usr/share/nginx/html /var/www/aescimi 2>/dev/null || true
 
-          # 6. Reiniciar backend y presentación independiente con PM2
-          echo "=== Matando procesos huérfanos y reiniciando PM2 ==="
-          pm2 delete sena-backend sena-presentacion 2>/dev/null || true
-          fuser -k -9 3000/tcp 2>/dev/null || true
-          fuser -k -9 3005/tcp 2>/dev/null || true
-          sleep 1
+          # 6. Reiniciar backend sin ventana de 502 Bad Gateway
+          echo "=== Recargando servicios en PM2 ==="
           cd ~/aescimi
-          pm2 start ecosystem.config.js
+          pm2 reload ecosystem.config.js --update-env || pm2 restart sena-backend --update-env || pm2 start ecosystem.config.js
           pm2 save
 
           # 7. Recargar Nginx para asegurar configuración vigente
