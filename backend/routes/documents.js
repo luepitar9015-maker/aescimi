@@ -856,22 +856,30 @@ router.get('/', (req, res) => {
     });
 });
 
-// GET /expediente/:id - List documents belonging to a specific expediente
-router.get('/expediente/:id', (req, res) => {
-    const query = `
-        SELECT d.id, d.filename, d.path, d.typology_name, d.document_date, d.status, d.created_at, d.origen, d.metadata_values,
-               d.expediente_id, d.shared_group_id, d.source_document_id, d.page_count, d.user_id,
-               CASE WHEN d.shared_group_id IS NOT NULL THEN (SELECT COUNT(*)::int FROM documents ds WHERE ds.shared_group_id = d.shared_group_id) ELSE 1 END AS shared_count,
-               e.title as expediente_title, e.expediente_code, e.subserie
-        FROM documents d
-        LEFT JOIN expedientes e ON d.expediente_id = e.id
-        WHERE d.expediente_id = ?
-        ORDER BY d.filename ASC
-    `;
-    db.all(query, [req.params.id], (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
+// GET /expediente/:id - List documents belonging to a specific expediente (con conteo real de páginas y folios editados)
+router.get('/expediente/:id', async (req, res) => {
+    try {
+        const { pool: pgPool } = require('../database_pg');
+        const query = `
+            SELECT d.id, d.filename, d.path, d.typology_name, d.document_date, d.status, d.created_at, d.origen, d.metadata_values,
+                   d.expediente_id, d.shared_group_id, d.source_document_id, d.page_count, d.custom_folios, d.hoja_control_obs,
+                   d.user_id, u.full_name AS author_name,
+                   CASE WHEN d.shared_group_id IS NOT NULL THEN (SELECT COUNT(*)::int FROM documents ds WHERE ds.shared_group_id = d.shared_group_id) ELSE 1 END AS shared_count,
+                   e.title as expediente_title, e.expediente_code, e.subserie
+            FROM documents d
+            LEFT JOIN expedientes e ON d.expediente_id = e.id
+            LEFT JOIN users u ON d.user_id = u.id
+            WHERE d.expediente_id = $1
+            ORDER BY COALESCE(d.document_date, d.created_at) ASC, d.filename ASC, d.id ASC
+        `;
+        const { rows } = await pgPool.query(query, [req.params.id]);
+        if (typeof ensurePageCountsForDocs === 'function' && rows.length > 0) {
+            await ensurePageCountsForDocs(rows, pgPool, 80);
+        }
         res.json({ data: rows });
-    });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
 // Helper function to auto-rename docs in an expediente based on TRD
@@ -3195,6 +3203,8 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
             d.onbase_verified,
             d.origen,
             d.page_count,
+            d.custom_folios,
+            d.hoja_control_obs,
             d.user_id,
             u.full_name AS author_name,
             e.expediente_code,
@@ -3513,18 +3523,57 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
         const notaParts = [];
         if (g.expediente_code) notaParts.push(g.expediente_code);
         if (g.num_docs > 0) notaParts.push(`${g.num_docs} doc${g.num_docs === 1 ? '' : 's'}`);
+
+        // Respetar folios personalizados guardados en Hoja de Control si existen
+        let minFol = 1;
+        let maxFol = g.num_folios;
+        if (Array.isArray(g.docs) && g.docs.length > 0) {
+            let curF = 1;
+            let firstF = null;
+            let lastF = 0;
+            for (const docItem of g.docs) {
+                const rawCustom = String(docItem.custom_folios || '').trim();
+                const mRange = rawCustom.match(/^(\d+)\s*(?:[-–—]|al?|hasta)\s*(\d+)$/i);
+                const mSingle = !mRange ? rawCustom.match(/^(\d+)$/) : null;
+                if (mRange) {
+                    const sF = parseInt(mRange[1], 10);
+                    const eF = Math.max(sF, parseInt(mRange[2], 10));
+                    if (firstF === null || sF < firstF) firstF = sF;
+                    if (eF > lastF) lastF = eF;
+                    curF = Math.max(curF, eF + 1);
+                } else if (mSingle) {
+                    const sF = parseInt(mSingle[1], 10);
+                    if (firstF === null || sF < firstF) firstF = sF;
+                    if (sF > lastF) lastF = sF;
+                    curF = Math.max(curF, sF + 1);
+                } else {
+                    const pCnt = Number(docItem.page_count) > 0 ? Number(docItem.page_count) : 1;
+                    const sF = curF;
+                    const eF = curF + pCnt - 1;
+                    if (firstF === null) firstF = sF;
+                    if (eF > lastF) lastF = eF;
+                    curF = eF + 1;
+                }
+            }
+            if (firstF !== null && lastF >= firstF) {
+                minFol = firstF;
+                maxFol = lastF;
+            }
+        }
+        const totalFoldersCalc = maxFol > 0 ? Math.max(1, Math.ceil(maxFol / 200)) : 0;
+
         fuidRows.push({
             n: itemSeq,
             cod: hasSubserie ? cleanSubseriesCode : (derivedSeriesCode || rawTrdCode),
             nombre: g.titulo || '',
             ini: g.minDateStr || '',
             fin: g.maxDateStr || '',
-            caja: sup.isPhysical ? (g.box_id || '') : '',
-            carp: '',
+            caja: g.box_id || '',
+            carp: totalFoldersCalc > 1 ? `1 - ${totalFoldersCalc}` : (g.box_id && maxFol > 0 ? '1' : ''),
             tomo: '',
             otro: sup.otro,
-            del: g.num_folios > 0 ? '1' : '',
-            al: g.num_folios > 0 ? String(g.num_folios) : '',
+            del: maxFol > 0 ? String(minFol) : '',
+            al: maxFol > 0 ? String(maxFol) : '',
             sop: sup.sop,
             frec: defaultFrecuencia,
             notas: notaParts.join(' - '),
@@ -3534,28 +3583,45 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
             expediente_id: g.expediente_id,
             expediente_code: g.expediente_code,
             num_docs: g.num_docs,
-            num_folios: g.num_folios
+            num_folios: maxFol
         });
     }
 
-    // Exact GD-F-003 Versión: 04 groups (one Hoja de Control per Expediente)
+    // Exact GD-F-003 Versión: 04 groups (one Hoja de Control per Expediente, respetando folios editados por el usuario)
     const hojaControlGroups = Array.from(expGroupsMap.values()).map((g) => {
         let curFolio = 1;
         const org = g.org || dominantOrg;
         const docItems = g.docs.map((d) => {
             const fol = Number(d.page_count) > 0 ? Number(d.page_count) : 1;
-            const startFol = curFolio;
-            const endFol = curFolio + fol - 1;
-            curFolio += fol;
+            const rawCustom = String(d.custom_folios || '').trim();
+            const mRange = rawCustom.match(/^(\d+)\s*(?:[-–—]|al?|hasta)\s*(\d+)$/i);
+            const mSingle = !mRange ? rawCustom.match(/^(\d+)$/) : null;
+            let foliosDisplay = '';
+            if (mRange) {
+                const sF = parseInt(mRange[1], 10);
+                const eF = Math.max(sF, parseInt(mRange[2], 10));
+                foliosDisplay = `${sF} - ${eF}`;
+                curFolio = Math.max(curFolio, eF + 1);
+            } else if (mSingle) {
+                const sF = parseInt(mSingle[1], 10);
+                foliosDisplay = `${sF} - ${sF}`;
+                curFolio = Math.max(curFolio, sF + 1);
+            } else {
+                const startFol = curFolio;
+                const endFol = curFolio + fol - 1;
+                foliosDisplay = `${startFol} - ${endFol}`;
+                curFolio += fol;
+            }
             const sup = resolveInstitutionalSupport(g.storage_type, d.origen);
+            const customObs = String(d.hoja_control_obs || '').trim();
             return {
                 id: d.id,
                 fecha: formatSlashDate(d.document_date || d.created_at),
                 tipo: d.typology_name || d.filename || '',
                 fisico: sup.sop === 'FISICO' ? 'X' : '',
                 electronico: sup.sop !== 'FISICO' ? 'X' : '',
-                folios: `${startFol} - ${endFol}`,
-                obs: g.expediente_code || ''
+                folios: foliosDisplay,
+                obs: customObs || g.expediente_code || ''
             };
         });
 
@@ -4590,7 +4656,9 @@ router.helpers = {
     computeFileMd5Hex,
     userCanManageDocOrExp,
     isPathSharedByOtherRow,
-    safeUnlinkIfUnreferenced
+    safeUnlinkIfUnreferenced,
+    ensurePageCountsForDocs,
+    buildInventoryDataset
 };
 
 module.exports = router;

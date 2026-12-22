@@ -377,7 +377,190 @@ router.get('/search', (req, res) => {
     });
 });
 
-// POST /hoja-control/:id - Actualizar metadatos y documentos de la Hoja de Control de un expediente
+// GET /mis-expedientes-hoja-control - Bandeja automática de expedientes donde el usuario cargó documentos en sus Series/Subseries asignadas
+router.get('/mis-expedientes-hoja-control', async (req, res) => {
+    try {
+        if (!req.user || !req.user.id) {
+            return res.status(401).json({ error: 'No autenticado.' });
+        }
+        const { pool } = require('../database_pg');
+        const callerId = Number(req.user.id);
+        const isAdmin = req.user.role === 'admin' || req.user.role === 'superadmin';
+
+        // Verificar si es supervisor de otros usuarios
+        let supervisedUsers = [];
+        if (!isAdmin) {
+            const supRes = await pool.query(
+                `SELECT id, full_name, document_no, position FROM users WHERE supervisor_id = $1 OR id = $1 ORDER BY (id = $1) DESC, full_name ASC`,
+                [callerId]
+            );
+            if (supRes.rows.length > 1) supervisedUsers = supRes.rows;
+        } else {
+            const allUsersRes = await pool.query(`
+                SELECT u.id, u.full_name, u.document_no, u.position,
+                       COUNT(d.id)::int AS docs_count
+                FROM users u
+                LEFT JOIN documents d ON d.user_id = u.id AND d.expediente_id IS NOT NULL
+                WHERE COALESCE(u.is_active, 1) = 1
+                GROUP BY u.id
+                HAVING COUNT(d.id) > 0 OR u.id = $1
+                ORDER BY COUNT(d.id) DESC, u.full_name ASC
+            `, [callerId]);
+            supervisedUsers = allUsersRes.rows;
+        }
+
+        const canPickUser = isAdmin || supervisedUsers.length > 1;
+        let targetUserId = callerId;
+        const reqUid = String(req.query.user_id || '').trim();
+        if (canPickUser && reqUid) {
+            if (isAdmin && reqUid === 'all') {
+                targetUserId = 'all';
+            } else {
+                const parsedUid = parseInt(reqUid, 10);
+                if (Number.isFinite(parsedUid) && (isAdmin || supervisedUsers.some(u => Number(u.id) === parsedUid))) {
+                    targetUserId = parsedUid;
+                }
+            }
+        }
+
+        let targetUserObj = { id: callerId, full_name: req.user.full_name || 'Mi Usuario', position: '' };
+        if (targetUserId !== 'all') {
+            const uInfo = await pool.query('SELECT id, full_name, document_no, position FROM users WHERE id = $1 LIMIT 1', [targetUserId]);
+            if (uInfo.rows[0]) targetUserObj = uInfo.rows[0];
+        } else {
+            targetUserObj = { id: 'all', full_name: 'Todos los Usuarios (Consolidado)', position: '' };
+        }
+
+        // Series / Subseries asignadas explícitamente al usuario (user_trd_permissions)
+        let assignedTrdPerms = [];
+        if (targetUserId !== 'all') {
+            const trdP = await pool.query(`
+                SELECT DISTINCT
+                    COALESCE(sub.subseries_code, ser.series_code) AS trd_code,
+                    COALESCE(sub.subseries_name, ser.series_name) AS trd_name,
+                    CASE WHEN sub.id IS NOT NULL THEN 'SUBSERIE' ELSE 'SERIE' END AS trd_type
+                FROM user_trd_permissions p
+                LEFT JOIN trd_subseries sub ON sub.id = p.subseries_id
+                LEFT JOIN trd_series ser ON ser.id = p.series_id OR ser.id = sub.series_id
+                WHERE p.user_id = $1 AND p.can_view = 1
+                  AND COALESCE(sub.subseries_code, ser.series_code) IS NOT NULL
+                ORDER BY 1 ASC
+            `, [targetUserId]);
+            assignedTrdPerms = trdP.rows;
+        }
+
+        const subFilter = String(req.query.subserie || '').trim();
+        const term = String(req.query.term || '').trim();
+        const params = [];
+        const conds = ['d.expediente_id IS NOT NULL'];
+
+        if (targetUserId !== 'all') {
+            params.push(targetUserId);
+            const uIdx = params.length;
+            // Lo cargado por dicho usuario (o en expedientes asignados a él donde él cargó documentos)
+            conds.push(`d.user_id = $${uIdx}`);
+        }
+        if (subFilter && subFilter !== 'all') {
+            params.push(`%${subFilter}%`);
+            conds.push(`(COALESCE(e.subserie, '') ILIKE $${params.length})`);
+        }
+        if (term) {
+            params.push(`%${term}%`);
+            const tIdx = params.length;
+            conds.push(`(
+                COALESCE(e.expediente_code, '') ILIKE $${tIdx}
+                OR COALESCE(e.title, '') ILIKE $${tIdx}
+                OR COALESCE(e.metadata_values::text, '') ILIKE $${tIdx}
+                OR COALESCE(e.subserie, '') ILIKE $${tIdx}
+            )`);
+        }
+
+        const expsRes = await pool.query(`
+            SELECT
+                e.id,
+                e.expediente_code,
+                e.title,
+                e.subserie,
+                e.box_id,
+                e.box_position,
+                e.info_classification,
+                e.metadata_values,
+                COALESCE(sub.subseries_code, '') AS subseries_code,
+                COALESCE(sub.subseries_name, '') AS subseries_name,
+                COALESCE(ser.series_code, '') AS series_code,
+                COALESCE(ser.series_name, '') AS series_name,
+                COUNT(d.id)::int AS user_doc_count,
+                COALESCE(SUM(GREATEST(COALESCE(d.page_count, 1), 1)), 0)::int AS user_folios_count,
+                TO_CHAR(MIN(COALESCE(d.document_date, d.created_at)), 'YYYY-MM-DD') AS fecha_inicial,
+                TO_CHAR(MAX(COALESCE(d.document_date, d.created_at)), 'YYYY-MM-DD') AS fecha_final
+            FROM documents d
+            JOIN expedientes e ON e.id = d.expediente_id
+            LEFT JOIN LATERAL (
+                SELECT ts.id, ts.series_id, ts.subseries_code, ts.subseries_name
+                FROM trd_subseries ts
+                WHERE e.subserie = ts.subseries_code OR e.subserie ILIKE '%-' || ts.subseries_code
+                ORDER BY ts.id ASC LIMIT 1
+            ) sub ON true
+            LEFT JOIN LATERAL (
+                SELECT sr.id, sr.series_code, sr.series_name
+                FROM trd_series sr
+                WHERE sr.id = sub.series_id OR e.subserie = sr.series_code OR e.subserie ILIKE '%-' || sr.series_code
+                ORDER BY (sr.id = sub.series_id) DESC, sr.id ASC LIMIT 1
+            ) ser ON true
+            WHERE ${conds.join(' AND ')}
+            GROUP BY e.id, sub.subseries_code, sub.subseries_name, ser.series_code, ser.series_name
+            ORDER BY COALESCE(e.subserie, '') ASC, e.created_at DESC NULLS LAST, e.id DESC
+            LIMIT 1000
+        `, params);
+
+        // Construir resumen de Series/Subseries (uniendo permisos TRD asignados + series con documentos cargados por el usuario)
+        const seriesMap = new Map();
+        for (const p of assignedTrdPerms) {
+            seriesMap.set(p.trd_code, {
+                code: p.trd_code,
+                name: p.trd_name || p.trd_code,
+                type: p.trd_type,
+                assigned: true,
+                exp_count: 0,
+                doc_count: 0,
+                folios_count: 0
+            });
+        }
+        for (const row of expsRes.rows) {
+            const code = row.subserie || row.subseries_code || row.series_code || 'SIN_TRD';
+            const name = row.subseries_name || row.series_name || code;
+            if (!seriesMap.has(code)) {
+                seriesMap.set(code, {
+                    code,
+                    name,
+                    type: row.subseries_code ? 'SUBSERIE' : 'SERIE',
+                    assigned: true,
+                    exp_count: 0,
+                    doc_count: 0,
+                    folios_count: 0
+                });
+            }
+            const entry = seriesMap.get(code);
+            entry.exp_count += 1;
+            entry.doc_count += Number(row.user_doc_count || 0);
+            entry.folios_count += Number(row.user_folios_count || 0);
+        }
+
+        res.json({
+            can_pick_user: canPickUser,
+            is_admin: isAdmin,
+            target_user: targetUserObj,
+            users_list: supervisedUsers,
+            series_asignadas: Array.from(seriesMap.values()),
+            expedientes: expsRes.rows
+        });
+    } catch (err) {
+        console.error('[HOJA CONTROL BANDEJA] Error:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// POST /hoja-control/:id - Actualizar metadatos, folios editables y documentos de la Hoja de Control de un expediente
 router.post('/hoja-control/:id', async (req, res) => {
     const { id } = req.params;
     const {
@@ -392,12 +575,34 @@ router.post('/hoja-control/:id', async (req, res) => {
     } = req.body;
 
     try {
+        if (!req.user || !req.user.id) {
+            return res.status(401).json({ error: 'Sesión requerida para guardar la Hoja de Control.' });
+        }
         const { pool } = require('../database_pg');
+        const callerId = Number(req.user.id);
+        const isAdmin = req.user.role === 'admin' || req.user.role === 'superadmin';
 
         // 1. Obtener expediente actual
         const currentRes = await pool.query('SELECT * FROM expedientes WHERE id = $1', [id]);
         if (currentRes.rows.length === 0) {
             return res.status(404).json({ error: 'Expediente no encontrado.' });
+        }
+
+        // Verificar que el usuario tenga documentos cargados en el expediente, asignación directa o sea supervisor/admin
+        if (!isAdmin) {
+            const authCheck = await pool.query(`
+                SELECT 1
+                WHERE EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = $1 AND d.user_id = $2)
+                   OR EXISTS (SELECT 1 FROM expediente_assignments ea WHERE ea.expediente_id = $1 AND ea.user_id = $2)
+                   OR EXISTS (
+                       SELECT 1 FROM documents d
+                       JOIN users u ON u.id = d.user_id
+                       WHERE d.expediente_id = $1 AND u.supervisor_id = $2
+                   )
+            `, [id, callerId]);
+            if (authCheck.rowCount === 0) {
+                return res.status(403).json({ error: 'Solo puede editar la Hoja de Control de expedientes asignados o con documentos cargados por usted.' });
+            }
         }
 
         const currentExp = currentRes.rows[0];
@@ -408,12 +613,23 @@ router.post('/hoja-control/:id', async (req, res) => {
             } catch (e) {}
         }
 
-        // Actualizar metadatos de Hoja de Control
-        metaObj.responsable_hoja_control = responsable || '';
-        metaObj.regional_code = regional_code || '';
-        metaObj.center_code = center_code || '';
-        metaObj.section_code = section_code || '';
-        metaObj.hoja_control_documentos = documentos || [];
+        // Fusionar hoja_control_documentos por ID para no sobrescribir documentos de otros usuarios en expedientes compartidos
+        const prevSaved = Array.isArray(metaObj.hoja_control_documentos) ? metaObj.hoja_control_documentos : [];
+        const mergedMap = new Map();
+        for (const p of prevSaved) {
+            if (p && p.id) mergedMap.set(String(p.id), p);
+        }
+        if (Array.isArray(documentos)) {
+            for (const d of documentos) {
+                if (d && d.id) mergedMap.set(String(d.id), d);
+            }
+        }
+
+        metaObj.responsable_hoja_control = responsable || metaObj.responsable_hoja_control || '';
+        metaObj.regional_code = regional_code || metaObj.regional_code || '';
+        metaObj.center_code = center_code || metaObj.center_code || '';
+        metaObj.section_code = section_code || metaObj.section_code || '';
+        metaObj.hoja_control_documentos = Array.from(mergedMap.values());
 
         // 2. Actualizar expedientes
         await pool.query(
@@ -432,33 +648,53 @@ router.post('/hoja-control/:id', async (req, res) => {
             ]
         );
 
-        // 3. Procesar / actualizar los tipos documentales
+        // Helper para extraer cantidad de páginas a partir del texto de folios ("1 - 5" -> 5, "6 - 10" -> 5, "3" -> 1 o numPages explícito)
+        const derivePageCount = (foliosStr, explicitPages) => {
+            const expNum = parseInt(explicitPages, 10);
+            if (Number.isFinite(expNum) && expNum > 0) return expNum;
+            const raw = String(foliosStr || '').trim();
+            const mRange = raw.match(/^(\d+)\s*(?:[-–—]|al?|hasta)\s*(\d+)$/i);
+            if (mRange) {
+                const s = parseInt(mRange[1], 10);
+                const e = parseInt(mRange[2], 10);
+                if (e >= s && s >= 1) return (e - s + 1);
+            }
+            return null;
+        };
+
+        // 3. Procesar / actualizar los tipos documentales y sincronizar custom_folios + page_count
         if (documentos && Array.isArray(documentos)) {
             for (const doc of documentos) {
+                const cleanFolios = String(doc.folios || '').trim();
+                const cleanObs = String(doc.obs || '').trim();
+                const newPages = derivePageCount(cleanFolios, doc.num_folios);
+
                 if (doc.id && typeof doc.id === 'number' && !doc.isManuallyAdded) {
-                    // Documento existente en la BD -> Actualizar
                     await pool.query(
                         `UPDATE documents SET 
                             document_date = CASE WHEN $1 <> '' THEN $1::timestamp ELSE document_date END,
                             typology_name = COALESCE(NULLIF($2, ''), typology_name),
-                            origen = COALESCE($3, origen)
-                         WHERE id = $4`,
-                        [doc.fecha || '', doc.tipo || '', doc.soporte || 'ELECTRONICO', doc.id]
+                            origen = COALESCE($3, origen),
+                            custom_folios = $4,
+                            hoja_control_obs = $5,
+                            page_count = COALESCE($6, page_count)
+                         WHERE id = $7 AND expediente_id = $8`,
+                        [doc.fecha || '', doc.tipo || '', doc.soporte || 'ELECTRONICO', cleanFolios || null, cleanObs || null, newPages, doc.id, id]
                     ).catch(e => console.warn('[HOJA CONTROL] Warn actualizando documento:', e.message));
                 } else if (doc.isManuallyAdded && doc.tipo) {
-                    // Documento agregado manualmente -> Insertar
                     await pool.query(
-                        `INSERT INTO documents (expediente_id, filename, typology_name, document_date, origen, status)
-                         VALUES ($1, $2, $3, CASE WHEN $4 <> '' THEN $4::timestamp ELSE CURRENT_TIMESTAMP END, $5, 'Pendiente')`,
-                        [id, doc.tipo, doc.tipo, doc.fecha || '', doc.soporte || 'ELECTRONICO']
+                        `INSERT INTO documents (expediente_id, user_id, filename, typology_name, document_date, origen, status, custom_folios, hoja_control_obs, page_count)
+                         VALUES ($1, $2, $3, $4, CASE WHEN $5 <> '' THEN $5::timestamp ELSE CURRENT_TIMESTAMP END, $6, 'Pendiente', $7, $8, COALESCE($9, 1))`,
+                        [id, callerId, doc.tipo, doc.tipo, doc.fecha || '', doc.soporte || 'ELECTRONICO', cleanFolios || null, cleanObs || null, newPages]
                     ).catch(e => console.warn('[HOJA CONTROL] Warn insertando documento manual:', e.message));
                 }
             }
         }
 
+        invalidateSeguimientoCacheSafe();
         res.json({
             success: true,
-            message: 'Hoja de Control y expediente actualizados exitosamente.'
+            message: 'Folios y Hoja de Control guardados y sincronizados con FUID y Rótulos exitosamente.'
         });
 
     } catch (err) {

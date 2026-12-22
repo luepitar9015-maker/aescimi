@@ -193,6 +193,29 @@ const ensureSchema = async () => {
         await pool.query('CREATE INDEX IF NOT EXISTS idx_users_supervisor_id ON users (supervisor_id)').catch(() => {});
         await pool.query('ALTER TABLE trd_typologies ADD COLUMN IF NOT EXISTS stage TEXT');
         await pool.query('ALTER TABLE user_trd_permissions ADD COLUMN IF NOT EXISTS allowed_stages TEXT');
+        // Columnas para edición persistente de Folios en Hoja de Control (GD-F-003) y Rótulos Físicos (GD-F-017 / GD-F-018)
+        await pool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS custom_folios TEXT');
+        await pool.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS hoja_control_obs TEXT');
+        await pool.query('ALTER TABLE expedientes ADD COLUMN IF NOT EXISTS box_position INTEGER');
+        await pool.query('ALTER TABLE expedientes ADD COLUMN IF NOT EXISTS info_classification TEXT');
+        await pool.query('ALTER TABLE expedientes ADD COLUMN IF NOT EXISTS transfer_nut TEXT');
+        await pool.query('ALTER TABLE expedientes ADD COLUMN IF NOT EXISTS transfer_year TEXT');
+        await pool.query('ALTER TABLE expedientes ADD COLUMN IF NOT EXISTS max_folios_per_folder INTEGER DEFAULT 200');
+        await pool.query('ALTER TABLE expedientes ADD COLUMN IF NOT EXISTS custom_folders_json TEXT');
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS archive_boxes (
+                id SERIAL PRIMARY KEY,
+                box_code TEXT UNIQUE NOT NULL,
+                oficina_code TEXT,
+                deposito TEXT DEFAULT '',
+                estante TEXT DEFAULT '',
+                transfer_nut TEXT DEFAULT '',
+                transfer_year TEXT DEFAULT '',
+                max_folders INTEGER DEFAULT 6,
+                observaciones TEXT DEFAULT '',
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        `);
         await pool.query(`
             CREATE TABLE IF NOT EXISTS audit_logs (
                 id SERIAL PRIMARY KEY,
@@ -362,6 +385,7 @@ app.use('/api/deserciones', require('./routes/deserciones')); // Módulo de Dese
 app.use('/api/aes-confirmations', require('./routes/aes_confirmations')); // Registro Horario de Confirmación Cargue AES
 app.use('/api/historias-academicas', require('./routes/historias_academicas')); // Sincronización Correo y Validación Historias Académicas (68.9224.4-37)
 app.use('/api/sharepoint-import', require('./routes/sharepoint_import')); // Absorción directa desde enlaces SharePoint / OneDrive
+app.use('/api/rotulos', requireAuth, require('./routes/rotulos')); // Rótulos Oficiales SENA Carpeta (GD-F-017 v04) y Caja (GD-F-018 v03)
 
 // ── RUTA TEMPORAL: Reproductor de video para análisis (SOLO USO LOCAL) ──
 app.get('/video-player', (req, res) => {
