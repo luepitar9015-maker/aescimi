@@ -451,13 +451,15 @@ router.get('/mis-expedientes-hoja-control', async (req, res) => {
 
         const subFilter = String(req.query.subserie || '').trim();
         const term = String(req.query.term || '').trim();
+        const noteSplitReq = String(req.query.note_split || 'auto').trim().toLowerCase(); // 'auto' | 'programa' | 'exacta' | 'none'
+        const includeAuthorLabel = req.query.include_author_label !== '0';
         const params = [];
         const conds = ['d.expediente_id IS NOT NULL'];
 
         if (targetUserId !== 'all') {
             params.push(targetUserId);
             const uIdx = params.length;
-            // Lo cargado por dicho usuario (o en expedientes asignados a él donde él cargó documentos)
+            // Lo cargado estrictamente por dicha usuaria
             conds.push(`d.user_id = $${uIdx}`);
         }
         if (subFilter && subFilter !== 'all') {
@@ -472,6 +474,7 @@ router.get('/mis-expedientes-hoja-control', async (req, res) => {
                 OR COALESCE(e.title, '') ILIKE $${tIdx}
                 OR COALESCE(e.metadata_values::text, '') ILIKE $${tIdx}
                 OR COALESCE(e.subserie, '') ILIKE $${tIdx}
+                OR COALESCE(d.metadata_values::text, '') ILIKE $${tIdx}
             )`);
         }
 
@@ -513,6 +516,111 @@ router.get('/mis-expedientes-hoja-control', async (req, res) => {
             LIMIT 1000
         `, params);
 
+        const {
+            isBienestarNoteSubserie,
+            groupDocumentsByUserAndNote,
+            buildVirtualNoteIdentification
+        } = require('../utils/bienestarNoteGrouping');
+
+        // Expandir expedientes compartidos con Nota Adicional (ej. Bienestar al Aprendiz 68.9224.4-53.07)
+        // en Hojas de Control separadas por Usuaria + Nota Adicional
+        const splitExpIds = [];
+        for (const row of expsRes.rows) {
+            const shouldSplit = noteSplitReq !== 'none' && (
+                noteSplitReq === 'programa' ||
+                noteSplitReq === 'exacta' ||
+                isBienestarNoteSubserie(row.subserie || row.subseries_name, row.series_name)
+            );
+            if (shouldSplit) splitExpIds.push(row.id);
+        }
+
+        let finalExpedientes = [];
+        if (splitExpIds.length === 0) {
+            finalExpedientes = expsRes.rows;
+        } else {
+            const splitSet = new Set(splitExpIds);
+            const docQueryParams = [splitExpIds];
+            let userDocSql = '';
+            if (targetUserId !== 'all') {
+                docQueryParams.push(targetUserId);
+                userDocSql = `AND d.user_id = $2`;
+            }
+            const splitDocsRes = await pool.query(`
+                SELECT d.id, d.expediente_id, d.user_id, u.full_name AS author_name,
+                       d.page_count, d.document_date, d.created_at, d.metadata_values
+                FROM documents d
+                LEFT JOIN users u ON u.id = d.user_id
+                WHERE d.expediente_id = ANY($1::int[])
+                ${userDocSql}
+                ORDER BY COALESCE(d.document_date, d.created_at) ASC, d.id ASC
+            `, docQueryParams);
+
+            const docsByExpId = new Map();
+            for (const sd of splitDocsRes.rows) {
+                if (!docsByExpId.has(sd.expediente_id)) docsByExpId.set(sd.expediente_id, []);
+                docsByExpId.get(sd.expediente_id).push(sd);
+            }
+
+            const vcfgRes = await pool.query(
+                `SELECT * FROM virtual_folder_configs WHERE expediente_id = ANY($1::int[])`,
+                [splitExpIds]
+            ).catch(() => ({ rows: [] }));
+            const vcfgMap = new Map((vcfgRes.rows || []).map(r => [String(r.vkey), r]));
+
+            const activeSplitMode = noteSplitReq === 'exacta' ? 'exacta' : 'programa';
+            const termLower = term.toLowerCase();
+
+            for (const row of expsRes.rows) {
+                if (!splitSet.has(row.id)) {
+                    finalExpedientes.push(row);
+                    continue;
+                }
+                const expDocs = docsByExpId.get(row.id) || [];
+                const vGroups = groupDocumentsByUserAndNote(expDocs, row.id, activeSplitMode);
+                for (const vg of vGroups) {
+                    const vTitle = buildVirtualNoteIdentification(row.title, vg.noteLabel, vg.authorName, includeAuthorLabel);
+                    if (termLower) {
+                        const hay = `${vTitle} ${row.expediente_code || ''} ${row.subserie || ''} ${vg.authorName || ''}`.toLowerCase();
+                        if (!hay.includes(termLower)) continue;
+                    }
+                    const dates = vg.docs
+                        .map(x => {
+                            const raw = x.document_date || x.created_at;
+                            if (!raw) return '';
+                            const dObj = new Date(raw);
+                            return isNaN(dObj.getTime()) ? '' : dObj.toISOString().slice(0, 10);
+                        })
+                        .filter(Boolean)
+                        .sort();
+                    const folSum = vg.docs.reduce((acc, x) => acc + Math.max(1, Number(x.page_count) || 1), 0);
+                    const vcfg = vcfgMap.get(vg.virtualKey) || null;
+
+                    finalExpedientes.push({
+                        ...row,
+                        virtual_key: vg.virtualKey,
+                        is_virtual_note: true,
+                        note_key: vg.noteKey,
+                        note_label: vg.noteLabel,
+                        note_split_mode: activeSplitMode,
+                        author_user_id: vg.userId,
+                        author_name: vg.authorName,
+                        responsable_saved: vcfg?.responsable || '',
+                        box_id: vcfg?.box_id ?? row.box_id,
+                        box_position: vcfg?.box_position ?? row.box_position,
+                        info_classification: vcfg?.info_classification ?? row.info_classification,
+                        base_title: row.title,
+                        title: vTitle,
+                        metadata_values: {}, // Evita duplicar valor1 ("2026") dos veces en el formateador visual
+                        doc_ids: vg.docs.map(x => x.id),
+                        user_doc_count: vg.docs.length,
+                        user_folios_count: folSum,
+                        fecha_inicial: dates[0] || row.fecha_inicial || '',
+                        fecha_final: dates[dates.length - 1] || row.fecha_final || ''
+                    });
+                }
+            }
+        }
+
         // Construir resumen de Series/Subseries (uniendo permisos TRD asignados + series con documentos cargados por el usuario)
         const seriesMap = new Map();
         for (const p of assignedTrdPerms) {
@@ -526,7 +634,7 @@ router.get('/mis-expedientes-hoja-control', async (req, res) => {
                 folios_count: 0
             });
         }
-        for (const row of expsRes.rows) {
+        for (const row of finalExpedientes) {
             const code = row.subserie || row.subseries_code || row.series_code || 'SIN_TRD';
             const name = row.subseries_name || row.series_name || code;
             if (!seriesMap.has(code)) {
@@ -552,7 +660,7 @@ router.get('/mis-expedientes-hoja-control', async (req, res) => {
             target_user: targetUserObj,
             users_list: supervisedUsers,
             series_asignadas: Array.from(seriesMap.values()),
-            expedientes: expsRes.rows
+            expedientes: finalExpedientes
         });
     } catch (err) {
         console.error('[HOJA CONTROL BANDEJA] Error:', err);
@@ -571,7 +679,11 @@ router.post('/hoja-control/:id', async (req, res) => {
         section_name,
         section_code,
         responsable,
-        documentos
+        documentos,
+        virtual_key,
+        note_key,
+        note_label,
+        author_user_id
     } = req.body;
 
     try {
@@ -625,7 +737,25 @@ router.post('/hoja-control/:id', async (req, res) => {
             }
         }
 
-        metaObj.responsable_hoja_control = responsable || metaObj.responsable_hoja_control || '';
+        if (!virtual_key) {
+            metaObj.responsable_hoja_control = responsable || metaObj.responsable_hoja_control || '';
+        } else {
+            await pool.query(`
+                INSERT INTO virtual_folder_configs (vkey, expediente_id, user_id, note_key, note_label, responsable, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+                ON CONFLICT (vkey) DO UPDATE SET
+                    responsable = EXCLUDED.responsable,
+                    note_label = COALESCE(NULLIF(EXCLUDED.note_label, ''), virtual_folder_configs.note_label),
+                    updated_at = CURRENT_TIMESTAMP
+            `, [
+                String(virtual_key),
+                Number(id),
+                Number(author_user_id) || callerId,
+                String(note_key || 'GENERAL'),
+                String(note_label || ''),
+                String(responsable || '')
+            ]).catch(e => console.warn('[HOJA CONTROL VIRTUAL] Warn:', e.message));
+        }
         metaObj.regional_code = regional_code || metaObj.regional_code || '';
         metaObj.center_code = center_code || metaObj.center_code || '';
         metaObj.section_code = section_code || metaObj.section_code || '';
@@ -670,6 +800,8 @@ router.post('/hoja-control/:id', async (req, res) => {
                 const newPages = derivePageCount(cleanFolios, doc.num_folios);
 
                 if (doc.id && typeof doc.id === 'number' && !doc.isManuallyAdded) {
+                    const hasNotaEdit = doc.nota_adicional !== undefined;
+                    const cleanNota = hasNotaEdit ? String(doc.nota_adicional || '').trim() : null;
                     await pool.query(
                         `UPDATE documents SET 
                             document_date = CASE WHEN $1 <> '' THEN $1::timestamp ELSE document_date END,
@@ -677,15 +809,25 @@ router.post('/hoja-control/:id', async (req, res) => {
                             origen = COALESCE($3, origen),
                             custom_folios = $4,
                             hoja_control_obs = $5,
-                            page_count = COALESCE($6, page_count)
+                            page_count = COALESCE($6, page_count),
+                            metadata_values = CASE
+                                WHEN $9::boolean THEN jsonb_set(
+                                    CASE WHEN metadata_values IS NOT NULL AND metadata_values::text LIKE '{%' THEN metadata_values::jsonb ELSE '{}'::jsonb END,
+                                    '{description}',
+                                    to_jsonb($10::text),
+                                    true
+                                )::text
+                                ELSE metadata_values
+                            END
                          WHERE id = $7 AND expediente_id = $8`,
-                        [doc.fecha || '', doc.tipo || '', doc.soporte || 'ELECTRONICO', cleanFolios || null, cleanObs || null, newPages, doc.id, id]
+                        [doc.fecha || '', doc.tipo || '', doc.soporte || 'ELECTRONICO', cleanFolios || null, cleanObs || null, newPages, doc.id, id, hasNotaEdit, cleanNota || '']
                     ).catch(e => console.warn('[HOJA CONTROL] Warn actualizando documento:', e.message));
                 } else if (doc.isManuallyAdded && doc.tipo) {
+                    const manualMeta = doc.nota_adicional ? JSON.stringify({ description: String(doc.nota_adicional).trim() }) : null;
                     await pool.query(
-                        `INSERT INTO documents (expediente_id, user_id, filename, typology_name, document_date, origen, status, custom_folios, hoja_control_obs, page_count)
-                         VALUES ($1, $2, $3, $4, CASE WHEN $5 <> '' THEN $5::timestamp ELSE CURRENT_TIMESTAMP END, $6, 'Pendiente', $7, $8, COALESCE($9, 1))`,
-                        [id, callerId, doc.tipo, doc.tipo, doc.fecha || '', doc.soporte || 'ELECTRONICO', cleanFolios || null, cleanObs || null, newPages]
+                        `INSERT INTO documents (expediente_id, user_id, filename, typology_name, document_date, origen, status, custom_folios, hoja_control_obs, page_count, metadata_values)
+                         VALUES ($1, $2, $3, $4, CASE WHEN $5 <> '' THEN $5::timestamp ELSE CURRENT_TIMESTAMP END, $6, 'Pendiente', $7, $8, COALESCE($9, 1), $10)`,
+                        [id, Number(author_user_id) || callerId, doc.tipo, doc.tipo, doc.fecha || '', doc.soporte || 'ELECTRONICO', cleanFolios || null, cleanObs || null, newPages, manualMeta]
                     ).catch(e => console.warn('[HOJA CONTROL] Warn insertando documento manual:', e.message));
                 }
             }

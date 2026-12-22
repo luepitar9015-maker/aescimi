@@ -3061,6 +3061,8 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
     const statusFilter = req.query.status_filter ? String(req.query.status_filter).trim() : 'all';
     const search = req.query.search ? String(req.query.search).trim() : '';
     const includeAssigned = req.query.include_assigned !== '0' && req.query.include_assigned !== 'false';
+    const noteSplitReq = String(req.query.note_split || 'auto').trim().toLowerCase(); // 'auto' | 'programa' | 'exacta' | 'none'
+    const includeAuthorInNoteLabel = req.query.include_author_label !== '0';
     const defaultFrecuencia = sanitizeWinAnsi(req.query.frecuencia || 'ALTA') || 'ALTA';
 
     const orgRes = await pgPool.query('SELECT * FROM organization_structure ORDER BY id ASC');
@@ -3128,14 +3130,25 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
                 )
             )`);
         } else if (includeAssigned && targetUser && targetUser.role !== 'admin' && targetUser.role !== 'superadmin') {
+            // En Bienestar al Aprendiz (53.07) o expedientes compartidos donde varios usuarios cargan documentos,
+            // cada usuaria recibe ESTRICTAMENTE lo que ella misma cargó (d.user_id = $pIdx), sin mezclar compañeras.
             where.push(`(
                 d.expediente_id IS NOT NULL
                 AND (
                     d.user_id = $${pIdx}
-                    OR EXISTS (
-                        SELECT 1 FROM expediente_assignments ea
-                        WHERE ea.expediente_id = d.expediente_id
-                          AND ea.user_id = $${pIdx}
+                    OR (
+                        COALESCE(e.subserie, '') NOT ILIKE '%53.07%'
+                        AND EXISTS (
+                            SELECT 1 FROM expediente_assignments ea
+                            WHERE ea.expediente_id = d.expediente_id
+                              AND ea.user_id = $${pIdx}
+                        )
+                        AND NOT EXISTS (
+                            SELECT 1 FROM documents d_other
+                            WHERE d_other.expediente_id = d.expediente_id
+                              AND d_other.user_id IS NOT NULL
+                              AND d_other.user_id <> $${pIdx}
+                        )
                     )
                 )
             )`);
@@ -3183,6 +3196,7 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
             OR COALESCE(e.metadata_values::text, '') ILIKE $${sIdx}
             OR COALESCE(d.filename, '') ILIKE $${sIdx}
             OR COALESCE(d.typology_name, '') ILIKE $${sIdx}
+            OR COALESCE(d.metadata_values::text, '') ILIKE $${sIdx}
         )`);
     }
 
@@ -3205,6 +3219,7 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
             d.page_count,
             d.custom_folios,
             d.hoja_control_obs,
+            d.metadata_values,
             d.user_id,
             u.full_name AS author_name,
             e.expediente_code,
@@ -3265,6 +3280,17 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
 
     await ensurePageCountsForDocs(docs, pgPool, maxDeepReads);
 
+    const {
+        extractDocNotaAdicional,
+        isBienestarNoteSubserie,
+        groupDocumentsByUserAndNote,
+        buildVirtualNoteIdentification
+    } = require('../utils/bienestarNoteGrouping');
+
+    // Cargar configuraciones persistidas de sub-carpetas virtuales (Caja, Clasificación, Responsable)
+    const vcfgRes = await pgPool.query('SELECT * FROM virtual_folder_configs').catch(() => ({ rows: [] }));
+    const vcfgMap = new Map((vcfgRes.rows || []).map(r => [String(r.vkey), r]));
+
     const orgById = new Map(orgRows.map(o => [Number(o.id), o]));
     const orgCounts = new Map();
     const subseriesSet = new Map();
@@ -3287,7 +3313,56 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
         return firstOrg;
     };
 
+    // Pre-identificar qué expedientes se deben desglosar por Usuaria + Nota Adicional (ej. Bienestar al Aprendiz 53.07)
+    const docsByExpForSplit = new Map();
+    const normalDocs = [];
     for (const d of docs) {
+        const subCode = String(d.expediente_subserie || d.trd_code || '').trim();
+        const shouldSplit = d.expediente_id && noteSplitReq !== 'none' && (
+            noteSplitReq === 'programa' ||
+            noteSplitReq === 'exacta' ||
+            isBienestarNoteSubserie(subCode || d.subseries_name, d.series_name)
+        );
+        if (shouldSplit) {
+            if (!docsByExpForSplit.has(d.expediente_id)) docsByExpForSplit.set(d.expediente_id, []);
+            docsByExpForSplit.get(d.expediente_id).push(d);
+        } else {
+            normalDocs.push(d);
+        }
+    }
+
+    // Construir secuencia unificada de asignaciones (gKey, customTitle, virtualCfg, doc)
+    const docGroupEntries = [];
+    for (const d of normalDocs) {
+        const gKey = d.expediente_id ? `EXP_${d.expediente_id}` : `NOEXP_${d.id}`;
+        docGroupEntries.push({ gKey, customTitle: null, vcfg: null, authorOverride: null, doc: d });
+    }
+    const activeSplitMode = noteSplitReq === 'exacta' ? 'exacta' : 'programa';
+    for (const [expId, expDocs] of docsByExpForSplit.entries()) {
+        const vGroups = groupDocumentsByUserAndNote(expDocs, expId, activeSplitMode);
+        for (const vg of vGroups) {
+            const d0 = vg.docs[0];
+            const vcfg = vcfgMap.get(vg.virtualKey) || null;
+            const customTitle = buildVirtualNoteIdentification(
+                d0.expediente_title,
+                vg.noteLabel,
+                vg.authorName,
+                includeAuthorInNoteLabel
+            );
+            for (const vd of vg.docs) {
+                docGroupEntries.push({
+                    gKey: vg.virtualKey,
+                    customTitle,
+                    vcfg,
+                    authorOverride: vg.authorName,
+                    doc: vd
+                });
+            }
+        }
+    }
+
+    for (const entry of docGroupEntries) {
+        const d = entry.doc;
         const fol = Number(d.page_count) > 0 ? Number(d.page_count) : 1;
         totalFolios += fol;
         if (d.status === 'Cargado') cargadosAes++;
@@ -3306,14 +3381,15 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
             });
         }
 
-        const gKey = d.expediente_id ? `EXP_${d.expediente_id}` : `NOEXP_${d.id}`;
+        const gKey = entry.gKey;
         if (!expGroupsMap.has(gKey)) {
-            const fullIdentificacion = buildFullExpedienteIdentification(
+            const fullIdentificacion = entry.customTitle || buildFullExpedienteIdentification(
                 d.expediente_title,
                 d.expediente_metadata,
                 d.subseries_name || d.series_name || d.filename || ''
             );
             expGroupsMap.set(gKey, {
+                virtual_key: entry.customTitle ? gKey : null,
                 expediente_id: d.expediente_id || null,
                 codigo_trd: subCode || '',
                 series_name: d.series_name || '',
@@ -3322,7 +3398,8 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
                 subseries_code: d.subseries_code || '',
                 expediente_code: d.expediente_code || '',
                 titulo: fullIdentificacion,
-                box_id: d.box_id || '',
+                box_id: entry.vcfg?.box_id || d.box_id || '',
+                responsable_override: entry.vcfg?.responsable || entry.authorOverride || '',
                 storage_type: d.storage_type || 'ELECTRONICO',
                 origen: d.origen || 'ELECTRONICO',
                 org: matchedOrg,
@@ -3614,10 +3691,15 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
             }
             const sup = resolveInstitutionalSupport(g.storage_type, d.origen);
             const customObs = String(d.hoja_control_obs || '').trim();
+            const docNota = extractDocNotaAdicional(d.metadata_values);
+            const baseTipo = d.typology_name || d.filename || '';
+            const tipoWithNota = (docNota && !baseTipo.toUpperCase().includes(docNota.toUpperCase()))
+                ? `${baseTipo} — ${docNota}`
+                : baseTipo;
             return {
                 id: d.id,
                 fecha: formatSlashDate(d.document_date || d.created_at),
-                tipo: d.typology_name || d.filename || '',
+                tipo: tipoWithNota,
                 fisico: sup.sop === 'FISICO' ? 'X' : '',
                 electronico: sup.sop !== 'FISICO' ? 'X' : '',
                 folios: foliosDisplay,
@@ -3627,6 +3709,7 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
 
         const identParts = [g.titulo, g.expediente_code].filter(Boolean);
         return {
+            virtual_key: g.virtual_key || null,
             expediente_id: g.expediente_id,
             expediente_code: g.expediente_code,
             sede: org.regional_name || headerDefaults.sede,
@@ -3640,7 +3723,7 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
             subseries_name: g.subseries_name || '',
             subseries_code: g.subseries_code || g.codigo_trd || '',
             identificacion_expediente: identParts.join(' - '),
-            responsable: targetUser.full_name || (g.docs[0]?.author_name || ''),
+            responsable: g.responsable_override || targetUser.full_name || (g.docs[0]?.author_name || ''),
             documentos: docItems
         };
     });

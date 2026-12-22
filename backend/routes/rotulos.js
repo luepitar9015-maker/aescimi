@@ -3,6 +3,11 @@ const router = express.Router();
 const { pool } = require('../database_pg');
 const documentRoutes = require('./documents');
 const { renderRotulosPdf, renderRotulosXlsx } = require('../utils/rotulosService');
+const {
+    isBienestarNoteSubserie,
+    groupDocumentsByUserAndNote,
+    buildVirtualNoteIdentification
+} = require('../utils/bienestarNoteGrouping');
 
 const INTERNAL_META_KEYS = new Set([
     'hoja_control_documentos', 'responsable_hoja_control',
@@ -47,12 +52,11 @@ function toIsoDate(val) {
 }
 
 /**
- * Divide los documentos de un expediente en carpetas según el tope de folios (default 200),
+ * Divide los documentos de un expediente o sub-carpeta virtual en carpetas según el tope de folios (default 200),
  * respetando tanto los folios editados por el usuario en Hoja de Control (custom_folios)
  * como las carpetas manuales (custom_folders_json) cuando haya unos folios de más en una carpeta.
  */
 function computeExpedienteFolders(exp, docs, defaultMaxFolios = 200) {
-    // 1. Si el usuario guardó partición manual de carpetas (ej. 1 carpeta con 210 folios), respetarla
     if (exp.custom_folders_json) {
         try {
             const customArr = typeof exp.custom_folders_json === 'string'
@@ -87,7 +91,6 @@ function computeExpedienteFolders(exp, docs, defaultMaxFolios = 200) {
         }];
     }
 
-    // 2. Calcular rango exacto Del-Al de cada documento respetando custom_folios de Hoja de Control
     let curFolio = 1;
     const enrichedDocs = docs.map((d) => {
         const rawCustom = String(d.custom_folios || '').trim();
@@ -117,7 +120,6 @@ function computeExpedienteFolders(exp, docs, defaultMaxFolios = 200) {
         };
     });
 
-    // 3. Agrupar documentos en carpetas sin partir un documento a la mitad (salvo doc único > maxF)
     const folders = [];
     let curBucket = [];
     let bucketFolios = 0;
@@ -155,8 +157,10 @@ router.get('/dataset', async (req, res) => {
         const callerId = Number(req.user.id);
         const isAdmin = req.user.role === 'admin' || req.user.role === 'superadmin';
         const defaultMaxFolios = Math.max(10, parseInt(req.query.max_folios || '200', 10) || 200);
+        const noteSplitReq = String(req.query.note_split || 'auto').trim().toLowerCase(); // 'auto' | 'programa' | 'exacta' | 'none'
+        const includeAuthorLabel = req.query.include_author_label !== '0';
+        const virtualKeyFilter = String(req.query.virtual_key || '').trim();
 
-        // Permisos de selección de usuario
         let usersList = [];
         if (isAdmin) {
             const uRes = await pool.query(`
@@ -209,7 +213,6 @@ router.get('/dataset', async (req, res) => {
             return firstOrg;
         };
 
-        // Filtros
         const params = [];
         const conds = [];
         const expIdFilter = parseInt(req.query.expediente_id || '', 10);
@@ -223,12 +226,22 @@ router.get('/dataset', async (req, res) => {
         } else if (targetUserId !== 'all') {
             params.push(targetUserId);
             const uIdx = params.length;
+            // En Bienestar (53.07) o expedientes compartidos multi-usuario, exigir documentos cargados por esa usuaria
             conds.push(`(
                 EXISTS (SELECT 1 FROM documents du WHERE du.expediente_id = e.id AND du.user_id = $${uIdx})
-                OR EXISTS (
-                    SELECT 1 FROM expediente_assignments ea
-                    WHERE ea.expediente_id = e.id AND ea.user_id = $${uIdx}
-                      AND EXISTS (SELECT 1 FROM documents dany WHERE dany.expediente_id = e.id)
+                OR (
+                    COALESCE(e.subserie, '') NOT ILIKE '%53.07%'
+                    AND EXISTS (
+                        SELECT 1 FROM expediente_assignments ea
+                        WHERE ea.expediente_id = e.id AND ea.user_id = $${uIdx}
+                          AND EXISTS (SELECT 1 FROM documents dany WHERE dany.expediente_id = e.id)
+                          AND NOT EXISTS (
+                              SELECT 1 FROM documents dother
+                              WHERE dother.expediente_id = e.id
+                                AND dother.user_id IS NOT NULL
+                                AND dother.user_id <> $${uIdx}
+                          )
+                    )
                 )
             )`);
         } else {
@@ -239,14 +252,6 @@ router.get('/dataset', async (req, res) => {
             params.push(`%${subFilter}%`);
             conds.push(`COALESCE(e.subserie, '') ILIKE $${params.length}`);
         }
-        if (boxFilter && boxFilter !== 'all') {
-            if (boxFilter === '__SIN_CAJA__') {
-                conds.push(`COALESCE(TRIM(e.box_id), '') = ''`);
-            } else {
-                params.push(boxFilter);
-                conds.push(`TRIM(COALESCE(e.box_id, '')) = $${params.length}`);
-            }
-        }
         if (term) {
             params.push(`%${term}%`);
             const tIdx = params.length;
@@ -255,6 +260,11 @@ router.get('/dataset', async (req, res) => {
                 OR COALESCE(e.title, '') ILIKE $${tIdx}
                 OR COALESCE(e.metadata_values::text, '') ILIKE $${tIdx}
                 OR COALESCE(e.box_id, '') ILIKE $${tIdx}
+                OR EXISTS (
+                    SELECT 1 FROM documents dt
+                    WHERE dt.expediente_id = e.id
+                      AND COALESCE(dt.metadata_values::text, '') ILIKE $${tIdx}
+                )
             )`);
         }
 
@@ -298,14 +308,22 @@ router.get('/dataset', async (req, res) => {
         if (expIds.length > 0) {
             const docParams = [expIds];
             let userDocClause = '';
-            if (targetUserId !== 'all' && !Number.isFinite(expIdFilter)) {
+            if (targetUserId !== 'all') {
                 docParams.push(targetUserId);
-                userDocClause = `AND (d.user_id = $2 OR NOT EXISTS (SELECT 1 FROM documents d2 WHERE d2.expediente_id = d.expediente_id AND d2.user_id = $2))`;
+                userDocClause = `AND (
+                    d.user_id = $2
+                    OR (
+                        NOT EXISTS (SELECT 1 FROM documents d2 WHERE d2.expediente_id = d.expediente_id AND d2.user_id = $2)
+                        AND NOT EXISTS (SELECT 1 FROM expedientes exb WHERE exb.id = d.expediente_id AND COALESCE(exb.subserie, '') ILIKE '%53.07%')
+                    )
+                )`;
             }
             const dRes = await pool.query(`
-                SELECT d.id, d.expediente_id, d.filename, d.path, d.typology_name,
-                       d.document_date, d.created_at, d.page_count, d.custom_folios
+                SELECT d.id, d.expediente_id, d.user_id, u.full_name AS author_name,
+                       d.filename, d.path, d.typology_name,
+                       d.document_date, d.created_at, d.page_count, d.custom_folios, d.metadata_values
                 FROM documents d
+                LEFT JOIN users u ON u.id = d.user_id
                 WHERE d.expediente_id = ANY($1::int[])
                 ${userDocClause}
                 ORDER BY COALESCE(d.document_date, d.created_at) ASC, d.filename ASC, d.id ASC
@@ -321,71 +339,64 @@ router.get('/dataset', async (req, res) => {
             }
         }
 
-        // Metadatos adicionales de cajas registradas en archive_boxes
         const boxMetaRes = await pool.query('SELECT * FROM archive_boxes').catch(() => ({ rows: [] }));
         const boxMetaMap = new Map((boxMetaRes.rows || []).map(b => [String(b.box_code).trim(), b]));
+
+        const vcfgRes = expIds.length > 0
+            ? await pool.query('SELECT * FROM virtual_folder_configs WHERE expediente_id = ANY($1::int[])', [expIds]).catch(() => ({ rows: [] }))
+            : { rows: [] };
+        const vcfgMap = new Map((vcfgRes.rows || []).map(r => [String(r.vkey), r]));
 
         const folderLabels = [];
         const seriesSet = new Map();
         const boxesAgg = new Map();
+        const activeSplitMode = noteSplitReq === 'exacta' ? 'exacta' : 'programa';
 
-        for (const exp of exps) {
-            const org = resolveOrg(exp.subserie || exp.subseries_code || exp.series_code, exp.ser_dependency_id);
-            const regCode = org.regional_code || '68';
-            const cenCode = org.center_code || '9224';
-            const codUnidad = `${regCode}.${cenCode}`;
-            const ofiName = (org.subsection_name && String(org.subsection_name).trim())
-                ? String(org.subsection_name).trim()
-                : String(org.section_name || 'SUBDIRECCION DE CENTROS DE FORMACION PROFESIONAL').trim();
-            const codOficina = org.subsection_code
-                ? (String(org.subsection_code).startsWith(regCode) ? org.subsection_code : `${regCode}.${org.subsection_code}`)
-                : codUnidad;
-
-            const rawTrd = String(exp.subserie || '').trim();
-            const derivedSeriesCode = exp.series_code || (rawTrd.includes('.') && rawTrd.includes('-') ? rawTrd.replace(/\.\d+$/, '') : rawTrd);
-            const hasSub = Boolean(exp.subseries_name || (exp.subseries_code && exp.subseries_code !== derivedSeriesCode));
-            const cleanSubCode = hasSub ? (exp.subseries_code || rawTrd) : '';
-            const cleanSubName = hasSub ? (exp.subseries_name || cleanSubCode) : '';
-
-            if (rawTrd && !seriesSet.has(rawTrd)) {
-                seriesSet.set(rawTrd, { code: rawTrd, name: cleanSubName || exp.series_name || rawTrd });
+        const registerFolderLabels = (unitCfg, unitDocs, orgCtx, trdCtx, identStr) => {
+            const cleanBox = String(unitCfg.box_id || '').trim();
+            if (boxFilter && boxFilter !== 'all') {
+                if (boxFilter === '__SIN_CAJA__' && cleanBox !== '') return;
+                if (boxFilter !== '__SIN_CAJA__' && cleanBox !== boxFilter) return;
             }
 
-            const docs = docsByExp.get(exp.id) || [];
-            const folders = computeExpedienteFolders(exp, docs, defaultMaxFolios);
-            const ident = buildExpedienteIdentificacion(exp.title, exp.metadata_values, exp.expediente_code);
-            const cleanBox = String(exp.box_id || '').trim();
-
+            const folders = computeExpedienteFolders(unitCfg, unitDocs, defaultMaxFolios);
             folders.forEach((fld, fIdx) => {
-                const posVal = exp.box_position ? (Number(exp.box_position) + fIdx) : '';
+                const posVal = unitCfg.box_position ? (Number(unitCfg.box_position) + fIdx) : '';
+                const keyPrefix = unitCfg.virtual_key || `EXP_${unitCfg.id}`;
                 const labelObj = {
-                    key: `EXP_${exp.id}_C_${fld.carpeta_no}`,
-                    expediente_id: exp.id,
-                    expediente_code: exp.expediente_code || '',
-                    sede: org.regional_name || 'REGIONAL SANTANDER',
-                    cod_sede: regCode,
-                    unidad_administrativa: org.center_name || 'CENTRO INDUSTRIAL DE MANTENIMIENTO INTEGRAL',
-                    cod_unidad: codUnidad,
-                    oficina_productora: ofiName,
-                    cod_oficina: codOficina,
-                    series_name: exp.series_name || derivedSeriesCode,
-                    series_code: derivedSeriesCode,
-                    subseries_name: cleanSubName,
-                    subseries_code: cleanSubCode,
-                    identificacion_expediente: ident,
+                    key: `${keyPrefix}_C_${fld.carpeta_no}`,
+                    virtual_key: unitCfg.virtual_key || null,
+                    is_virtual_note: Boolean(unitCfg.virtual_key),
+                    note_key: unitCfg.note_key || null,
+                    note_label: unitCfg.note_label || null,
+                    author_user_id: unitCfg.author_user_id || null,
+                    author_name: unitCfg.author_name || '',
+                    expediente_id: unitCfg.id,
+                    expediente_code: unitCfg.expediente_code || '',
+                    sede: orgCtx.sede,
+                    cod_sede: orgCtx.regCode,
+                    unidad_administrativa: orgCtx.unidad,
+                    cod_unidad: orgCtx.codUnidad,
+                    oficina_productora: orgCtx.ofiName,
+                    cod_oficina: orgCtx.codOficina,
+                    series_name: trdCtx.series_name,
+                    series_code: trdCtx.series_code,
+                    subseries_name: trdCtx.subseries_name,
+                    subseries_code: trdCtx.subseries_code,
+                    identificacion_expediente: identStr,
                     fecha_inicial: fld.fecha_inicial || '',
                     fecha_final: fld.fecha_final || '',
                     folio_del: fld.folio_del,
                     folio_al: fld.folio_al,
                     carpeta_no: fld.carpeta_no,
                     carpeta_total: fld.carpeta_total,
-                    transfer_nut: exp.transfer_nut || '',
-                    transfer_year: exp.transfer_year || '',
+                    transfer_nut: unitCfg.transfer_nut || '',
+                    transfer_year: unitCfg.transfer_year || '',
                     box_id: cleanBox,
                     box_position: posVal,
-                    info_classification: exp.info_classification || '', // Seleccionada por el usuario (sin pre-marcar)
-                    max_folios_per_folder: exp.max_folios_per_folder || defaultMaxFolios,
-                    doc_count: docs.length
+                    info_classification: unitCfg.info_classification || '',
+                    max_folios_per_folder: unitCfg.max_folios_per_folder || defaultMaxFolios,
+                    doc_count: unitDocs.length
                 };
                 folderLabels.push(labelObj);
 
@@ -415,7 +426,7 @@ router.get('/dataset', async (req, res) => {
                     }
                     const b = boxesAgg.get(cleanBox);
                     b.total_folders += 1;
-                    b.expedientes_count.add(exp.id);
+                    b.expedientes_count.add(keyPrefix);
                     if (labelObj.series_name) b.series_set.add(labelObj.series_name);
                     if (labelObj.series_code) b.series_codes.add(labelObj.series_code);
                     if (labelObj.subseries_name) b.subseries_set.add(labelObj.subseries_name);
@@ -424,6 +435,82 @@ router.get('/dataset', async (req, res) => {
                     if (labelObj.fecha_final) b.dates.push(labelObj.fecha_final);
                 }
             });
+        };
+
+        for (const exp of exps) {
+            const org = resolveOrg(exp.subserie || exp.subseries_code || exp.series_code, exp.ser_dependency_id);
+            const regCode = org.regional_code || '68';
+            const cenCode = org.center_code || '9224';
+            const codUnidad = `${regCode}.${cenCode}`;
+            const ofiName = (org.subsection_name && String(org.subsection_name).trim())
+                ? String(org.subsection_name).trim()
+                : String(org.section_name || 'SUBDIRECCION DE CENTROS DE FORMACION PROFESIONAL').trim();
+            const codOficina = org.subsection_code
+                ? (String(org.subsection_code).startsWith(regCode) ? org.subsection_code : `${regCode}.${org.subsection_code}`)
+                : codUnidad;
+
+            const orgCtx = {
+                sede: org.regional_name || 'REGIONAL SANTANDER',
+                regCode,
+                unidad: org.center_name || 'CENTRO INDUSTRIAL DE MANTENIMIENTO INTEGRAL',
+                codUnidad,
+                ofiName,
+                codOficina
+            };
+
+            const rawTrd = String(exp.subserie || '').trim();
+            const derivedSeriesCode = exp.series_code || (rawTrd.includes('.') && rawTrd.includes('-') ? rawTrd.replace(/\.\d+$/, '') : rawTrd);
+            const hasSub = Boolean(exp.subseries_name || (exp.subseries_code && exp.subseries_code !== derivedSeriesCode));
+            const cleanSubCode = hasSub ? (exp.subseries_code || rawTrd) : '';
+            const cleanSubName = hasSub ? (exp.subseries_name || cleanSubCode) : '';
+
+            const trdCtx = {
+                series_name: exp.series_name || derivedSeriesCode,
+                series_code: derivedSeriesCode,
+                subseries_name: cleanSubName,
+                subseries_code: cleanSubCode
+            };
+
+            if (rawTrd && !seriesSet.has(rawTrd)) {
+                seriesSet.set(rawTrd, { code: rawTrd, name: cleanSubName || exp.series_name || rawTrd });
+            }
+
+            const docs = docsByExp.get(exp.id) || [];
+            const shouldSplit = docs.length > 0 && noteSplitReq !== 'none' && (
+                noteSplitReq === 'programa' ||
+                noteSplitReq === 'exacta' ||
+                isBienestarNoteSubserie(rawTrd || cleanSubName, exp.series_name)
+            );
+
+            if (shouldSplit) {
+                const vGroups = groupDocumentsByUserAndNote(docs, exp.id, activeSplitMode);
+                for (const vg of vGroups) {
+                    if (virtualKeyFilter && vg.virtualKey !== virtualKeyFilter) continue;
+                    const vcfg = vcfgMap.get(vg.virtualKey) || null;
+                    const vIdent = buildVirtualNoteIdentification(exp.title, vg.noteLabel, vg.authorName, includeAuthorLabel);
+                    const identWithCode = [vIdent, exp.expediente_code].filter(Boolean).join(' · ');
+
+                    registerFolderLabels({
+                        ...exp,
+                        virtual_key: vg.virtualKey,
+                        note_key: vg.noteKey,
+                        note_label: vg.noteLabel,
+                        author_user_id: vg.userId,
+                        author_name: vg.authorName,
+                        box_id: vcfg?.box_id ?? '',
+                        box_position: vcfg?.box_position ?? null,
+                        info_classification: vcfg?.info_classification ?? '',
+                        transfer_nut: vcfg?.transfer_nut ?? exp.transfer_nut ?? '',
+                        transfer_year: vcfg?.transfer_year ?? exp.transfer_year ?? '',
+                        max_folios_per_folder: vcfg?.max_folios_per_folder || exp.max_folios_per_folder || defaultMaxFolios,
+                        custom_folders_json: vcfg?.custom_folders_json || null
+                    }, vg.docs, orgCtx, trdCtx, identWithCode);
+                }
+            } else {
+                if (virtualKeyFilter) continue;
+                const ident = buildExpedienteIdentificacion(exp.title, exp.metadata_values, exp.expediente_code);
+                registerFolderLabels(exp, docs, orgCtx, trdCtx, ident);
+            }
         }
 
         const boxLabels = Array.from(boxesAgg.values()).map((b) => {
@@ -467,12 +554,16 @@ router.get('/dataset', async (req, res) => {
     }
 });
 
-// PUT /api/rotulos/expediente/:id — Guardar ajustes de Caja, Posición, Clasificación, Tope o Carpetas manuales
+// PUT /api/rotulos/expediente/:id — Guardar ajustes de Caja, Posición, Clasificación, Tope o Carpetas manuales (expediente real o sub-carpeta virtual por Nota Adicional)
 router.put('/expediente/:id', async (req, res) => {
     try {
         const expId = parseInt(req.params.id, 10);
         if (!Number.isFinite(expId)) return res.status(400).json({ error: 'ID inválido' });
         const {
+            virtual_key,
+            note_key,
+            note_label,
+            author_user_id,
             box_id,
             box_position,
             info_classification,
@@ -488,27 +579,61 @@ router.put('/expediente/:id', async (req, res) => {
         const maxFolInt = (max_folios_per_folder !== undefined && max_folios_per_folder !== '')
             ? Math.max(10, parseInt(max_folios_per_folder, 10) || 200)
             : null;
+        const customJson = Array.isArray(custom_folders) ? JSON.stringify(custom_folders) : null;
 
-        await pool.query(`
-            UPDATE expedientes SET
-                box_id = COALESCE($1, box_id),
-                box_position = $2,
-                info_classification = $3,
-                transfer_nut = COALESCE($4, transfer_nut),
-                transfer_year = COALESCE($5, transfer_year),
-                max_folios_per_folder = COALESCE($6, max_folios_per_folder),
-                custom_folders_json = $7
-            WHERE id = $8
-        `, [
-            box_id !== undefined ? String(box_id).trim() : null,
-            Number.isFinite(posInt) ? posInt : null,
-            info_classification !== undefined ? String(info_classification).trim().toUpperCase() : null,
-            transfer_nut !== undefined ? String(transfer_nut).trim() : null,
-            transfer_year !== undefined ? String(transfer_year).trim() : null,
-            maxFolInt,
-            Array.isArray(custom_folders) ? JSON.stringify(custom_folders) : null,
-            expId
-        ]);
+        if (virtual_key) {
+            await pool.query(`
+                INSERT INTO virtual_folder_configs (
+                    vkey, expediente_id, user_id, note_key, note_label,
+                    box_id, box_position, info_classification, transfer_nut, transfer_year,
+                    max_folios_per_folder, custom_folders_json, updated_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, 200), $12, CURRENT_TIMESTAMP)
+                ON CONFLICT (vkey) DO UPDATE SET
+                    box_id = COALESCE($6, virtual_folder_configs.box_id),
+                    box_position = $7,
+                    info_classification = $8,
+                    transfer_nut = COALESCE($9, virtual_folder_configs.transfer_nut),
+                    transfer_year = COALESCE($10, virtual_folder_configs.transfer_year),
+                    max_folios_per_folder = COALESCE($11, virtual_folder_configs.max_folios_per_folder),
+                    custom_folders_json = $12,
+                    updated_at = CURRENT_TIMESTAMP
+            `, [
+                String(virtual_key),
+                expId,
+                Number(author_user_id) || Number(req.user?.id) || null,
+                String(note_key || 'GENERAL'),
+                String(note_label || ''),
+                box_id !== undefined ? String(box_id).trim() : null,
+                Number.isFinite(posInt) ? posInt : null,
+                info_classification !== undefined ? String(info_classification).trim().toUpperCase() : null,
+                transfer_nut !== undefined ? String(transfer_nut).trim() : null,
+                transfer_year !== undefined ? String(transfer_year).trim() : null,
+                maxFolInt,
+                customJson
+            ]);
+        } else {
+            await pool.query(`
+                UPDATE expedientes SET
+                    box_id = COALESCE($1, box_id),
+                    box_position = $2,
+                    info_classification = $3,
+                    transfer_nut = COALESCE($4, transfer_nut),
+                    transfer_year = COALESCE($5, transfer_year),
+                    max_folios_per_folder = COALESCE($6, max_folios_per_folder),
+                    custom_folders_json = $7
+                WHERE id = $8
+            `, [
+                box_id !== undefined ? String(box_id).trim() : null,
+                Number.isFinite(posInt) ? posInt : null,
+                info_classification !== undefined ? String(info_classification).trim().toUpperCase() : null,
+                transfer_nut !== undefined ? String(transfer_nut).trim() : null,
+                transfer_year !== undefined ? String(transfer_year).trim() : null,
+                maxFolInt,
+                customJson,
+                expId
+            ]);
+        }
 
         if (box_id && String(box_id).trim()) {
             await pool.query(`
@@ -524,10 +649,11 @@ router.put('/expediente/:id', async (req, res) => {
     }
 });
 
-// POST /api/rotulos/batch-update — Aplicar Clasificación / NUT / Auto-Empaque en Cajas (ej. 6 carpetas por caja)
+// POST /api/rotulos/batch-update — Aplicar Clasificación / NUT / Auto-Empaque en Cajas (soporta expedientes reales y sub-carpetas virtuales por Nota Adicional)
 router.post('/batch-update', async (req, res) => {
     const {
         expediente_ids = [],
+        virtual_items = [],
         info_classification,
         transfer_nut,
         transfer_year,
@@ -539,52 +665,127 @@ router.post('/batch-update', async (req, res) => {
     } = req.body || {};
 
     const cleanIds = [...new Set((expediente_ids || []).map(Number).filter(Boolean))];
-    if (cleanIds.length === 0) return res.status(400).json({ error: 'Seleccione al menos un expediente.' });
+    const cleanVirtuals = [];
+    const seenV = new Set();
+    for (const vi of (Array.isArray(virtual_items) ? virtual_items : [])) {
+        if (vi && vi.virtual_key && !seenV.has(vi.virtual_key)) {
+            seenV.add(vi.virtual_key);
+            cleanVirtuals.push(vi);
+        }
+    }
+
+    if (cleanIds.length === 0 && cleanVirtuals.length === 0) {
+        return res.status(400).json({ error: 'Seleccione al menos una carpeta o expediente.' });
+    }
 
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
 
-        if (info_classification !== undefined) {
-            await client.query('UPDATE expedientes SET info_classification = $1 WHERE id = ANY($2::int[])', [String(info_classification).toUpperCase(), cleanIds]);
+        if (cleanIds.length > 0) {
+            if (info_classification !== undefined) {
+                await client.query('UPDATE expedientes SET info_classification = $1 WHERE id = ANY($2::int[])', [String(info_classification).toUpperCase(), cleanIds]);
+            }
+            if (transfer_nut !== undefined) {
+                await client.query('UPDATE expedientes SET transfer_nut = $1 WHERE id = ANY($2::int[])', [String(transfer_nut).trim(), cleanIds]);
+            }
+            if (transfer_year !== undefined) {
+                await client.query('UPDATE expedientes SET transfer_year = $1 WHERE id = ANY($2::int[])', [String(transfer_year).trim(), cleanIds]);
+            }
+            if (max_folios_per_folder !== undefined && Number(max_folios_per_folder) >= 10) {
+                await client.query('UPDATE expedientes SET max_folios_per_folder = $1 WHERE id = ANY($2::int[])', [parseInt(max_folios_per_folder, 10), cleanIds]);
+            }
         }
-        if (transfer_nut !== undefined) {
-            await client.query('UPDATE expedientes SET transfer_nut = $1 WHERE id = ANY($2::int[])', [String(transfer_nut).trim(), cleanIds]);
-        }
-        if (transfer_year !== undefined) {
-            await client.query('UPDATE expedientes SET transfer_year = $1 WHERE id = ANY($2::int[])', [String(transfer_year).trim(), cleanIds]);
-        }
-        if (max_folios_per_folder !== undefined && Number(max_folios_per_folder) >= 10) {
-            await client.query('UPDATE expedientes SET max_folios_per_folder = $1 WHERE id = ANY($2::int[])', [parseInt(max_folios_per_folder, 10), cleanIds]);
+
+        for (const vi of cleanVirtuals) {
+            await client.query(`
+                INSERT INTO virtual_folder_configs (
+                    vkey, expediente_id, user_id, note_key, note_label,
+                    info_classification, transfer_nut, transfer_year, max_folios_per_folder, updated_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, 200), CURRENT_TIMESTAMP)
+                ON CONFLICT (vkey) DO UPDATE SET
+                    info_classification = CASE WHEN $10::boolean THEN $6 ELSE virtual_folder_configs.info_classification END,
+                    transfer_nut = CASE WHEN $11::boolean THEN $7 ELSE virtual_folder_configs.transfer_nut END,
+                    transfer_year = CASE WHEN $12::boolean THEN $8 ELSE virtual_folder_configs.transfer_year END,
+                    max_folios_per_folder = COALESCE($9, virtual_folder_configs.max_folios_per_folder),
+                    updated_at = CURRENT_TIMESTAMP
+            `, [
+                String(vi.virtual_key),
+                Number(vi.expediente_id),
+                Number(vi.author_user_id) || null,
+                String(vi.note_key || 'GENERAL'),
+                String(vi.note_label || ''),
+                info_classification !== undefined ? String(info_classification).toUpperCase() : '',
+                transfer_nut !== undefined ? String(transfer_nut).trim() : '',
+                transfer_year !== undefined ? String(transfer_year).trim() : '',
+                (max_folios_per_folder !== undefined && Number(max_folios_per_folder) >= 10) ? parseInt(max_folios_per_folder, 10) : null,
+                info_classification !== undefined,
+                transfer_nut !== undefined,
+                transfer_year !== undefined
+            ]);
         }
 
         let boxesCreated = 0;
+        const totalUnits = cleanIds.length + cleanVirtuals.length;
+
         if (auto_box) {
             const perBox = Math.max(1, parseInt(folders_per_box, 10) || 6);
             let curBoxNum = Math.max(1, parseInt(start_box, 10) || 1);
             let curPos = 1;
             const prefix = String(box_prefix || '').trim();
-
-            // Calcular cuántas carpetas ocupa cada expediente seleccionado
-            const folRes = await client.query(`
-                SELECT e.id, COALESCE(e.max_folios_per_folder, 200) AS max_f,
-                       COALESCE(SUM(GREATEST(COALESCE(d.page_count, 1), 1)), 1)::int AS total_folios
-                FROM expedientes e
-                LEFT JOIN documents d ON d.expediente_id = e.id
-                WHERE e.id = ANY($1::int[])
-                GROUP BY e.id
-                ORDER BY COALESCE(e.subserie, '') ASC, e.id ASC
-            `, [cleanIds]);
-
             const seenBoxes = new Set();
-            for (const row of folRes.rows) {
-                const foldersNeeded = Math.max(1, Math.ceil(row.total_folios / Math.max(10, row.max_f)));
-                if (curPos > 1 && (curPos + foldersNeeded - 1 > perBox)) {
+
+            const packItems = [];
+            if (cleanIds.length > 0) {
+                const folRes = await client.query(`
+                    SELECT e.id, COALESCE(e.max_folios_per_folder, 200) AS max_f,
+                           COALESCE(SUM(GREATEST(COALESCE(d.page_count, 1), 1)), 1)::int AS total_folios
+                    FROM expedientes e
+                    LEFT JOIN documents d ON d.expediente_id = e.id
+                    WHERE e.id = ANY($1::int[])
+                    GROUP BY e.id
+                    ORDER BY COALESCE(e.subserie, '') ASC, e.id ASC
+                `, [cleanIds]);
+                for (const row of folRes.rows) {
+                    packItems.push({
+                        isVirtual: false,
+                        id: row.id,
+                        foldersNeeded: Math.max(1, Math.ceil(row.total_folios / Math.max(10, row.max_f)))
+                    });
+                }
+            }
+            for (const vi of cleanVirtuals) {
+                packItems.push({
+                    isVirtual: true,
+                    virtual_key: vi.virtual_key,
+                    expediente_id: Number(vi.expediente_id),
+                    user_id: Number(vi.author_user_id) || null,
+                    note_key: String(vi.note_key || 'GENERAL'),
+                    note_label: String(vi.note_label || ''),
+                    foldersNeeded: Math.max(1, Number(vi.folders_count) || 1)
+                });
+            }
+
+            for (const item of packItems) {
+                if (curPos > 1 && (curPos + item.foldersNeeded - 1 > perBox)) {
                     curBoxNum += 1;
                     curPos = 1;
                 }
                 const boxCode = prefix ? `${prefix}${curBoxNum}` : String(curBoxNum);
-                await client.query('UPDATE expedientes SET box_id = $1, box_position = $2 WHERE id = $3', [boxCode, curPos, row.id]);
+                if (item.isVirtual) {
+                    await client.query(`
+                        INSERT INTO virtual_folder_configs (vkey, expediente_id, user_id, note_key, note_label, box_id, box_position, updated_at)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
+                        ON CONFLICT (vkey) DO UPDATE SET
+                            box_id = EXCLUDED.box_id,
+                            box_position = EXCLUDED.box_position,
+                            updated_at = CURRENT_TIMESTAMP
+                    `, [item.virtual_key, item.expediente_id, item.user_id, item.note_key, item.note_label, boxCode, curPos]);
+                } else {
+                    await client.query('UPDATE expedientes SET box_id = $1, box_position = $2 WHERE id = $3', [boxCode, curPos, item.id]);
+                }
+
                 if (!seenBoxes.has(boxCode)) {
                     seenBoxes.add(boxCode);
                     boxesCreated += 1;
@@ -594,7 +795,7 @@ router.post('/batch-update', async (req, res) => {
                         ON CONFLICT (box_code) DO UPDATE SET max_folders = EXCLUDED.max_folders
                     `, [boxCode, perBox]);
                 }
-                curPos += foldersNeeded;
+                curPos += item.foldersNeeded;
                 if (curPos > perBox) {
                     curBoxNum += 1;
                     curPos = 1;
@@ -606,8 +807,8 @@ router.post('/batch-update', async (req, res) => {
         res.json({
             success: true,
             message: auto_box
-                ? `Empaque completado: ${cleanIds.length} expediente(s) organizados en ${boxesCreated} caja(s).`
-                : `${cleanIds.length} expediente(s) actualizados correctamente.`
+                ? `Empaque completado: ${totalUnits} carpeta(s)/expediente(s) organizados en ${boxesCreated} caja(s).`
+                : `${totalUnits} carpeta(s)/expediente(s) actualizados correctamente.`
         });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});

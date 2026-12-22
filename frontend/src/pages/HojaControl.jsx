@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import axios from 'axios';
 import {
     Search, FileText, Download, Briefcase, Save, CheckCircle2,
-    AlertCircle, Users, Layers, Hash, RefreshCw, Tag, ArrowLeft, Sparkles
+    AlertCircle, Users, Layers, RefreshCw, Tag, ArrowLeft, Sparkles, StickyNote
 } from 'lucide-react';
 import { buildQrSvgDataUri, computeIntegrityCode } from '../utils/qrSvg';
 
@@ -14,8 +14,22 @@ const INTERNAL_HOJA_KEYS = new Set([
 
 const SENA_LOGO_SVG_B64 = 'data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgd2lkdGg9IjEwMCIKICAgaGVpZ2h0PSI5OCIKICAgdmlld0JveD0iMCAwIDc0Ljk5OTk5NyA3My41IgogICB2ZXJzaW9uPSIxLjEiCiAgIGlkPSJzdmcxMiIKICAgc29kaXBvZGk6ZG9jbmFtZT0iU0VOQSBsb2dvLnN2ZyIKICAgaW5rc2NhcGU6dmVyc2lvbj0iMC45Mi40ICg1ZGE2ODljMzEzLCAyMDE5LTAxLTE0KSI+CiAgPHRpdGxlCiAgICAgaWQ9InRpdGxlMjIyIj5TRU5BIENvbG9tYmlhIGxvZ288L3RpdGxlPgogIDxtZXRhZGF0YQogICAgIGlkPSJtZXRhZGF0YTE4Ij4KICAgIDxyZGY6UkRGPgogICAgICA8Y2M6V29yawogICAgICAgICByZGY6YWJvdXQ9IiI+CiAgICAgICAgPGRjOmZvcm1hdD5pbWFnZS9zdmcreG1sPC9kYzpmb3JtYXQ+CiAgICAgICAgPGRjOnR5cGUKICAgICAgICAgICByZGY6cmVzb3VyY2U9Imh0dHA6Ly9wdXJsLm9yZy9kYy9kY21pdHlwZS9TdGlsbEltYWdlIiAvPgogICAgICAgIDxkYzp0aXRsZT5TRU5BIENvbG9tYmlhIGxvZ288L2RjOnRpdGxlPgogICAgICA8L2NjOldvcms+CiAgICA8L3JkZjpSREY+CiAgPC9tZXRhZGF0YT4KICA8ZGVmcwogICAgIGlkPSJkZWZzMTYiPgogICAgPHBhdHRlcm4KICAgICAgIHk9IjAiCiAgICAgICB4PSIwIgogICAgICAgaGVpZ2h0PSI2IgogICAgICAgd2lkdGg9IjYiCiAgICAgICBwYXR0ZXJuVW5pdHM9InVzZXJTcGFjZU9uVXNlIgogICAgICAgaWQ9IkVNRmhiYXNlcGF0dGVybiIgLz4KICAgIDxwYXR0ZXJuCiAgICAgICB5PSIwIgogICAgICAgeD0iMCIKICAgICAgIGhlaWdodD0iNiIKICAgICAgIHdpZHRoPSI2IgogICAgICAgcGF0dGVyblVuaXRzPSJ1c2VyU3BhY2VPblVzZSIKICAgICAgIGlkPSJFTUZoYmFzZXBhdHRlcm4tMCIgLz4KICA8L2RlZnM+CiAgPHNvZGlwb2RpOm5hbWVkdmlldwogICAgIHBhZ2Vjb2xvcj0iI2ZmZmZmZiIKICAgICBib3JkZXJjb2xvcj0iIzY2NjY2NiIKICAgICBib3JkZXJvcGFjaXR5PSIxIgogICAgIG9iamVjdHRvbGVyYW5jZT0iMSIKICAgICBncmlkdG9sZXJhbmNlPSIxIgogICAgIGd1aWRldG9sZXJhbmNlPSIxIgogICAgIGlua3NjYXBlOnBhZ2VvcGFjaXR5PSIwIgogICAgIGlua3NjYXBlOnBhZ2VzaGFkb3c9IjIiCiAgICAgaW5rc2NhcGU6d2luZG93LXdpZHRoPSIxMzY2IgogICAgIGlua3NjYXBlOndpbmRvdy1oZWlnaHQ9IjcwNSIKICAgICBpZD0ibmFtZWR2aWV3MTQiCiAgICAgc2hvd2dyaWQ9ImZhbHNlIgogICAgIHVuaXRzPSJweCIKICAgICBpbmtzY2FwZTpzaG93cGFnZXNoYWRvdz0iZmFsc2UiCiAgICAgaW5rc2NhcGU6em9vbT0iMSIKICAgICBpbmtzY2FwZTpjeD0iOTYuMjY1MTA0IgogICAgIGlua3NjYXBlOmN5PSI1Ni43NDcyOTQiCiAgICAgaW5rc2NhcGU6d2luZG93LXg9Ii04IgogICAgIGlua3NjYXBlOndpbmRvdy15PSItOCIKICAgICBpbmtzY2FwZTp3aW5kb3ctbWF4aW1pemVkPSIxIgogICAgIGlua3NjYXBlOmN1cnJlbnQtbGF5ZXI9InN2ZzEyIj4KICAgIDxpbmtzY2FwZTpncmlkCiAgICAgICB0eXBlPSJ4eWdyaWQiCiAgICAgICBpZD0iZ3JpZDU4IiAvPgogIDwvc29kaXBvZGk6bmFtZWR2aWV3PgogIDxnCiAgICAgaWQ9IiNmZmZmZmZmZiIKICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSgwLC0xMzAuNSkiIC8+CiAgPHBhdGgKICAgICBzdHlsZT0iZmlsbDojMzlBOTAwO2ZpbGwtb3BhY2l0eToxO3N0cm9rZTpub25lO3N0cm9rZS13aWR0aDowLjE1MzU2Njk0cHg7c3Ryb2tlLWxpbmVjYXA6YnV0dDtzdHJva2UtbGluZWpvaW46bWl0ZXI7c3Ryb2tlLW1pdGVybGltaXQ6NDtzdHJva2UtZGFzaGFycmF5Om5vbmU7c3Ryb2tlLW9wYWNpdHk6MSIKICAgICBkPSJNIDM3LjcyOTMxMiwwLjc2NzA5MjExIEEgNy45NjcxMjI1LDcuOTY3MTIyNSAwIDAgMCAyOS43NzMzNzEsOC43NDE1NDUgNy45NjcxMjI1LDcuOTY3MTIyNSAwIDAgMCAzNy43NDQ2MDUsMTYuNzAxMTA3IDcuOTY3MTIyNSw3Ljk2NzEyMjUgMCAwIDAgNDUuNzA3Nzg4LDguNzMzODk4IFYgOC43MTg2MDggQSA3Ljk2NzEyMjUsNy45NjcxMjI1IDAgMCAwIDM3LjcyOTMxMiwwLjc2NzA5MjExIFogTSAxMS40NDY5ODIsMTkuMTY5NTUzIGMgLTEuNDAwMDYyLDAuMDA4NCAtMi44MjM0ODYyLDAuMDg1OTkgLTQuMTU4NDg1NywwLjQyMjYxIC0wLjg3OTU5MDUsMC4yMjI2OTQgLTEuNzMxNTQ0OSwwLjU4OTIzNCAtMi4yODQxMDg2LDEuMTU5NTYyIC0wLjY5Mzk1NzMsMC43MTQ2OSAtMC43ODMwNTE2LDEuNjgzMzc1IC0wLjQ0NDc0NjMsMi41MTA3MDggMC4zMDI3Mzc4LDAuNzI4OTMyIDEuMTE2NDEyLDEuMjc1OTM0IDIuMDIyODkzNiwxLjU4ODYxMiAxLjk1MDAxNzUsMC42NjgwNzkgNC4xMTc0NTUsMC44MDk2MTIgNi4xNjgwOTYsMS4yMzAzOTkgMC4zNzgyMDcsMC4wOTI1NyAwLjc5NjU1NiwwLjE5NDQ5OCAxLjAzMDc2NiwwLjQ1Mjc5NiAwLjI0Mjg4NSwwLjMwNjg1MiAwLjA5ODcxLDAuNzI5OTg2IC0wLjI5OTQ0NiwwLjkyMjkwMSAtMC42NjYyMDQsMC4zMzg1NzIgLTEuNTE3MDY3LDAuMzQxMjg5IC0yLjI5MjU2LDAuMzI5NjM2IC0wLjcwODcwOSwtMC4wMjkxMyAtMS40ODYwMjQ3LC0wLjA4ODc4IC0yLjA0OTg2MzQsLTAuNDQzNTQgLTAuNDE0NjM4MiwtMC4yNTUwNjEgLTAuNDg3MjUzLC0wLjg2OTI3OCAtMC4zOTQ0MzQzLC0xLjA2MjE2MSBsIC00LjU3MTQzNzQsNC4xM2UtNCBjIC0wLjAxMjE0NCwwLjY5NTkxNyAwLjEyMzA1MjgsMS40MjIxNTcgMC42MzMxMTA4LDIuMDE5Njc0IDAuNDI1OTE2OCwwLjUxMDEyNCAxLjExMzg1NjEsMC44Njk0NDMgMS44NTQ2NTUyLDEuMDg2MzEgMS4xODIzMjc0LDAuMzQ3NjM1IDIuNDYzMzM5NywwLjQ1MjQ3IDMuNzI0NjA2MSwwLjQ4NDE5MSAxLjcxMTQ2OCwwLjAyOTEzIDMuNDU2MDg2LC0wLjAyMTcyIDUuMDk5ODk1LC0wLjQxMDEzMyAwLjk3OTM0OSwtMC4yMzgyMzEgMS45NDIzMTEsLTAuNjI0Mjc4IDIuNTY5NDczLC0xLjI1MDkyNyAxLjExMzc5OCwtMS4xMTc5OTggMC44NTE2NDMsLTIuODg4NTk5IC0wLjYyOTA4NiwtMy43NTgwMTEgLTAuNzM3MzI5LC0wLjQyOTIwMyAtMS42MjAzNjIsLTAuNjk1ODA1IC0yLjUyMDc3LC0wLjg2NzM1NyAtMS4zMTY3ODEsLTAuMjczMTg4IC0yLjY1NzcyNCwtMC40NzI5NzcgLTMuOTkxODU1LC0wLjY5MzA4MSAtMC40Njg0MjEsLTAuMDkxMjcgLTAuOTYzNzY0MSwtMC4xNzE4MyAtMS4zNTc1ODY3LC0wLjM5MzIyOSAtMC40MTIwMzQ3LC0wLjIyMTM5OSAtMC40NDUxOTg4LC0wLjc0MjUyMSAtMC4wMjUzNTUsLTAuOTcwMzkzIDAuNTQzMDIwNywtMC4zMDYyMDMgMS4yNjY1MTQ3LC0wLjMwNDAzNSAxLjkxNjIzNzcsLTAuMzA0NjgxIDAuNjg1MjgsMC4wMTE2NSAxLjQzMDQ3NiwwLjA1NDgzIDEuOTk0MzE1LDAuMzc1OTIxIDAuMzE1NzUsMC4xNzY3MyAwLjQ0MjQ4NSwwLjQ3MzQ0MyAwLjQ0NTk1NSwwLjc1ODI4MyBsIDQuMzQ0ODM3LC0wLjAxMDA0IGMgLTAuMDE3MzQsLTAuNTUwOTI1IC0wLjExODczMSwtMS4xMjMxMjMgLTAuNTIxMjI3LC0xLjU5ODI4OSAtMC40NjY2ODYsLTAuNTg1MjE4IC0xLjI4NzQ3NywtMC45NTQwNTIgLTIuMTMyMzcsLTEuMTY5NjI1IC0xLjMyNTQ1NywtMC4zMzUzMzQgLTIuNzQxMDAyLC0wLjQwNDA2MSAtNC4xMzE1MTUsLTAuNDEwNTM1IHogbSA5LjQyNTgxNywwLjMyODgzMSAtMC4wMDE5LDEwLjM4MTMyIDEyLjY3MDI1Niw0LjEyZS00IC0wLjAwMTEsLTIuMjYzMTc4IEggMjUuNTE4MTU3IFYgMjUuNjAxNjkgaCA3LjE1NDU5MiB2IC0yLjIxMjQ2NSBoIC03LjE1NDU5MiBsIC0wLjAwMTYsLTEuNjUyNjA3IDcuNzM0MTY3LC0wLjAwMiAtMC4wMDQ0LC0yLjIzNjIxMyB6IG0gMjAuODc0OTMyLDAuMDAzNiBjIDAsMCAtMy45MTQ5MSwwLjAwMTIgLTUuODcxODY4LDAuMDAxMiBsIC04LjI1ZS00LDEwLjM4MjEyNSA0LjQ0ODI3NCw0LjEyZS00IC0wLjAwMjgsLTYuOTg2MzUxIDYuMDkzMjM1LDYuOTgwNzE2IDYuMTA0OTA1LDAuMDA1NiAtMC4wMDE2LC0xMC4zODI1MjcgLTQuNDUxODk3LDcuOTdlLTQgMC4wMDUyLDYuOTM2NDQzIHogbSAxOC43MDI3MTMsMC4wMTczMSBjIDAsMCAtNC43OTUxMzUsNi45MjU3NTcgLTcuMjA0ODk5LDEwLjM4MzMzMiBsIDQuNjY5MjM5LDQuMTJlLTQgMS4xMjAxMTgsLTEuODczMTY5IGggNy4yMTQ1NiBsIDEuMDQ1MjU2LDEuODczOTc0IDUuMTg2NDM0LC03Ljk2ZS00IC02Ljg3Mjg0OCwtMTAuMzgyMTI1IHogbSAyLjMzMzIxNCwyLjQ3ODEwNSAyLjIxNDA3NCwzLjc2MDgzIC00LjU3NjY2OSwwLjAwNjUgeiBtIC02Mi4yNjgxOTQ4OSwxMC44MTg4MSAwLjA0MDI0NTksNS42NTE3MDcgMjEuMTE4ODM3OTksLTAuMDc1MjcgYyAxLjA3NzA2LDAuMjMxODQxIDEuNzAyNCwwLjkzMjk2NCAxLjQ4MjM1NSwyLjUyNjgwNyBsIC0xMi45ODk0MjcsMjIuNzM4MDcgNC4yMzEzMzUsMy45NTU2MzEgMjAuMTE4NjYyLC0zNC43OTY5MTggeiBtIDQwLjI5OTMwMjg5LDAuMDQ4MyAxOS43ODQxOTYsMzQuNjQ5MjA4IDQuMzcyMjA1LC0zLjkzMDI3NSAtMTMuMTQwMzYsLTIyLjY3ODQ3MiBjIC0wLjIyMDExLC0xLjU5ODc2MyAwLjQwNTQ0NCwtMi4zMDc5NjMgMS40ODI3NTksLTIuNTQwNDkxIGwgMjEuMTIzMjY0LDAuMDc1MjcgLTAuMDA1NiwtNS41NTc5MjggeiBtIC0zLjMzNzgxNCw1LjczMzgxNCAtMTguNTUyOTkyLDMxLjg0NTQ5MSA0LjkyODAzOCwyLjQwMTYzNSAxMi4zODAwNjUsLTIwLjkyNDAzNSBjIDAuNDI2NTIyLC0wLjM0ODkyMyAwLjg1ODQ5NywtMC41MzQ4NDcgMS4yOTA3NzIsLTAuNTUyMjEyIDAuNDU1MzI1LC0wLjAxNzQ0IDAuOTE2NjU1LDAuMTUxMDA0IDEuMzc3NzA5LDAuNTExNTU4IGwgMTIuMzUxNDg3LDIwLjk4ODAzMyA1LjA4MzM5OCwtMi42NTE1OCB6IgogICAgIGlkPSJwYXRoNDctNSIKICAgICBpbmtzY2FwZTpjb25uZWN0b3ItY3VydmF0dXJlPSIwIiAvPgogIDxnCiAgICAgaWQ9IiMwMDAwMDBmZi0yIgogICAgIHRyYW5zZm9ybT0ibWF0cml4KDAuMzE1NzA2MTEsMCwwLDAuMjM1NjA3NzQsLTM5MS40OTY5OCwtMTAuNjAxMTI2KSIKICAgICBzdHlsZT0iZmlsbDojMzlBOTAwO2ZpbGwtb3BhY2l0eToxIiAvPgo8L3N2Zz4K';
 
+const extractDocNota = (rawMeta) => {
+    if (!rawMeta) return '';
+    try {
+        const obj = typeof rawMeta === 'string' ? JSON.parse(rawMeta) : rawMeta;
+        if (obj && typeof obj === 'object') {
+            return String(obj.description ?? obj.nota_adicional ?? obj.nota ?? obj.notes ?? '').trim();
+        }
+    } catch (_) {}
+    return '';
+};
+
 const formatIdentificacionExpediente = (exp) => {
     if (!exp) return '';
+    if (exp.is_virtual_note && exp.virtual_identificacion) {
+        return exp.virtual_identificacion;
+    }
     const cleanTitle = String(exp.title || '').trim();
     const normTitle = cleanTitle.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
     const hasRealTitle = Boolean(cleanTitle) && normTitle !== 'sin titulo';
@@ -72,7 +86,7 @@ function HojaControl() {
         catch { return {}; }
     }, []);
 
-    // Estado de Bandeja Automática por Usuario y Serie/Subserie Asignada
+    // Estado de Bandeja Automática por Usuario, Serie/Subserie y Nota Adicional
     const [inboxLoading, setInboxLoading] = useState(true);
     const [canPickUser, setCanPickUser] = useState(false);
     const [isAdmin, setIsAdmin] = useState(storedUser.role === 'admin' || storedUser.role === 'superadmin');
@@ -81,13 +95,15 @@ function HojaControl() {
     const [targetUserInfo, setTargetUserInfo] = useState({ id: storedUser.id, full_name: storedUser.full_name || 'Mi Usuario' });
     const [seriesAsignadas, setSeriesAsignadas] = useState([]);
     const [selectedSubserie, setSelectedSubserie] = useState('all');
+    const [noteSplitMode, setNoteSplitMode] = useState('auto'); // 'auto' (Bienestar por Programa) | 'exacta' | 'programa' | 'none'
+    const [includeAuthorLabel, setIncludeAuthorLabel] = useState(true);
     const [inboxExpedientes, setInboxExpedientes] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
 
-    // Estado del Expediente Seleccionado y Edición de Folios
+    // Estado del Expediente / Sub-Carpeta Seleccionada y Edición de Folios
     const [selectedExp, setSelectedExp] = useState(null);
     const [rawExpDocs, setRawExpDocs] = useState([]);
-    const [docScope, setDocScope] = useState('user'); // 'user' = cargados por el usuario | 'all' = expediente completo (solo admin)
+    const [docScope, setDocScope] = useState('user');
     const [cascadeFolios, setCascadeFolios] = useState(true);
     const [documentos, setDocumentos] = useState([]);
     const [loadingExp, setLoadingExp] = useState(false);
@@ -133,11 +149,15 @@ function HojaControl() {
     const loadMisExpedientes = async (opts = {}) => {
         const uid = opts.userId !== undefined ? opts.userId : selectedUserId;
         const sub = opts.subserie !== undefined ? opts.subserie : selectedSubserie;
+        const nSplit = opts.noteSplit !== undefined ? opts.noteSplit : noteSplitMode;
+        const incAuth = opts.includeAuthor !== undefined ? opts.includeAuthor : includeAuthorLabel;
         setInboxLoading(true);
         try {
             const params = new URLSearchParams();
             if (uid) params.set('user_id', uid);
             if (sub && sub !== 'all') params.set('subserie', sub);
+            params.set('note_split', nSplit);
+            params.set('include_author_label', incAuth ? '1' : '0');
             const res = await axios.get(`/api/expedientes/mis-expedientes-hoja-control?${params.toString()}`, {
                 headers: getAuthHeaders()
             });
@@ -158,10 +178,14 @@ function HojaControl() {
     };
 
     useEffect(() => {
-        loadMisExpedientes({ userId: selectedUserId, subserie: selectedSubserie });
-    }, [selectedUserId, selectedSubserie]);
+        loadMisExpedientes({
+            userId: selectedUserId,
+            subserie: selectedSubserie,
+            noteSplit: noteSplitMode,
+            includeAuthor: includeAuthorLabel
+        });
+    }, [selectedUserId, selectedSubserie, noteSplitMode, includeAuthorLabel]);
 
-    // Filtrado rápido en vivo por texto sobre los expedientes de la serie/subserie asignada
     const filteredExpedientes = useMemo(() => {
         const q = searchTerm.trim().toLowerCase();
         if (!q) return inboxExpedientes;
@@ -169,18 +193,25 @@ function HojaControl() {
             const ident = formatIdentificacionExpediente(exp).toLowerCase();
             const code = String(exp.expediente_code || '').toLowerCase();
             const sub = String(exp.subserie || exp.subseries_name || exp.series_name || '').toLowerCase();
-            return ident.includes(q) || code.includes(q) || sub.includes(q) || `id-${exp.id}`.includes(q);
+            const note = String(exp.note_label || '').toLowerCase();
+            const author = String(exp.author_name || '').toLowerCase();
+            return ident.includes(q) || code.includes(q) || sub.includes(q) || note.includes(q) || author.includes(q) || `id-${exp.id}`.includes(q);
         });
     }, [inboxExpedientes, searchTerm]);
 
-    // Construcción de filas documentales con pre-cálculo inteligente de folios (Del - Al)
+    // Construcción de filas documentales con pre-cálculo de folios (1..N dentro de la carpeta o Nota Adicional)
     const buildDocumentRows = (allDocs, expDetail, scopeMode) => {
-        const targetUid = selectedUserId && selectedUserId !== 'all' ? Number(selectedUserId) : Number(storedUser.id);
         let docs = allDocs;
-        if (scopeMode === 'user' && selectedUserId !== 'all') {
-            const ownDocs = allDocs.filter(d => Number(d.user_id) === targetUid);
-            // Si el usuario tiene documentos propios en el expediente, mostrar exactamente lo que él cargó
-            docs = ownDocs.length > 0 ? ownDocs : (isAdmin ? allDocs : []);
+        if (expDetail?.is_virtual_note && Array.isArray(expDetail.doc_ids) && expDetail.doc_ids.length > 0) {
+            // Sub-carpeta separada por Usuaria + Nota Adicional (ej. Bienestar al Aprendiz)
+            const allowedIds = new Set(expDetail.doc_ids.map(Number));
+            docs = allDocs.filter(d => allowedIds.has(Number(d.id)));
+        } else {
+            const targetUid = selectedUserId && selectedUserId !== 'all' ? Number(selectedUserId) : Number(storedUser.id);
+            if (scopeMode === 'user' && selectedUserId !== 'all') {
+                const ownDocs = allDocs.filter(d => Number(d.user_id) === targetUid);
+                docs = ownDocs.length > 0 ? ownDocs : (isAdmin ? allDocs : []);
+            }
         }
 
         let metaObj = {};
@@ -206,6 +237,7 @@ function HojaControl() {
             const rawCustomFolios = d.custom_folios || saved.folios || '';
             const parsed = parseFolioRange(rawCustomFolios, d.page_count || 1, cursor);
             cursor = Math.max(cursor, parsed.end + 1);
+            const notaDoc = extractDocNota(d.metadata_values);
 
             return {
                 id: d.id,
@@ -214,6 +246,7 @@ function HojaControl() {
                 filename: d.filename || '',
                 fecha: extractDateISO(rawDate),
                 tipo: saved.tipo || d.typology_name || d.filename || '',
+                nota_adicional: notaDoc,
                 soporte: saved.soporte || d.origen || 'ELECTRONICO',
                 num_folios: parsed.pages,
                 folios: parsed.formatted,
@@ -230,25 +263,41 @@ function HojaControl() {
                 axios.get(`/api/expedientes/detail/${exp.id}`, { headers: getAuthHeaders() }),
                 axios.get(`/api/documents/expediente/${exp.id}`, { headers: getAuthHeaders() })
             ]);
-            const expDetail = expRes.data.data;
+            const expDetailRaw = expRes.data.data;
             const rawDocs = docsRes.data.data || [];
 
+            // Preservar contexto virtual si es una carpeta separada por Nota Adicional (Bienestar al Aprendiz)
+            const expDetail = exp.is_virtual_note
+                ? {
+                    ...expDetailRaw,
+                    is_virtual_note: true,
+                    virtual_key: exp.virtual_key,
+                    note_key: exp.note_key,
+                    note_label: exp.note_label,
+                    author_user_id: exp.author_user_id,
+                    author_name: exp.author_name,
+                    responsable_saved: exp.responsable_saved,
+                    doc_ids: exp.doc_ids,
+                    virtual_identificacion: exp.title
+                }
+                : expDetailRaw;
+
             let metaObj = {};
-            if (expDetail.metadata_values) {
+            if (expDetailRaw.metadata_values) {
                 try {
-                    metaObj = typeof expDetail.metadata_values === 'string'
-                        ? JSON.parse(expDetail.metadata_values)
-                        : expDetail.metadata_values;
+                    metaObj = typeof expDetailRaw.metadata_values === 'string'
+                        ? JSON.parse(expDetailRaw.metadata_values)
+                        : expDetailRaw.metadata_values;
                 } catch (_) {}
             }
 
-            const initialScope = selectedUserId === 'all' ? 'all' : 'user';
+            const initialScope = (!exp.is_virtual_note && selectedUserId === 'all') ? 'all' : 'user';
             const builtRows = buildDocumentRows(rawDocs, expDetail, initialScope);
 
             if (!isAdmin && builtRows.length === 0) {
                 setMensajeEstado({
                     type: 'error',
-                    text: 'Usted aún no tiene documentos cargados en este expediente.'
+                    text: 'Usted aún no tiene documentos cargados en esta carpeta.'
                 });
                 setLoadingExp(false);
                 return;
@@ -259,10 +308,12 @@ function HojaControl() {
             setDocScope(initialScope);
             setDocumentos(builtRows);
 
-            const defaultResp = metaObj.responsable_hoja_control
-                || (targetUserInfo?.id !== 'all' ? targetUserInfo?.full_name : '')
-                || storedUser.full_name
-                || '';
+            const defaultResp = exp.is_virtual_note
+                ? (exp.responsable_saved || exp.author_name || storedUser.full_name || '')
+                : (metaObj.responsable_hoja_control
+                    || (targetUserInfo?.id !== 'all' ? targetUserInfo?.full_name : '')
+                    || storedUser.full_name
+                    || '');
             setResponsable(defaultResp);
             setFormSede(expDetail.regional_name || expDetail.regional || 'REGIONAL SANTANDER');
             setFormCodSede(metaObj.regional_code || expDetail.regional_code || '68');
@@ -291,7 +342,6 @@ function HojaControl() {
         setDocumentos(buildDocumentRows(rawExpDocs, selectedExp, newScope));
     };
 
-    // Autonumerar todos los folios consecutivamente 1..N según Cant. Páginas
     const autonumerarFoliosConsecutivos = (baseDocs = documentos, fromIndex = 0) => {
         const next = baseDocs.map(d => ({ ...d }));
         let cursor = 1;
@@ -323,6 +373,7 @@ function HojaControl() {
                 id: Date.now(),
                 fecha: new Date().toISOString().slice(0, 10),
                 tipo: '',
+                nota_adicional: selectedExp?.is_virtual_note && selectedExp.note_key !== 'SIN_NOTA_ADICIONAL' ? (selectedExp.note_label || '') : '',
                 soporte: 'ELECTRONICO',
                 num_folios: 1,
                 folios: `${nextStart} - ${nextStart}`,
@@ -394,7 +445,6 @@ function HojaControl() {
         }
     };
 
-    // Resumen vivo de folios y carpetas físicas (base 200 folios)
     const resumenFolios = useMemo(() => {
         let maxFolio = 0;
         let sumPages = 0;
@@ -421,13 +471,17 @@ function HojaControl() {
                 section_name: formOficina,
                 section_code: formCodOficina,
                 responsable: responsable,
-                documentos: documentos
+                documentos: documentos,
+                virtual_key: selectedExp.virtual_key || null,
+                note_key: selectedExp.note_key || null,
+                note_label: selectedExp.note_label || null,
+                author_user_id: selectedExp.author_user_id || null
             }, { headers: getAuthHeaders() });
 
             if (!silent) {
                 setMensajeEstado({
                     type: 'success',
-                    text: res.data.message || 'Folios y Hoja de Control guardados y sincronizados con FUID (GD-F-004) y Rótulos (GD-F-017 / GD-F-018).'
+                    text: res.data.message || 'Folios, Notas Adicionales y Hoja de Control guardados y sincronizados con FUID (GD-F-004) y Rótulos (GD-F-017).'
                 });
             }
             loadMisExpedientes();
@@ -448,14 +502,22 @@ function HojaControl() {
         if (!selectedExp) return;
         setDescargandoRotulo(true);
         try {
-            // Guardar primero los folios actuales para que el rótulo salga sincronizado
             await guardarHojaControl(true);
-            const dsRes = await axios.get(`/api/rotulos/dataset?expediente_id=${selectedExp.id}`, {
+            const params = new URLSearchParams();
+            params.set('expediente_id', String(selectedExp.id));
+            params.set('note_split', noteSplitMode);
+            params.set('include_author_label', includeAuthorLabel ? '1' : '0');
+            if (selectedExp.virtual_key) {
+                params.set('virtual_key', selectedExp.virtual_key);
+                if (selectedExp.author_user_id) params.set('user_id', String(selectedExp.author_user_id));
+            }
+
+            const dsRes = await axios.get(`/api/rotulos/dataset?${params.toString()}`, {
                 headers: getAuthHeaders()
             });
             const labels = dsRes.data?.folder_labels || [];
             if (labels.length === 0) {
-                setMensajeEstado({ type: 'error', text: 'No se pudo construir el rótulo para este expediente.' });
+                setMensajeEstado({ type: 'error', text: 'No se pudo construir el rótulo para esta carpeta.' });
                 return;
             }
             const expRes = await axios.post('/api/rotulos/export', {
@@ -467,10 +529,11 @@ function HojaControl() {
                 headers: getAuthHeaders(),
                 responseType: 'blob'
             });
+            const slug = (selectedExp.note_key || selectedExp.expediente_code || selectedExp.id).toString().slice(0, 35);
             const url = window.URL.createObjectURL(new Blob([expRes.data], { type: 'application/pdf' }));
             const link = document.createElement('a');
             link.href = url;
-            link.setAttribute('download', `Rotulo_Carpeta_GDF017_${selectedExp.expediente_code || selectedExp.id}.pdf`);
+            link.setAttribute('download', `Rotulo_Carpeta_GDF017_${slug}.pdf`);
             document.body.appendChild(link);
             link.click();
             link.remove();
@@ -494,9 +557,13 @@ function HojaControl() {
             templateRef.current.style.display = 'block';
         }
 
+        const slug = selectedExp.is_virtual_note
+            ? `${selectedExp.note_key || 'Nota'}_${(selectedExp.author_name || '').split(' ')[0] || selectedExp.id}`
+            : (selectedExp.expediente_code || `ID_${selectedExp.id}`);
+
         const opt = {
             margin: [10, 10, 10, 10],
-            filename: `Hoja_Control_GDF003_${selectedExp.expediente_code || `ID_${selectedExp.id}`}.pdf`,
+            filename: `Hoja_Control_GDF003_${slug}.pdf`,
             image: { type: 'jpeg', quality: 0.98 },
             html2canvas: { scale: 2, useCORS: true },
             jsPDF: { unit: 'mm', format: 'letter', orientation: 'portrait' }
@@ -522,6 +589,11 @@ function HojaControl() {
         [seriesAsignadas]
     );
 
+    const hasVirtualNoteItems = useMemo(
+        () => inboxExpedientes.some(e => e.is_virtual_note),
+        [inboxExpedientes]
+    );
+
     return (
         <div className="space-y-6">
             <style>{`
@@ -532,7 +604,7 @@ function HojaControl() {
             `}</style>
 
             {/* =========================================================================
-                VISTA 1: BANDEJA AUTOMÁTICA DE LO CARGADO POR EL USUARIO EN SU SERIE/SUBSERIE
+                VISTA 1: BANDEJA AUTOMÁTICA POR USUARIA, SERIE ASIGNADA Y NOTA ADICIONAL
                ========================================================================= */}
             {!selectedExp && (
                 <div className="space-y-5">
@@ -541,18 +613,18 @@ function HojaControl() {
                             <div>
                                 <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2 text-[#0C2146] m-0">
                                     <FileText size={22} className="text-[#003893]" />
-                                    Hoja de Control GD-F-003 v04 · Mis Series y Subseries Asignadas
+                                    Hoja de Control GD-F-003 v04 · Mis Series y Carpetas Cargadas
                                 </h2>
                                 <p className="text-slate-500 text-xs sm:text-sm mt-1 mb-0">
-                                    Seleccione un expediente cargado en su Serie o Subserie asignada para verificar, editar los folios (Del - Al) y generar su Hoja de Control oficial.
+                                    Muestra estrictamente lo que cada usuaria cargó en su Serie/Subserie asignada, separando automáticamente por <strong>Nota Adicional</strong> en Bienestar al Aprendiz.
                                 </p>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
                                 {canPickUser ? (
                                     <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">
                                         <Users size={15} className="text-[#003893]" />
-                                        <span className="text-xs font-bold text-slate-600">Usuario:</span>
+                                        <span className="text-xs font-bold text-slate-600">Usuaria:</span>
                                         <select
                                             value={selectedUserId}
                                             onChange={(e) => {
@@ -561,7 +633,7 @@ function HojaControl() {
                                             }}
                                             className="text-xs font-bold text-[#0C2146] bg-transparent outline-none cursor-pointer max-w-[240px]"
                                         >
-                                            {isAdmin && <option value="all">Todos los usuarios (Consolidado)</option>}
+                                            {isAdmin && <option value="all">Todas las usuarias (Separado por persona)</option>}
                                             {usersList.map((u) => (
                                                 <option key={u.id} value={String(u.id)}>
                                                     {u.full_name} {u.docs_count !== undefined ? `(${u.docs_count} docs)` : ''}
@@ -575,6 +647,21 @@ function HojaControl() {
                                         <span>Responsable: {targetUserInfo?.full_name || storedUser.full_name}</span>
                                     </div>
                                 )}
+
+                                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                                    <StickyNote size={14} className="text-[#0EA5E9]" />
+                                    <select
+                                        value={noteSplitMode}
+                                        onChange={(e) => setNoteSplitMode(e.target.value)}
+                                        className="text-xs font-bold text-[#0C2146] bg-transparent outline-none cursor-pointer"
+                                        title="Modo de separación de carpetas por Nota Adicional"
+                                    >
+                                        <option value="auto">Bienestar: Separar por Línea / Programa</option>
+                                        <option value="exacta">Separar por Nota Adicional Exacta</option>
+                                        <option value="programa">Separar todas por Línea / Nota</option>
+                                        <option value="none">No separar por Nota Adicional</option>
+                                    </select>
+                                </div>
 
                                 <button
                                     type="button"
@@ -590,9 +677,22 @@ function HojaControl() {
 
                         {/* Píldoras de Series / Subseries Asignadas */}
                         <div className="mb-4">
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-                                <Layers size={13} className="text-[#0EA5E9]" />
-                                Series / Subseries TRD Asignadas ({seriesAsignadas.length})
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center justify-between flex-wrap gap-2">
+                                <span className="flex items-center gap-1.5">
+                                    <Layers size={13} className="text-[#0EA5E9]" />
+                                    Series / Subseries TRD Asignadas ({seriesAsignadas.length})
+                                </span>
+                                {hasVirtualNoteItems && (
+                                    <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#003893] cursor-pointer normal-case">
+                                        <input
+                                            type="checkbox"
+                                            checked={includeAuthorLabel}
+                                            onChange={e => setIncludeAuthorLabel(e.target.checked)}
+                                            className="accent-[#003893]"
+                                        />
+                                        Incluir nombre de la usuaria en la identificación de carpeta
+                                    </label>
+                                )}
                             </div>
                             <div className="flex flex-wrap gap-2">
                                 <button
@@ -631,7 +731,7 @@ function HojaControl() {
                                             <span className={`px-1.5 py-0.5 rounded text-[10px] whitespace-nowrap ${
                                                 active ? 'bg-white/20 text-white' : 'bg-blue-50 text-[#003893]'
                                             }`}>
-                                                {sr.exp_count} exp · {sr.doc_count} docs
+                                                {sr.exp_count} carp · {sr.doc_count} docs
                                             </span>
                                         </button>
                                     );
@@ -639,14 +739,13 @@ function HojaControl() {
                             </div>
                         </div>
 
-                        {/* Buscador rápido en vivo */}
                         <div className="relative">
                             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                             <input
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                placeholder="Filtrar expediente por código OnBase (2026EX...), ficha, nombre, contrato o subserie..."
+                                placeholder="Filtrar por Nota Adicional (ej. Póliza, Salud Oral, Voceros), usuaria, ficha, contrato o código..."
                                 className="w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#003893] focus:border-[#003893] outline-none"
                             />
                         </div>
@@ -665,30 +764,27 @@ function HojaControl() {
                         </div>
                     )}
 
-                    {/* Tabla de Expedientes Cargados por el Usuario */}
+                    {/* Tabla de Carpetas / Hojas de Control Cargadas por la Usuaria */}
                     <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
                         <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2">
                             <span className="text-xs font-extrabold text-[#0C2146] uppercase tracking-wide">
-                                Expedientes con Documentos Cargados ({filteredExpedientes.length})
+                                Hojas de Control Disponibles ({filteredExpedientes.length})
                             </span>
                             <span className="text-[11px] text-slate-500 font-medium">
-                                Los folios que edite aquí se sincronizan automáticamente con FUID (GD-F-004) y Rótulos (GD-F-017 / GD-F-018)
+                                Cada carpeta inicia su foliación en 1..N y se sincroniza con FUID (GD-F-004) y Rótulos (GD-F-017)
                             </span>
                         </div>
 
                         {inboxLoading || loadingExp ? (
                             <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500 text-xs font-semibold">
                                 <div className="w-7 h-7 rounded-full border-2 border-slate-200 border-t-[#003893] animate-spin" />
-                                <span>{loadingExp ? 'Abriendo Hoja de Control y calculando folios...' : 'Consultando expedientes de sus Series/Subseries asignadas...'}</span>
+                                <span>{loadingExp ? 'Abriendo Hoja de Control y calculando folios...' : 'Consultando carpetas cargadas por usuaria y Nota Adicional...'}</span>
                             </div>
                         ) : filteredExpedientes.length === 0 ? (
                             <div className="py-14 px-6 text-center text-slate-500">
                                 <FileText size={34} className="mx-auto mb-2 text-slate-300" />
                                 <p className="font-bold text-sm text-slate-700 m-0">
-                                    No se encontraron expedientes con documentos cargados para este filtro.
-                                </p>
-                                <p className="text-xs text-slate-500 mt-1 mb-0">
-                                    Tan pronto cargue documentos en un expediente de su Serie o Subserie asignada, aparecerá automáticamente en esta bandeja.
+                                    No se encontraron carpetas con documentos cargados para este filtro.
                                 </p>
                             </div>
                         ) : (
@@ -697,9 +793,9 @@ function HojaControl() {
                                     <thead className="bg-slate-100 text-slate-700 text-[11px] uppercase sticky top-0 z-10">
                                         <tr>
                                             <th className="px-4 py-3 border-b">Código</th>
-                                            <th className="px-4 py-3 border-b">Identificación del Expediente</th>
+                                            <th className="px-4 py-3 border-b">Identificación de Carpeta / Nota Adicional</th>
                                             <th className="px-4 py-3 border-b">Serie / Subserie Asignada</th>
-                                            <th className="px-3 py-3 border-b text-center">Docs Cargados</th>
+                                            <th className="px-3 py-3 border-b text-center">Docs</th>
                                             <th className="px-3 py-3 border-b text-center">Folios</th>
                                             <th className="px-3 py-3 border-b text-center">Fechas Extremas</th>
                                             <th className="px-4 py-3 border-b text-center">Acción</th>
@@ -707,14 +803,26 @@ function HojaControl() {
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
                                         {filteredExpedientes.map((exp) => (
-                                            <tr key={exp.id} className="hover:bg-blue-50/40 transition-colors">
+                                            <tr key={exp.virtual_key || exp.id} className="hover:bg-blue-50/40 transition-colors">
                                                 <td className="px-4 py-3 font-mono font-bold text-[#003893] whitespace-nowrap">
                                                     {exp.expediente_code || `ID-${exp.id}`}
                                                 </td>
-                                                <td className="px-4 py-3 font-semibold text-slate-800 max-w-[320px]">
-                                                    <div className="truncate" title={formatIdentificacionExpediente(exp)}>
+                                                <td className="px-4 py-3 font-semibold text-slate-800 max-w-[360px]">
+                                                    <div className="truncate font-bold text-[#0C2146]" title={formatIdentificacionExpediente(exp)}>
                                                         {formatIdentificacionExpediente(exp)}
                                                     </div>
+                                                    {exp.is_virtual_note && (
+                                                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold">
+                                                                Nota: {exp.note_label}
+                                                            </span>
+                                                            {exp.author_name && (
+                                                                <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                                                                    {exp.author_name}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    )}
                                                 </td>
                                                 <td className="px-4 py-3 text-xs text-slate-600">
                                                     <span className="font-bold text-slate-700">{exp.subserie || exp.subseries_code || exp.series_code}</span>
@@ -755,11 +863,10 @@ function HojaControl() {
             )}
 
             {/* =========================================================================
-                VISTA 2: EDITOR DE FOLIOS Y HOJA DE CONTROL DEL EXPEDIENTE SELECCIONADO
+                VISTA 2: EDITOR DE FOLIOS Y HOJA DE CONTROL DE LA CARPETA SELECCIONADA
                ========================================================================= */}
             {selectedExp && (
                 <div className="bg-white rounded-2xl shadow-lg overflow-hidden border border-slate-200">
-                    {/* Barra Superior Zafiro & Cian Digital */}
                     <div className="bg-gradient-to-r from-[#0C2146] via-[#003893] to-[#0369A1] p-5 text-white flex justify-between items-center flex-wrap gap-4">
                         <div>
                             <div className="flex items-center gap-2">
@@ -767,7 +874,7 @@ function HojaControl() {
                                     type="button"
                                     onClick={() => setSelectedExp(null)}
                                     className="bg-white/15 hover:bg-white/25 text-white p-1.5 rounded-lg transition-colors cursor-pointer"
-                                    title="Volver a mi bandeja de expedientes"
+                                    title="Volver a mi bandeja de carpetas"
                                 >
                                     <ArrowLeft size={17} />
                                 </button>
@@ -777,7 +884,8 @@ function HojaControl() {
                                 </h1>
                             </div>
                             <p className="text-sky-100 text-xs sm:text-sm mt-1 mb-0 pl-9">
-                                Expediente: <strong>{selectedExp.expediente_code || `ID-${selectedExp.id}`}</strong> — {formatIdentificacionExpediente(selectedExp)}
+                                {selectedExp.is_virtual_note ? 'Carpeta por Nota Adicional: ' : 'Expediente: '}
+                                <strong>{formatIdentificacionExpediente(selectedExp)}</strong>
                             </p>
                         </div>
 
@@ -787,7 +895,7 @@ function HojaControl() {
                                 onClick={() => setSelectedExp(null)}
                                 className="bg-white/15 text-white hover:bg-white/25 font-bold py-2 px-3.5 rounded-lg transition-colors text-xs cursor-pointer"
                             >
-                                Cambiar Expediente
+                                Cambiar Carpeta
                             </button>
                             <button
                                 type="button"
@@ -803,7 +911,7 @@ function HojaControl() {
                                 onClick={descargarRotuloCarpeta}
                                 disabled={descargandoRotulo}
                                 className="bg-amber-400 hover:bg-amber-300 text-[#0C2146] font-extrabold py-2 px-3.5 rounded-lg shadow transition-colors flex items-center gap-1.5 text-xs disabled:opacity-50 cursor-pointer"
-                                title="Guarda los folios y descarga el Rótulo de Carpeta oficial GD-F-017 v04 listo para recortar"
+                                title="Guarda los folios y descarga el Rótulo de Carpeta oficial GD-F-017 v04 de esta carpeta"
                             >
                                 <Tag size={15} />
                                 {descargandoRotulo ? 'Generando...' : 'Rótulo Carpeta (GD-F-017)'}
@@ -838,9 +946,11 @@ function HojaControl() {
                         <div>
                             <h2 className="text-base font-extrabold text-[#0C2146] mb-3 border-b border-slate-200 pb-2 flex justify-between items-center flex-wrap gap-2">
                                 <span>1. Identificación Orgánica y Serie Documental</span>
-                                <span className="text-[11px] font-bold text-[#003893] bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
-                                    Datos sincronizados con TRD CIMI
-                                </span>
+                                {selectedExp.is_virtual_note && (
+                                    <span className="text-[11px] font-bold text-sky-800 bg-sky-50 px-2.5 py-1 rounded-md border border-sky-200">
+                                        Carpeta independiente por Nota Adicional · Usuaria: {selectedExp.author_name}
+                                    </span>
+                                )}
                             </h2>
                             <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
                                 <div className="md:col-span-8">
@@ -889,18 +999,25 @@ function HojaControl() {
                                 </div>
 
                                 <div className="md:col-span-12">
-                                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Identificación del Expediente</label>
-                                    <input type="text" value={formatIdentificacionExpediente(selectedExp)} readOnly className="w-full border border-blue-200 rounded-lg p-2 text-xs sm:text-sm font-bold text-[#003893] bg-blue-50/70 outline-none" />
+                                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                                        Identificación del Expediente / Carpeta (Editable si desea personalizar el título impreso)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={formatIdentificacionExpediente(selectedExp)}
+                                        onChange={(e) => setSelectedExp(prev => ({ ...prev, is_virtual_note: true, virtual_identificacion: e.target.value }))}
+                                        className="w-full border border-blue-200 rounded-lg p-2 text-xs sm:text-sm font-bold text-[#003893] bg-blue-50/70 outline-none focus:border-[#003893]"
+                                    />
                                 </div>
                             </div>
                         </div>
 
-                        {/* 2. REGISTRO Y EDICIÓN DE FOLIOS */}
+                        {/* 2. REGISTRO Y EDICIÓN DE FOLIOS Y NOTA ADICIONAL */}
                         <div>
                             <div className="flex flex-wrap justify-between items-center gap-3 mb-3 border-b border-slate-200 pb-3">
                                 <div>
                                     <h2 className="text-base font-extrabold text-[#0C2146] m-0">
-                                        2. Registro de Tipos Documentales y Edición de Folios
+                                        2. Registro de Tipos Documentales, Nota Adicional y Folios
                                     </h2>
                                     <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
                                         <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">
@@ -916,14 +1033,14 @@ function HojaControl() {
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-2">
-                                    {isAdmin && selectedUserId !== 'all' && (
+                                    {isAdmin && !selectedExp.is_virtual_note && selectedUserId !== 'all' && (
                                         <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-bold">
                                             <button
                                                 type="button"
                                                 onClick={() => handleToggleScope('user')}
                                                 className={`px-2.5 py-1.5 cursor-pointer ${docScope === 'user' ? 'bg-[#003893] text-white' : 'bg-white text-slate-600'}`}
                                             >
-                                                Cargados por Usuario
+                                                Cargados por Usuaria
                                             </button>
                                             <button
                                                 type="button"
@@ -949,7 +1066,6 @@ function HojaControl() {
                                         type="button"
                                         onClick={() => autonumerarFoliosConsecutivos(documentos, 0)}
                                         className="text-xs bg-sky-50 hover:bg-sky-100 text-[#003893] border border-sky-200 font-bold py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
-                                        title="Recalcula consecutivamente 1 - N todos los rangos Del - Al según el número de páginas"
                                     >
                                         <Sparkles size={14} />
                                         Autonumerar Folios (1..N)
@@ -966,17 +1082,18 @@ function HojaControl() {
                             </div>
 
                             <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                                <table className="w-full text-left border-collapse min-w-[780px] text-xs sm:text-sm">
+                                <table className="w-full text-left border-collapse min-w-[880px] text-xs sm:text-sm">
                                     <thead>
                                         <tr className="bg-slate-100 text-slate-700 text-[11px] uppercase">
-                                            <th className="p-2.5 border-b w-10 text-center">#</th>
-                                            <th className="p-2.5 border-b w-36">Fecha Ingreso</th>
-                                            <th className="p-2.5 border-b">Identificación del Tipo Documental</th>
-                                            <th className="p-2.5 border-b w-36">Soporte</th>
-                                            <th className="p-2.5 border-b w-24 text-center" title="Cantidad de páginas de este documento">Cant. Págs.</th>
-                                            <th className="p-2.5 border-b w-32 text-center" title="Rango de folios Del - Al editable">Folios (Del - Al)</th>
-                                            <th className="p-2.5 border-b w-44">Observaciones</th>
-                                            <th className="p-2.5 border-b w-10 text-center">X</th>
+                                            <th className="p-2.5 border-b w-9 text-center">#</th>
+                                            <th className="p-2.5 border-b w-32">Fecha Ingreso</th>
+                                            <th className="p-2.5 border-b">Tipo Documental</th>
+                                            <th className="p-2.5 border-b w-56">Nota Adicional / Actividad</th>
+                                            <th className="p-2.5 border-b w-32">Soporte</th>
+                                            <th className="p-2.5 border-b w-20 text-center">Págs.</th>
+                                            <th className="p-2.5 border-b w-28 text-center">Folios (Del-Al)</th>
+                                            <th className="p-2.5 border-b w-36">Observaciones</th>
+                                            <th className="p-2.5 border-b w-9 text-center">X</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
@@ -1001,10 +1118,19 @@ function HojaControl() {
                                                         className="w-full p-1.5 text-xs font-medium border border-slate-300 rounded-md outline-none focus:border-[#003893]"
                                                     />
                                                     {doc.filename && doc.filename !== doc.tipo && (
-                                                        <div className="text-[10px] text-slate-400 truncate max-w-[320px] mt-0.5" title={doc.filename}>
-                                                            Archivo: {doc.filename} {doc.author_name && docScope === 'all' ? `· Cargado por: ${doc.author_name}` : ''}
+                                                        <div className="text-[10px] text-slate-400 truncate max-w-[260px] mt-0.5" title={doc.filename}>
+                                                            Archivo: {doc.filename}
                                                         </div>
                                                     )}
+                                                </td>
+                                                <td className="p-1.5">
+                                                    <input
+                                                        type="text"
+                                                        value={doc.nota_adicional || ''}
+                                                        onChange={e => updateDocField(idx, 'nota_adicional', e.target.value)}
+                                                        placeholder="Nota / actividad..."
+                                                        className="w-full p-1.5 text-xs border border-sky-300 bg-sky-50/40 rounded-md outline-none focus:border-[#003893]"
+                                                    />
                                                 </td>
                                                 <td className="p-1.5">
                                                     <select
@@ -1180,10 +1306,15 @@ function HojaControl() {
                                     if (parts.length === 3) fechaFormateada = `${parts[0]}/${parts[1]}/${parts[2]}`;
                                 }
                                 const isFisico = doc.soporte === 'FISICO';
+                                const baseTipo = String(doc.tipo || '').trim();
+                                const notaClean = String(doc.nota_adicional || '').trim();
+                                const printedTipo = (notaClean && !baseTipo.toUpperCase().includes(notaClean.toUpperCase()))
+                                    ? `${baseTipo} — ${notaClean}`
+                                    : baseTipo;
                                 return (
                                     <tr key={doc.id || i}>
                                         <td className="pdf-center" style={{ height: '20px' }}>{fechaFormateada}</td>
-                                        <td>{doc.tipo}</td>
+                                        <td>{printedTipo}</td>
                                         <td className="pdf-center">{isFisico ? 'X' : ''}</td>
                                         <td className="pdf-center">{!isFisico ? 'X' : ''}</td>
                                         <td className="pdf-center">{doc.folios}</td>
@@ -1212,15 +1343,16 @@ function HojaControl() {
                 {selectedExp && (() => {
                     const respStr = (responsable || 'SENA CIMI').toUpperCase();
                     const dtStr = new Date().toISOString().slice(0, 10);
-                    const hashStr = computeIntegrityCode(`GD-F-003-V04|${respStr}|${selectedExp.id}|${documentos.length}|${resumenFolios.totalFolios}|${dtStr}|SENA-CIMI-SGD`);
-                    const qrUri = buildQrSvgDataUri(`SENA-CIMI|GD-F-003-V04|EXP:${selectedExp.expediente_code || selectedExp.id}|DOCS:${documentos.length}|FOLIOS:${resumenFolios.totalFolios}|${dtStr}|HASH:${hashStr}`);
+                    const idCode = selectedExp.virtual_key || selectedExp.id;
+                    const hashStr = computeIntegrityCode(`GD-F-003-V04|${respStr}|${idCode}|${documentos.length}|${resumenFolios.totalFolios}|${dtStr}|SENA-CIMI-SGD`);
+                    const qrUri = buildQrSvgDataUri(`SENA-CIMI|GD-F-003-V04|EXP:${selectedExp.expediente_code || idCode}|DOCS:${documentos.length}|FOLIOS:${resumenFolios.totalFolios}|${dtStr}|HASH:${hashStr}`);
                     return (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
                             <img src={qrUri} alt="QR GD-F-003" style={{ width: '32px', height: '32px', border: '1px solid #cbd5e1' }} />
                             <div style={{ fontSize: '7.5px', fontFamily: 'Arial, sans-serif', color: '#0C2146', lineHeight: 1.3 }}>
                                 <strong>SELLO DIGITAL DE INTEGRIDAD ARCHIVÍSTICA SENA-SGD · HOJA DE CONTROL GD-F-003 v04 · CÓDIGO: {hashStr}</strong><br />
                                 <span style={{ color: '#475569' }}>
-                                    Expediente: {selectedExp.expediente_code || `ID-${selectedExp.id}`} · Tipos documentales: {documentos.length} · Folios: {resumenFolios.totalFolios} · Emitido: {dtStr}
+                                    Carpeta: {formatIdentificacionExpediente(selectedExp)} · Tipos documentales: {documentos.length} · Folios: {resumenFolios.totalFolios} · Emitido: {dtStr}
                                 </span>
                             </div>
                         </div>

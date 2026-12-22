@@ -28,6 +28,7 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
   const [dateTo, setDateTo] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [subserie, setSubserie] = useState('all');
+  const [noteSplit, setNoteSplit] = useState('auto');
   const [search, setSearch] = useState('');
   const [includeAssigned, setIncludeAssigned] = useState(true);
   const [showHeaderSignEditor, setShowHeaderSignEditor] = useState(false);
@@ -142,6 +143,7 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
         if (dateTo) params.set('date_to', dateTo);
         if (statusFilter !== 'all') params.set('status_filter', statusFilter);
         if (subserie && subserie !== 'all') params.set('subserie', subserie);
+        params.set('note_split', noteSplit);
         if (search.trim()) params.set('search', search.trim());
         params.set('include_assigned', includeAssigned ? '1' : '0');
 
@@ -176,7 +178,7 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
       }
     }, 240);
     return () => clearTimeout(timer);
-  }, [isOpen, selectedUserId, mode, dateFrom, dateTo, statusFilter, subserie, search, includeAssigned]);
+  }, [isOpen, selectedUserId, mode, dateFrom, dateTo, statusFilter, subserie, noteSplit, search, includeAssigned]);
 
   const handleDownloadPdf = async () => {
     setDownloading(true);
@@ -192,6 +194,7 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
       if (dateTo) params.set('date_to', dateTo);
       if (statusFilter !== 'all') params.set('status_filter', statusFilter);
       if (subserie && subserie !== 'all') params.set('subserie', subserie);
+      params.set('note_split', noteSplit);
       if (search.trim()) params.set('search', search.trim());
       if (includeAssigned) params.set('include_assigned', '1');
 
@@ -511,6 +514,22 @@ export default function InventoryPdfModal({ isOpen, onClose, initialUserId = nul
                   <option value="all">Todos (Cargados + En Repositorio)</option>
                   <option value="Cargado">Solo Cargados en OnBase / AES</option>
                   <option value="Pendiente">Solo Pendientes de Cargue AES</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#1e293b', marginBottom: '4px' }}>
+                  Separar por Nota Adicional
+                </label>
+                <select
+                  value={noteSplit}
+                  onChange={(e) => setNoteSplit(e.target.value)}
+                  style={{ width: '100%', padding: '7px 10px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '12px', backgroundColor: '#fff' }}
+                >
+                  <option value="auto">Bienestar: Por Línea / Programa</option>
+                  <option value="exacta">Por Nota Adicional Exacta</option>
+                  <option value="programa">Todas por Línea / Nota</option>
+                  <option value="none">No separar por Nota</option>
                 </select>
               </div>
             </div>

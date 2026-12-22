@@ -217,6 +217,25 @@ const ensureSchema = async () => {
             )
         `);
         await pool.query(`
+            CREATE TABLE IF NOT EXISTS virtual_folder_configs (
+                id SERIAL PRIMARY KEY,
+                vkey TEXT UNIQUE NOT NULL,
+                expediente_id INTEGER NOT NULL,
+                user_id INTEGER,
+                note_key TEXT NOT NULL,
+                note_label TEXT,
+                box_id TEXT,
+                box_position INTEGER,
+                info_classification TEXT,
+                transfer_nut TEXT,
+                transfer_year TEXT,
+                max_folios_per_folder INTEGER DEFAULT 200,
+                custom_folders_json TEXT,
+                responsable TEXT,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        `);
+        await pool.query(`
             CREATE TABLE IF NOT EXISTS audit_logs (
                 id SERIAL PRIMARY KEY,
                 user_id INTEGER,

@@ -3,7 +3,7 @@ import axios from 'axios';
 import {
     Tag, Package, Search, Download, FileSpreadsheet, Scissors,
     Users, Layers, Save, CheckCircle2, AlertCircle, RefreshCw,
-    Sparkles, Minimize2, RotateCcw, Eye
+    Sparkles, Minimize2, RotateCcw, Eye, StickyNote
 } from 'lucide-react';
 
 const SENA_LOGO_SVG_B64 = 'data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgd2lkdGg9IjEwMCIKICAgaGVpZ2h0PSI5OCIKICAgdmlld0JveD0iMCAwIDc0Ljk5OTk5NyA3My41IgogICB2ZXJzaW9uPSIxLjEiCiAgIGlkPSJzdmcxMiIKICAgc29kaXBvZGk6ZG9jbmFtZT0iU0VOQSBsb2dvLnN2ZyIKICAgaW5rc2NhcGU6dmVyc2lvbj0iMC45Mi40ICg1ZGE2ODljMzEzLCAyMDE5LTAxLTE0KSI+CiAgPHRpdGxlCiAgICAgaWQ9InRpdGxlMjIyIj5TRU5BIENvbG9tYmlhIGxvZ288L3RpdGxlPgogIDxtZXRhZGF0YQogICAgIGlkPSJtZXRhZGF0YTE4Ij4KICAgIDxyZGY6UkRGPgogICAgICA8Y2M6V29yawogICAgICAgICByZGY6YWJvdXQ9IiI+CiAgICAgICAgPGRjOmZvcm1hdD5pbWFnZS9zdmcreG1sPC9kYzpmb3JtYXQ+CiAgICAgICAgPGRjOnR5cGUKICAgICAgICAgICByZGY6cmVzb3VyY2U9Imh0dHA6Ly9wdXJsLm9yZy9kYy9kY21pdHlwZS9TdGlsbEltYWdlIiAvPgogICAgICAgIDxkYzp0aXRsZT5TRU5BIENvbG9tYmlhIGxvZ288L2RjOnRpdGxlPgogICAgICA8L2NjOldvcms+CiAgICA8L3JkZjpSREY+CiAgPC9tZXRhZGF0YT4KICA8ZGVmcwogICAgIGlkPSJkZWZzMTYiPgogICAgPHBhdHRlcm4KICAgICAgIHk9IjAiCiAgICAgICB4PSIwIgogICAgICAgaGVpZ2h0PSI2IgogICAgICAgd2lkdGg9IjYiCiAgICAgICBwYXR0ZXJuVW5pdHM9InVzZXJTcGFjZU9uVXNlIgogICAgICAgaWQ9IkVNRmhiYXNlcGF0dGVybiIgLz4KICAgIDxwYXR0ZXJuCiAgICAgICB5PSIwIgogICAgICAgeD0iMCIKICAgICAgIGhlaWdodD0iNiIKICAgICAgIHdpZHRoPSI2IgogICAgICAgcGF0dGVyblVuaXRzPSJ1c2VyU3BhY2VPblVzZSIKICAgICAgIGlkPSJFTUZoYmFzZXBhdHRlcm4tMCIgLz4KICA8L2RlZnM+CiAgPHNvZGlwb2RpOm5hbWVkdmlldwogICAgIHBhZ2Vjb2xvcj0iI2ZmZmZmZiIKICAgICBib3JkZXJjb2xvcj0iIzY2NjY2NiIKICAgICBib3JkZXJvcGFjaXR5PSIxIgogICAgIG9iamVjdHRvbGVyYW5jZT0iMSIKICAgICBncmlkdG9sZXJhbmNlPSIxIgogICAgIGd1aWRldG9sZXJhbmNlPSIxIgogICAgIGlua3NjYXBlOnBhZ2VvcGFjaXR5PSIwIgogICAgIGlua3NjYXBlOnBhZ2VzaGFkb3c9IjIiCiAgICAgaW5rc2NhcGU6d2luZG93LXdpZHRoPSIxMzY2IgogICAgIGlua3NjYXBlOndpbmRvdy1oZWlnaHQ9IjcwNSIKICAgICBpZD0ibmFtZWR2aWV3MTQiCiAgICAgc2hvd2dyaWQ9ImZhbHNlIgogICAgIHVuaXRzPSJweCIKICAgICBpbmtzY2FwZTpzaG93cGFnZXNoYWRvdz0iZmFsc2UiCiAgICAgaW5rc2NhcGU6em9vbT0iMSIKICAgICBpbmtzY2FwZTpjeD0iOTYuMjY1MTA0IgogICAgIGlua3NjYXBlOmN5PSI1Ni43NDcyOTQiCiAgICAgaW5rc2NhcGU6d2luZG93LXg9Ii04IgogICAgIGlua3NjYXBlOndpbmRvdy15PSItOCIKICAgICBpbmtzY2FwZTp3aW5kb3ctbWF4aW1pemVkPSIxIgogICAgIGlua3NjYXBlOmN1cnJlbnQtbGF5ZXI9InN2ZzEyIj4KICAgIDxpbmtzY2FwZTpncmlkCiAgICAgICB0eXBlPSJ4eWdyaWQiCiAgICAgICBpZD0iZ3JpZDU4IiAvPgogIDwvc29kaXBvZGk6bmFtZWR2aWV3PgogIDxnCiAgICAgaWQ9IiNmZmZmZmZmZiIKICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSgwLC0xMzAuNSkiIC8+CiAgPHBhdGgKICAgICBzdHlsZT0iZmlsbDojMzlBOTAwO2ZpbGwtb3BhY2l0eToxO3N0cm9rZTpub25lO3N0cm9rZS13aWR0aDowLjE1MzU2Njk0cHg7c3Ryb2tlLWxpbmVjYXA6YnV0dDtzdHJva2UtbGluZWpvaW46bWl0ZXI7c3Ryb2tlLW1pdGVybGltaXQ6NDtzdHJva2UtZGFzaGFycmF5Om5vbmU7c3Ryb2tlLW9wYWNpdHk6MSIKICAgICBkPSJNIDM3LjcyOTMxMiwwLjc2NzA5MjExIEEgNy45NjcxMjI1LDcuOTY3MTIyNSAwIDAgMCAyOS43NzMzNzEsOC43NDE1NDUgNy45NjcxMjI1LDcuOTY3MTIyNSAwIDAgMCAzNy43NDQ2MDUsMTYuNzAxMTA3IDcuOTY3MTIyNSw3Ljk2NzEyMjUgMCAwIDAgNDUuNzA3Nzg4LDguNzMzODk4IFYgOC43MTg2MDggQSA3Ljk2NzEyMjUsNy45NjcxMjI1IDAgMCAwIDM3LjcyOTMxMiwwLjc2NzA5MjExIFogTSAxMS40NDY5ODIsMTkuMTY5NTUzIGMgLTEuNDAwMDYyLDAuMDA4NCAtMi44MjM0ODYyLDAuMDg1OTkgLTQuMTU4NDg1NywwLjQyMjYxIC0wLjg3OTU5MDUsMC4yMjI2OTQgLTEuNzMxNTQ0OSwwLjU4OTIzNCAtMi4yODQxMDg2LDEuMTU5NTYyIC0wLjY5Mzk1NzMsMC43MTQ2OSAtMC43ODMwNTE2LDEuNjgzMzc1IC0wLjQ0NDc0NjMsMi41MTA3MDggMC4zMDI3Mzc4LDAuNzI4OTMyIDEuMTE2NDEyLDEuMjc1OTM0IDIuMDIyODkzNiwxLjU4ODYxMiAxLjk1MDAxNzUsMC42NjgwNzkgNC4xMTc0NTUsMC44MDk2MTIgNi4xNjgwOTYsMS4yMzAzOTkgMC4zNzgyMDcsMC4wOTI1NyAwLjc5NjU1NiwwLjE5NDQ5OCAxLjAzMDc2NiwwLjQ1Mjc5NiAwLjI0Mjg4NSwwLjMwNjg1MiAwLjA5ODcxLDAuNzI5OTg2IC0wLjI5OTQ0NiwwLjkyMjkwMSAtMC42NjYyMDQsMC4zMzg1NzIgLTEuNTE3MDY3LDAuMzQxMjg5IC0yLjI5MjU2LDAuMzI5NjM2IC0wLjcwODcwOSwtMC4wMjkxMyAtMS40ODYwMjQ3LC0wLjA4ODc4IC0yLjA0OTg2MzQsLTAuNDQzNTQgLTAuNDE0NjM4MiwtMC4yNTUwNjEgLTAuNDg3MjUzLC0wLjg2OTI3OCAtMC4zOTQ0MzQzLC0xLjA2MjE2MSBsIC00LjU3MTQzNzQsNC4xM2UtNCBjIC0wLjAxMjE0NCwwLjY5NTkxNyAwLjEyMzA1MjgsMS40MjIxNTcgMC42MzMxMTA4LDIuMDE5Njc0IDAuNDI1OTE2OCwwLjUxMDEyNCAxLjExMzg1NjEsMC44Njk0NDMgMS44NTQ2NTUyLDEuMDg2MzEgMS4xODIzMjc0LDAuMzQ3NjM1IDIuNDYzMzM5NywwLjQ1MjQ3IDMuNzI0NjA2MSwwLjQ4NDE5MSAxLjcxMTQ2OCwwLjAyOTEzIDMuNDU2MDg2LC0wLjAyMTcyIDUuMDk5ODk1LC0wLjQxMDEzMyAwLjk3OTM0OSwtMC4yMzgyMzEgMS45NDIzMTEsLTAuNjI0Mjc4IDIuNTY5NDczLC0xLjI1MDkyNyAxLjExMzc5OCwtMS4xMTc5OTggMC44NTE2NDMsLTIuODg4NTk5IC0wLjYyOTA4NiwtMy43NTgwMTEgLTAuNzM3MzI5LC0wLjQyOTIwMyAtMS42MjAzNjIsLTAuNjk1ODA1IC0yLjUyMDc3LC0wLjg2NzM1NyAtMS4zMTY3ODEsLTAuMjczMTg4IC0yLjY1NzcyNCwtMC40NzI5NzcgLTMuOTkxODU1LC0wLjY5MzA4MSAtMC40Njg0MjEsLTAuMDkxMjcgLTAuOTYzNzY0MSwtMC4xNzE4MyAtMS4zNTc1ODY3LC0wLjM5MzIyOSAtMC40MTIwMzQ3LC0wLjIyMTM5OSAtMC40NDUxOTg4LC0wLjc0MjUyMSAtMC4wMjUzNTUsLTAuOTcwMzkzIDAuNTQzMDIwNywtMC4zMDYyMDMgMS4yNjY1MTQ3LC0wLjMwNDAzNSAxLjkxNjIzNzcsLTAuMzA0NjgxIDAuNjg1MjgsMC4wMTE2NSAxLjQzMDQ3NiwwLjA1NDgzIDEuOTk0MzE1LDAuMzc1OTIxIDAuMzE1NzUsMC4xNzY3MyAwLjQ0MjQ4NSwwLjQ3MzQ0MyAwLjQ0NTk1NSwwLjc1ODI4MyBsIDQuMzQ0ODM3LC0wLjAxMDA0IGMgLTAuMDE3MzQsLTAuNTUwOTI1IC0wLjExODczMSwtMS4xMjMxMjMgLTAuNTIxMjI3LC0xLjU5ODI4OSAtMC40NjY2ODYsLTAuNTg1MjE4IC0xLjI4NzQ3NywtMC45NTQwNTIgLTIuMTMyMzcsLTEuMTY5NjI1IC0xLjMyNTQ1NywtMC4zMzUzMzQgLTIuNzQxMDAyLC0wLjQwNDA2MSAtNC4xMzE1MTUsLTAuNDEwNTM1IHogbSA5LjQyNTgxNywwLjMyODgzMSAtMC4wMDE5LDEwLjM4MTMyIDEyLjY3MDI1Niw0LjEyZS00IC0wLjAwMTEsLTIuMjYzMTc4IEggMjUuNTE4MTU3IFYgMjUuNjAxNjkgaCA3LjE1NDU5MiB2IC0yLjIxMjQ2NSBoIC03LjE1NDU5MiBsIC0wLjAwMTYsLTEuNjUyNjA3IDcuNzM0MTY3LC0wLjAwMiAtMC4wMDQ0LC0yLjIzNjIxMyB6IG0gMjAuODc0OTMyLDAuMDAzNiBjIDAsMCAtMy45MTQ5MSwwLjAwMTIgLTUuODcxODY4LDAuMDAxMiBsIC04LjI1ZS00LDEwLjM4MjEyNSA0LjQ0ODI3NCw0LjEyZS00IC0wLjAwMjgsLTYuOTg2MzUxIDYuMDkzMjM1LDYuOTgwNzE2IDYuMTA0OTA1LDAuMDA1NiAtMC4wMDE2LC0xMC4zODI1MjcgLTQuNDUxODk3LDcuOTdlLTQgMC4wMDUyLDYuOTM2NDQzIHogbSAxOC43MDI3MTMsMC4wMTczMSBjIDAsMCAtNC43OTUxMzUsNi45MjU3NTcgLTcuMjA0ODk5LDEwLjM4MzMzMiBsIDQuNjY5MjM5LDQuMTJlLTQgMS4xMjAxMTgsLTEuODczMTY5IGggNy4yMTQ1NiBsIDEuMDQ1MjU2LDEuODczOTc0IDUuMTg2NDM0LC03Ljk2ZS00IC02Ljg3Mjg0OCwtMTAuMzgyMTI1IHogbSAyLjMzMzIxNCwyLjQ3ODEwNSAyLjIxNDA3NCwzLjc2MDgzIC00LjU3NjY2OSwwLjAwNjUgeiBtIC02Mi4yNjgxOTQ4OSwxMC44MTg4MSAwLjA0MDI0NTksNS42NTE3MDcgMjEuMTE4ODM3OTksLTAuMDc1MjcgYyAxLjA3NzA2LDAuMjMxODQxIDEuNzAyNCwwLjkzMjk2NCAxLjQ4MjM1NSwyLjUyNjgwNyBsIC0xMi45ODk0MjcsMjIuNzM4MDcgNC4yMzEzMzUsMy45NTU2MzEgMjAuMTE4NjYyLC0zNC43OTY5MTggeiBtIDQwLjI5OTMwMjg5LDAuMDQ4MyAxOS43ODQxOTYsMzQuNjQ5MjA4IDQuMzcyMjA1LC0zLjkzMDI3NSAtMTMuMTQwMzYsLTIyLjY3ODQ3MiBjIC0wLjIyMDExLC0xLjU5ODc2MyAwLjQwNTQ0NCwtMi4zMDc5NjMgMS40ODI3NTksLTIuNTQwNDkxIGwgMjEuMTIzMjY0LDAuMDc1MjcgLTAuMDA1NiwtNS41NTc5MjggeiBtIC0zLjMzNzgxNCw1LjczMzgxNCAtMTguNTUyOTkyLDMxLjg0NTQ5MSA0LjkyODAzOCwyLjQwMTYzNSAxMi4zODAwNjUsLTIwLjkyNDAzNSBjIDAuNDI2NTIyLC0wLjM0ODkyMyAwLjg1ODQ5NywtMC41MzQ4NDcgMS4yOTA3NzIsLTAuNTUyMjEyIDAuNDU1MzI1LC0wLjAxNzQ0IDAuOTE2NjU1LDAuMTUxMDA0IDEuMzc3NzA5LDAuNTExNTU4IGwgMTIuMzUxNDg3LDIwLjk4ODAzMyA1LjA4MzM5OCwtMi42NTE1OCB6IgogICAgIGlkPSJwYXRoNDctNSIKICAgICBpbmtzY2FwZTpjb25uZWN0b3ItY3VydmF0dXJlPSIwIiAvPgogIDxnCiAgICAgaWQ9IiMwMDAwMDBmZi0yIgogICAgIHRyYW5zZm9ybT0ibWF0cml4KDAuMzE1NzA2MTEsMCwwLDAuMjM1NjA3NzQsLTM5MS40OTY5OCwtMTAuNjAxMTI2KSIKICAgICBzdHlsZT0iZmlsbDojMzlBOTAwO2ZpbGwtb3BhY2l0eToxIiAvPgo8L3N2Zz4K';
@@ -14,6 +14,9 @@ const formatSenaDateSpaced = (iso) => {
     if (m) return `${m[1]}    ${m[2]}    ${m[3]}`;
     return String(iso);
 };
+
+// Identificador único de unidad documental (expediente real o sub-carpeta virtual por Nota Adicional)
+const getUnitGroupId = (row) => (row.virtual_key ? `V:${row.virtual_key}` : `E:${row.expediente_id}`);
 
 function RotulosArchivo({ mode = 'gdf017' }) {
     const is017 = mode !== 'gdf018';
@@ -33,6 +36,8 @@ function RotulosArchivo({ mode = 'gdf017' }) {
     const [selectedSubserie, setSelectedSubserie] = useState('all');
     const [boxesList, setBoxesList] = useState([]);
     const [selectedBoxFilter, setSelectedBoxFilter] = useState('all');
+    const [noteSplitMode, setNoteSplitMode] = useState('auto');
+    const [includeAuthorLabel, setIncludeAuthorLabel] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
     const [maxFoliosRule, setMaxFoliosRule] = useState(200);
 
@@ -43,7 +48,7 @@ function RotulosArchivo({ mode = 'gdf017' }) {
     const [previewKey, setPreviewKey] = useState(null);
 
     // Configuración de Impresión y Acciones Masivas
-    const [perPage, setPerPage] = useState(4); // 4 por hoja Carta (2x2 con guías de corte) por defecto
+    const [perPage, setPerPage] = useState(4);
     const [exporting, setExporting] = useState('');
     const [savingKey, setSavingKey] = useState('');
     const [batchClass, setBatchClass] = useState('');
@@ -68,6 +73,8 @@ function RotulosArchivo({ mode = 'gdf017' }) {
             if (selectedSubserie && selectedSubserie !== 'all') params.set('subserie', selectedSubserie);
             if (selectedBoxFilter && selectedBoxFilter !== 'all') params.set('box_id', selectedBoxFilter);
             if (maxFoliosRule && Number(maxFoliosRule) >= 10) params.set('max_folios', String(maxFoliosRule));
+            params.set('note_split', noteSplitMode);
+            params.set('include_author_label', includeAuthorLabel ? '1' : '0');
 
             const res = await axios.get(`/api/rotulos/dataset?${params.toString()}`, {
                 headers: getAuthHeaders()
@@ -104,9 +111,8 @@ function RotulosArchivo({ mode = 'gdf017' }) {
 
     useEffect(() => {
         fetchDataset();
-    }, [mode, selectedUserId, selectedSubserie, selectedBoxFilter]);
+    }, [mode, selectedUserId, selectedSubserie, selectedBoxFilter, noteSplitMode, includeAuthorLabel]);
 
-    // Filtrado rápido local por término de búsqueda
     const visibleItems = useMemo(() => {
         const list = is017 ? folderLabels : boxLabels;
         const q = searchTerm.trim().toLowerCase();
@@ -115,6 +121,8 @@ function RotulosArchivo({ mode = 'gdf017' }) {
             const hay = [
                 it.expediente_code,
                 it.identificacion_expediente,
+                it.note_label,
+                it.author_name,
                 it.series_code,
                 it.series_name,
                 it.subseries_code,
@@ -152,7 +160,6 @@ function RotulosArchivo({ mode = 'gdf017' }) {
         });
     };
 
-    // Actualizar campos en memoria para GD-F-017
     const updateFolderFieldLocal = (key, field, value) => {
         setFolderLabels(prev => prev.map(item => {
             if (item.key !== key) return item;
@@ -160,14 +167,14 @@ function RotulosArchivo({ mode = 'gdf017' }) {
         }));
     };
 
-    // Guardar ajustes de un expediente GD-F-017 (Caja, Posición, Clasificación elegida por el usuario o Folios manuales)
+    // Guardar ajustes de un expediente o sub-carpeta virtual por Nota Adicional
     const saveFolderLabel = async (row, overrideFields = {}) => {
         const merged = { ...row, ...overrideFields };
+        const unitId = getUnitGroupId(merged);
         setSavingKey(row.key);
         try {
-            // Construir partición de carpetas de ese expediente por si el usuario ajustó folios o carpetas manualmente
             const siblings = folderLabels
-                .filter(f => f.expediente_id === merged.expediente_id)
+                .filter(f => getUnitGroupId(f) === unitId)
                 .map(f => (f.key === merged.key ? merged : f));
 
             const customFolders = siblings.map(s => ({
@@ -180,6 +187,10 @@ function RotulosArchivo({ mode = 'gdf017' }) {
             }));
 
             await axios.put(`/api/rotulos/expediente/${merged.expediente_id}`, {
+                virtual_key: merged.virtual_key || null,
+                note_key: merged.note_key || null,
+                note_label: merged.note_label || null,
+                author_user_id: merged.author_user_id || null,
                 box_id: merged.box_id,
                 box_position: merged.box_position,
                 info_classification: merged.info_classification,
@@ -189,9 +200,8 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                 custom_folders: customFolders
             }, { headers: getAuthHeaders() });
 
-            // Sincronizar clasificación / caja / transferencia en todas las carpetas hermanas del mismo expediente
             setFolderLabels(prev => prev.map(f => {
-                if (f.expediente_id !== merged.expediente_id) return f;
+                if (getUnitGroupId(f) !== unitId) return f;
                 if (f.key === merged.key) return merged;
                 return {
                     ...f,
@@ -204,7 +214,7 @@ function RotulosArchivo({ mode = 'gdf017' }) {
 
             setStatusMsg({
                 type: 'success',
-                text: `Rótulo guardado (${merged.expediente_code || `ID-${merged.expediente_id}`}).`
+                text: `Rótulo guardado (${merged.note_label || merged.expediente_code || `ID-${merged.expediente_id}`}).`
             });
         } catch (err) {
             console.error(err);
@@ -214,9 +224,9 @@ function RotulosArchivo({ mode = 'gdf017' }) {
         }
     };
 
-    // Unificar en 1 sola carpeta cuando hay unos folios de más (ej. 205 o 215 folios)
-    const unifyExpedienteInSingleFolder = async (expedienteId) => {
-        const siblings = folderLabels.filter(f => f.expediente_id === expedienteId);
+    const unifyExpedienteInSingleFolder = async (row) => {
+        const unitId = getUnitGroupId(row);
+        const siblings = folderLabels.filter(f => getUnitGroupId(f) === unitId);
         if (siblings.length <= 1) return;
         const first = siblings[0];
         const last = siblings[siblings.length - 1];
@@ -225,7 +235,11 @@ function RotulosArchivo({ mode = 'gdf017' }) {
 
         setSavingKey(first.key);
         try {
-            await axios.put(`/api/rotulos/expediente/${expedienteId}`, {
+            await axios.put(`/api/rotulos/expediente/${row.expediente_id}`, {
+                virtual_key: first.virtual_key || null,
+                note_key: first.note_key || null,
+                note_label: first.note_label || null,
+                author_user_id: first.author_user_id || null,
                 box_id: first.box_id,
                 box_position: first.box_position,
                 info_classification: first.info_classification,
@@ -244,7 +258,7 @@ function RotulosArchivo({ mode = 'gdf017' }) {
 
             setStatusMsg({
                 type: 'success',
-                text: `Expediente unificado en 1 sola carpeta (Folios ${first.folio_del || 1} al ${last.folio_al || maxAl}).`
+                text: `Carpeta unificada en 1 sola unidad (Folios ${first.folio_del || 1} al ${last.folio_al || maxAl}).`
             });
             fetchDataset();
         } catch (err) {
@@ -254,11 +268,14 @@ function RotulosArchivo({ mode = 'gdf017' }) {
         }
     };
 
-    // Restaurar partición automática de 200 folios
     const resetAutoFolders = async (row) => {
         setSavingKey(row.key);
         try {
             await axios.put(`/api/rotulos/expediente/${row.expediente_id}`, {
+                virtual_key: row.virtual_key || null,
+                note_key: row.note_key || null,
+                note_label: row.note_label || null,
+                author_user_id: row.author_user_id || null,
                 box_id: row.box_id,
                 box_position: row.box_position,
                 info_classification: row.info_classification,
@@ -276,7 +293,6 @@ function RotulosArchivo({ mode = 'gdf017' }) {
         }
     };
 
-    // Actualizar campos en memoria para GD-F-018 (Caja)
     const updateBoxFieldLocal = (key, field, value) => {
         setBoxLabels(prev => prev.map(b => (b.key === key ? { ...b, [field]: value } : b)));
     };
@@ -298,28 +314,60 @@ function RotulosArchivo({ mode = 'gdf017' }) {
         }
     };
 
-    // Aplicar Clasificación Masiva elegida por el usuario
+    // Construir payload híbrido (expedientes reales + sub-carpetas virtuales por Nota Adicional)
+    const buildBatchPayloadFromRows = (rows) => {
+        const expIds = [];
+        const virtualMap = new Map();
+        for (const r of rows) {
+            if (r.virtual_key) {
+                if (!virtualMap.has(r.virtual_key)) {
+                    const siblingsCount = folderLabels.filter(f => f.virtual_key === r.virtual_key).length || 1;
+                    virtualMap.set(r.virtual_key, {
+                        virtual_key: r.virtual_key,
+                        expediente_id: r.expediente_id,
+                        author_user_id: r.author_user_id,
+                        note_key: r.note_key,
+                        note_label: r.note_label,
+                        folders_count: siblingsCount
+                    });
+                }
+            } else if (r.expediente_id) {
+                expIds.push(r.expediente_id);
+            }
+        }
+        return {
+            expediente_ids: [...new Set(expIds)],
+            virtual_items: Array.from(virtualMap.values())
+        };
+    };
+
     const handleApplyBatchClassification = async () => {
         const selectedRows = visibleItems.filter(it => selectedKeys.has(it.key));
-        const expIds = [...new Set(selectedRows.map(r => r.expediente_id).filter(Boolean))];
-        if (expIds.length === 0) {
+        const { expediente_ids, virtual_items } = buildBatchPayloadFromRows(selectedRows);
+        const totalUnits = expediente_ids.length + virtual_items.length;
+        if (totalUnits === 0) {
             setStatusMsg({ type: 'error', text: 'Seleccione al menos una carpeta en la tabla.' });
             return;
         }
         setSavingKey('BATCH_CLASS');
         try {
             await axios.post('/api/rotulos/batch-update', {
-                expediente_ids: expIds,
+                expediente_ids,
+                virtual_items,
                 info_classification: batchClass
             }, { headers: getAuthHeaders() });
-            setFolderLabels(prev => prev.map(f => (
-                expIds.includes(f.expediente_id) ? { ...f, info_classification: batchClass } : f
-            )));
+
+            const vSet = new Set(virtual_items.map(v => v.virtual_key));
+            setFolderLabels(prev => prev.map(f => {
+                if (f.virtual_key && vSet.has(f.virtual_key)) return { ...f, info_classification: batchClass };
+                if (!f.virtual_key && expediente_ids.includes(f.expediente_id)) return { ...f, info_classification: batchClass };
+                return f;
+            }));
             setStatusMsg({
                 type: 'success',
                 text: batchClass
-                    ? `Clasificación "${batchClass}" aplicada a ${expIds.length} expediente(s).`
-                    : `Clasificación limpiada en ${expIds.length} expediente(s).`
+                    ? `Clasificación "${batchClass}" aplicada a ${totalUnits} carpeta(s)/expediente(s).`
+                    : `Clasificación limpiada en ${totalUnits} carpeta(s)/expediente(s).`
             });
         } catch (err) {
             setStatusMsg({ type: 'error', text: 'Error al aplicar clasificación masiva.' });
@@ -328,18 +376,18 @@ function RotulosArchivo({ mode = 'gdf017' }) {
         }
     };
 
-    // Auto-Empaque en Cajas
     const handleRunAutoPack = async () => {
         const sourceList = is017 ? visibleItems.filter(it => selectedKeys.has(it.key)) : folderLabels;
-        const expIds = [...new Set(sourceList.map(r => r.expediente_id).filter(Boolean))];
-        if (expIds.length === 0) {
-            setStatusMsg({ type: 'error', text: 'Seleccione expedientes/carpetas para organizar en cajas.' });
+        const { expediente_ids, virtual_items } = buildBatchPayloadFromRows(sourceList);
+        if (expediente_ids.length === 0 && virtual_items.length === 0) {
+            setStatusMsg({ type: 'error', text: 'Seleccione carpetas para organizar en cajas.' });
             return;
         }
         setSavingKey('AUTO_PACK');
         try {
             const res = await axios.post('/api/rotulos/batch-update', {
-                expediente_ids: expIds,
+                expediente_ids,
+                virtual_items,
                 auto_box: true,
                 start_box: packStartBox,
                 folders_per_box: packFoldersPerBox,
@@ -357,7 +405,6 @@ function RotulosArchivo({ mode = 'gdf017' }) {
         }
     };
 
-    // Exportar PDF (4, 2 o 1 por hoja) o Excel Oficial (.xlsx)
     const handleExport = async (outputFormat = 'pdf', customItems = null) => {
         const itemsToExport = customItems || visibleItems.filter(it => selectedKeys.has(it.key));
         if (itemsToExport.length === 0) {
@@ -416,6 +463,11 @@ function RotulosArchivo({ mode = 'gdf017' }) {
         [visibleItems, selectedKeys]
     );
 
+    const hasVirtualNoteLabels = useMemo(
+        () => folderLabels.some(f => f.is_virtual_note),
+        [folderLabels]
+    );
+
     return (
         <div className="space-y-5">
             {/* BARRA SUPERIOR DE FILTROS Y EXPORTACIÓN */}
@@ -430,12 +482,11 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                         </h2>
                         <p className="text-xs text-slate-500 mt-0.5 mb-0">
                             {is017
-                                ? 'Base estándar de 200 folios por carpeta (flexible si hay folios adicionales), clasificación elegida por el usuario e impresión hasta 4 rótulos por hoja para recortar.'
+                                ? 'Separa automáticamente por Usuaria y Nota Adicional en Bienestar al Aprendiz, tope base de 200 folios flexible e impresión hasta 4 rótulos por hoja para recortar.'
                                 : 'Consolidado automático por Caja física con carpetas contenidas, fechas extremas, número de transferencia, depósito y estante.'}
                         </p>
                     </div>
 
-                    {/* Botones Principales de Exportación (PDF para recortar y Excel .xlsx) */}
                     <div className="flex flex-wrap items-center gap-2">
                         <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5">
                             <Scissors size={14} className="text-[#003893]" />
@@ -443,7 +494,6 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                                 value={perPage}
                                 onChange={(e) => setPerPage(Number(e.target.value))}
                                 className="text-xs font-extrabold text-[#0C2146] bg-transparent outline-none cursor-pointer"
-                                title="Cantidad de rótulos por hoja Tamaño Carta para recortar"
                             >
                                 <option value={4}>4 por hoja Carta (2×2 para recortar)</option>
                                 <option value={2}>2 por hoja Carta (con guía de corte)</option>
@@ -473,19 +523,19 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                     </div>
                 </div>
 
-                {/* Filtros de Usuario, Serie/Subserie, Caja, Tope de Folios y Búsqueda */}
+                {/* Filtros de Usuaria, Serie/Subserie, Nota Adicional, Caja, Tope de Folios y Búsqueda */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end pt-1">
                     {canPickUser && (
                         <div className="lg:col-span-3">
                             <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 flex items-center gap-1">
-                                <Users size={11} /> Usuario Responsable
+                                <Users size={11} /> Usuaria Responsable
                             </label>
                             <select
                                 value={selectedUserId}
                                 onChange={e => setSelectedUserId(e.target.value)}
                                 className="w-full border border-slate-300 bg-white rounded-lg p-2 text-xs font-semibold outline-none focus:border-[#003893]"
                             >
-                                <option value="all">Todos los usuarios</option>
+                                <option value="all">Todas las usuarias (Separado por persona)</option>
                                 {usersList.map(u => (
                                     <option key={u.id} value={String(u.id)}>
                                         {u.full_name} {u.docs_count !== undefined ? `(${u.docs_count})` : ''}
@@ -512,6 +562,22 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                     </div>
 
                     <div className="lg:col-span-2">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 flex items-center gap-1">
+                            <StickyNote size={11} /> Agrupación Nota
+                        </label>
+                        <select
+                            value={noteSplitMode}
+                            onChange={e => setNoteSplitMode(e.target.value)}
+                            className="w-full border border-slate-300 bg-white rounded-lg p-2 text-xs font-semibold outline-none focus:border-[#003893]"
+                        >
+                            <option value="auto">Bienestar por Línea</option>
+                            <option value="exacta">Por Nota Exacta</option>
+                            <option value="programa">Todas por Línea</option>
+                            <option value="none">Sin separar Nota</option>
+                        </select>
+                    </div>
+
+                    <div className="lg:col-span-2">
                         <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                             Caja Física
                         </label>
@@ -528,35 +594,9 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                         </select>
                     </div>
 
-                    {is017 && (
-                        <div className="lg:col-span-2">
-                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1" title="Base estándar 200 folios; puede aumentarlo si una carpeta tiene folios adicionales">
-                                Tope Folios / Carpeta
-                            </label>
-                            <div className="flex gap-1">
-                                <input
-                                    type="number"
-                                    min="50"
-                                    max="1000"
-                                    value={maxFoliosRule}
-                                    onChange={e => setMaxFoliosRule(e.target.value)}
-                                    className="w-full border border-slate-300 bg-white rounded-lg p-2 text-xs font-bold text-center outline-none focus:border-[#003893]"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={fetchDataset}
-                                    className="px-2.5 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg text-xs font-bold text-[#003893] cursor-pointer"
-                                    title="Recalcular carpetas con este tope"
-                                >
-                                    Aplicar
-                                </button>
-                            </div>
-                        </div>
-                    )}
-
-                    <div className={is017 ? (canPickUser ? 'lg:col-span-2' : 'lg:col-span-4') : (canPickUser ? 'lg:col-span-4' : 'lg:col-span-6')}>
+                    <div className={canPickUser ? 'lg:col-span-2' : 'lg:col-span-4'}>
                         <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                            Buscar Expediente o Caja
+                            Buscar Nota / Usuaria / Código
                         </label>
                         <div className="relative">
                             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -564,19 +604,19 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                                 type="text"
                                 value={searchTerm}
                                 onChange={e => setSearchTerm(e.target.value)}
-                                placeholder="Código, ficha, contrato, caja..."
+                                placeholder="Póliza, Salud Oral, ficha..."
                                 className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 bg-white rounded-lg outline-none focus:border-[#003893]"
                             />
                         </div>
                     </div>
                 </div>
 
-                {/* Acciones Masivas: Clasificación de Información (elegida por el usuario) y Auto-Empaque en Cajas */}
+                {/* Acciones Masivas, Tope de Folios y Auto-Empaque */}
                 <div className="pt-2 border-t border-slate-200 flex flex-wrap justify-between items-center gap-3">
                     {is017 ? (
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
                             <span className="text-xs font-bold text-slate-700">
-                                Clasificación para seleccionados ({selectedCount}):
+                                Clasificación ({selectedCount}):
                             </span>
                             <select
                                 value={batchClass}
@@ -596,6 +636,37 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                             >
                                 {savingKey === 'BATCH_CLASS' ? 'Aplicando...' : 'Marcar Seleccionados'}
                             </button>
+
+                            <div className="inline-flex items-center gap-1 ml-1 bg-white border border-slate-200 rounded-lg px-2 py-1">
+                                <span className="text-[11px] font-bold text-slate-600">Tope folios:</span>
+                                <input
+                                    type="number"
+                                    min="50"
+                                    max="1000"
+                                    value={maxFoliosRule}
+                                    onChange={e => setMaxFoliosRule(e.target.value)}
+                                    className="w-14 text-xs font-bold text-center outline-none"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={fetchDataset}
+                                    className="text-[11px] font-extrabold text-[#003893] hover:underline cursor-pointer"
+                                >
+                                    Aplicar
+                                </button>
+                            </div>
+
+                            {hasVirtualNoteLabels && (
+                                <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#003893] cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={includeAuthorLabel}
+                                        onChange={e => setIncludeAuthorLabel(e.target.checked)}
+                                        className="accent-[#003893]"
+                                    />
+                                    Incluir nombre usuaria en rótulo
+                                </label>
+                            )}
                         </div>
                     ) : (
                         <div className="text-xs text-slate-600 font-semibold">
@@ -623,7 +694,6 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                     </div>
                 </div>
 
-                {/* Panel Desplegable de Auto-Empaque en Cajas */}
                 {showAutoPack && (
                     <div className="bg-blue-50/80 border border-blue-200 rounded-xl p-3.5 flex flex-wrap items-end gap-3">
                         <div>
@@ -671,7 +741,6 @@ function RotulosArchivo({ mode = 'gdf017' }) {
 
             {/* GRILLA PRINCIPAL: TABLA INTERACTIVA + VISTA PREVIA OFICIAL SENA */}
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-                {/* COLUMNA IZQUIERDA: TABLA EDITABLE DE RÓTULOS */}
                 <div className="xl:col-span-7 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
                     <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
                         <span className="text-xs font-extrabold text-[#0C2146] uppercase">
@@ -685,7 +754,7 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                     {loading ? (
                         <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500 text-xs font-semibold">
                             <div className="w-7 h-7 rounded-full border-2 border-slate-200 border-t-[#003893] animate-spin" />
-                            <span>Calculando rótulos y folios desde la base de datos...</span>
+                            <span>Calculando rótulos separados por Usuaria y Nota Adicional...</span>
                         </div>
                     ) : visibleItems.length === 0 ? (
                         <div className="py-14 px-6 text-center text-slate-500">
@@ -693,13 +762,8 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                             <p className="font-bold text-sm text-slate-700 m-0">
                                 {is017
                                     ? 'No hay carpetas disponibles con los filtros actuales.'
-                                    : 'Aún no hay cajas asignadas a los expedientes filtrados.'}
+                                    : 'Aún no hay cajas asignadas a las carpetas filtradas.'}
                             </p>
-                            {!is017 && (
-                                <p className="text-xs text-slate-500 mt-1 mb-0">
-                                    Asigne el número de Caja en "Rótulos de Carpeta (GD-F-017)" o use el botón "Asistente Auto-Empaque en Cajas" arriba.
-                                </p>
-                            )}
                         </div>
                     ) : is017 ? (
                         <div className="overflow-x-auto max-h-[600px]">
@@ -714,11 +778,11 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                                                 className="accent-[#003893]"
                                             />
                                         </th>
-                                        <th className="p-2.5 border-b">Expediente / Serie</th>
+                                        <th className="p-2.5 border-b">Carpeta / Nota Adicional / Serie</th>
                                         <th className="p-2.5 border-b text-center w-28">Carpeta No / DE</th>
                                         <th className="p-2.5 border-b text-center w-32">Folios (Del - Al)</th>
                                         <th className="p-2.5 border-b text-center w-28">Caja / Pos.</th>
-                                        <th className="p-2.5 border-b w-36">Clasificación (Usuario)</th>
+                                        <th className="p-2.5 border-b w-36">Clasificación (Usuaria)</th>
                                         <th className="p-2.5 border-b text-center w-24">Acciones</th>
                                     </tr>
                                 </thead>
@@ -742,12 +806,24 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                                                         className="accent-[#003893]"
                                                     />
                                                 </td>
-                                                <td className="p-2 max-w-[230px]">
+                                                <td className="p-2 max-w-[240px]">
                                                     <div className="font-bold text-[#0C2146] truncate" title={row.identificacion_expediente}>
                                                         {row.identificacion_expediente || row.expediente_code}
                                                     </div>
+                                                    {row.is_virtual_note && (
+                                                        <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                                            <span className="px-1.5 py-0.2 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold truncate max-w-[180px]">
+                                                                {row.note_label}
+                                                            </span>
+                                                            {row.author_name && (
+                                                                <span className="text-[10px] text-slate-600 font-semibold truncate max-w-[160px]">
+                                                                    · {row.author_name}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    )}
                                                     <div className="text-[10px] text-slate-500 truncate">
-                                                        {row.subseries_code || row.series_code} · {row.subseries_name || row.series_name}
+                                                        {row.subseries_code || row.series_code} · {row.doc_count} docs
                                                     </div>
                                                 </td>
                                                 <td className="p-1.5 text-center" onClick={e => e.stopPropagation()}>
@@ -771,7 +847,7 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                                                     {hasMultiFolders && Number(row.carpeta_no) === 1 && (
                                                         <button
                                                             type="button"
-                                                            onClick={() => unifyExpedienteInSingleFolder(row.expediente_id)}
+                                                            onClick={() => unifyExpedienteInSingleFolder(row)}
                                                             className="mt-1 block mx-auto text-[10px] text-[#003893] hover:underline font-bold cursor-pointer"
                                                             title="Si tiene unos folios de más de 200 y caben en 1 sola carpeta física, unifíquelos aquí"
                                                         >
@@ -921,7 +997,7 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                                                         {b.subseries_name || b.series_name}
                                                     </div>
                                                     <div className="text-[10px] text-slate-500 truncate">
-                                                        {b.subseries_code || b.series_code} · {b.expedientes_en_caja} exp.
+                                                        {b.subseries_code || b.series_code} · {b.expedientes_en_caja} unid.
                                                     </div>
                                                 </td>
                                                 <td className="p-1.5 text-center font-bold text-[#003893]" onClick={e => e.stopPropagation()}>
@@ -1041,7 +1117,6 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                             Seleccione una fila para previsualizar el rótulo oficial SENA.
                         </div>
                     ) : is017 ? (
-                        /* VISTA PREVIA EXACTA GD-F-017 V04 */
                         <div className="inv-hoja bg-white p-3 rounded shadow border border-slate-300 text-black font-sans">
                             <table className="w-full border-collapse text-[10px] text-black" style={{ border: '1.5px solid #000' }}>
                                 <tbody>
@@ -1151,7 +1226,6 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                                                             saveFolderLabel(previewItem, { info_classification: nextVal });
                                                         }}
                                                         className="border border-black p-1 font-bold text-center text-[8.5px] cursor-pointer hover:bg-yellow-50"
-                                                        title="Clic para marcar o desmarcar esta clasificación"
                                                     >
                                                         {labelTxt}
                                                     </td>
@@ -1162,7 +1236,6 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                                                             saveFolderLabel(previewItem, { info_classification: nextVal });
                                                         }}
                                                         className="border border-black p-1 text-center font-extrabold cursor-pointer hover:bg-yellow-50 w-7"
-                                                        title="Clic para marcar X"
                                                     >
                                                         {active ? 'X' : ''}
                                                     </td>
@@ -1180,7 +1253,6 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                             </div>
                         </div>
                     ) : (
-                        /* VISTA PREVIA EXACTA GD-F-018 V03 */
                         <div className="inv-hoja bg-white p-3 rounded shadow border border-slate-300 text-black font-sans">
                             <table className="w-full border-collapse text-[10px] text-black" style={{ border: '1.5px solid #000' }}>
                                 <tbody>
