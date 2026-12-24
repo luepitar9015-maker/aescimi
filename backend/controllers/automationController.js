@@ -9,6 +9,11 @@ const EventEmitter = require('events');
 const db = require('../database');
 const { pool } = require('../database_pg');
 const { recordAesDocConfirmation, sendAesBatchSummaryEmail } = require('../routes/aes_confirmations');
+const {
+    CONTRATOS_BIENES_SERVICIOS_AES_MAP,
+    isBienesYServiciosContractContext,
+    lookupBienesYServiciosAesTypology,
+} = require('../data/aes_bienes_servicios_map');
 
 const automationEmitter = new EventEmitter();
 automationEmitter.setMaxListeners(20);
@@ -240,8 +245,13 @@ function stripTypologyDecorators(rawName) {
         .trim();
 }
 
-function findCatalogOnBaseTypology(rawName) {
+function findCatalogOnBaseTypology(rawName, context = null) {
     if (!rawName) return null;
+    if (isBienesYServiciosContractContext(context)) {
+        // Para Contratos de Bienes y Servicios (22.01-22.09, 22.11-22.13) usar exclusivamente
+        // el catálogo exacto AES/OnBase del Excel sin caer al catálogo de 22.10 Servicios Personales.
+        return lookupBienesYServiciosAesTypology(rawName);
+    }
     const norm = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
     const stripped = stripTypologyDecorators(rawName);
     const candidates = [norm(stripped), norm(rawName)].filter(Boolean);
@@ -264,9 +274,9 @@ function findCatalogOnBaseTypology(rawName) {
     return null;
 }
 
-function resolveOnBaseTypologyName(rawName) {
+function resolveOnBaseTypologyName(rawName, context = null) {
     if (!rawName) return '';
-    return findCatalogOnBaseTypology(rawName) || stripTypologyDecorators(rawName);
+    return findCatalogOnBaseTypology(rawName, context) || stripTypologyDecorators(rawName);
 }
 
 /**
@@ -2422,7 +2432,7 @@ async function paso4_llenarCampos(formPage, formFrame, docInfo, logs) {
             let savedAlias = null;
 
             if (fieldName.toLowerCase().includes('tipo documental')) {
-                const catalogAlias = findCatalogOnBaseTypology(docInfo?.typology_name || valueToType) || findCatalogOnBaseTypology(valueToType);
+                const catalogAlias = findCatalogOnBaseTypology(docInfo?.typology_name || valueToType, docInfo) || findCatalogOnBaseTypology(valueToType, docInfo);
                 savedAlias = catalogAlias || docInfo?.onbase_name || null;
                 if (!savedAlias) {
                     try {
@@ -2430,12 +2440,12 @@ async function paso4_llenarCampos(formPage, formFrame, docInfo, logs) {
                             `SELECT onbase_name FROM trd_typologies 
                              WHERE (id = $1 OR LOWER(TRIM(typology_name)) = LOWER(TRIM($2)) OR LOWER(TRIM(onbase_name)) = LOWER(TRIM($2))) 
                                AND onbase_name IS NOT NULL AND TRIM(onbase_name) != '' 
-                             ORDER BY CASE WHEN series_id = $3 OR subseries_id = $4 THEN 0 ELSE 1 END, id ASC
+                             ORDER BY CASE WHEN subseries_id = $4 THEN 0 WHEN series_id = $3 THEN 1 ELSE 2 END, id ASC
                              LIMIT 1`,
                             [docInfo?.trd_typology_id || docInfo?.typology_id || 0, valueToType.trim(), docInfo?.trd_series_id || 0, docInfo?.trd_subseries_id || 0]
                         );
                         if (aliasRes && aliasRes.rows && aliasRes.rows[0]?.onbase_name) {
-                            savedAlias = aliasRes.rows[0].onbase_name.trim();
+                            savedAlias = String(aliasRes.rows[0].onbase_name).trim();
                         }
                     } catch (dbErr) { }
                 }
@@ -2669,8 +2679,11 @@ async function paso4_llenarCampos(formPage, formFrame, docInfo, logs) {
                     try {
                         const recognized = pickedResult.text.trim().toUpperCase();
                         await pool.query(
-                            'UPDATE trd_typologies SET onbase_name = $1 WHERE (typology_name ILIKE $2 OR id = $3) AND (onbase_name IS NULL OR onbase_name = \'\')',
-                            [recognized, `%${valueToType.trim()}%`, docInfo?.typology_id || 0]
+                            `UPDATE trd_typologies SET onbase_name = $1
+                             WHERE (LOWER(TRIM(typology_name)) = LOWER(TRIM($2)) OR id = $3)
+                               AND ($4 = 0 OR subseries_id = $4 OR (subseries_id IS NULL AND series_id = $5))
+                               AND (onbase_name IS NULL OR onbase_name = '')`,
+                            [recognized, valueToType.trim(), docInfo?.trd_typology_id || docInfo?.typology_id || 0, Number(docInfo?.trd_subseries_id || 0), Number(docInfo?.trd_series_id || 0)]
                         );
                     } catch (_) { }
                 }
@@ -4141,7 +4154,7 @@ async function ejecutarConsultaPersonalizadaSGDEAExpediente(page, browser, exped
     }
 
     const liveDocs = (expectedDocs || []).map((d, idx) => {
-        const catalogAlias = findCatalogOnBaseTypology(d.typology_name) || d.onbase_name || stripTypologyDecorators(d.typology_name || '');
+        const catalogAlias = findCatalogOnBaseTypology(d.typology_name, { ...d, subserie: d.subserie || d.subseries_code || cleanExpCode }) || d.onbase_name || stripTypologyDecorators(d.typology_name || '');
         return {
             id: d.id,
             index: idx + 1,
@@ -4742,7 +4755,7 @@ async function ejecutarConsultaPersonalizadaSGDEAExpediente(page, browser, exped
         for (let i = 0; i < expectedDocs.length; i++) {
             if (docMatchMap.has(i)) continue;
             const doc = expectedDocs[i];
-            const catalogAlias = findCatalogOnBaseTypology(doc.typology_name) || doc.onbase_name || '';
+            const catalogAlias = findCatalogOnBaseTypology(doc.typology_name, { ...doc, subserie: doc.subserie || doc.subseries_code || cleanExpCode }) || doc.onbase_name || '';
             const cleanTyp = stripTypologyDecorators(doc.typology_name || '');
             const aliasNorm = normalizeStr(catalogAlias);
             const typNorm = normalizeStr(cleanTyp);
@@ -5483,7 +5496,7 @@ async function runStandaloneVerifierBot({ expedienteCodes = [], url = null, targ
             }
         }
         const resolveDocOnBaseName = (docRow) => {
-            const fromHardcoded = findCatalogOnBaseTypology(docRow.typology_name);
+            const fromHardcoded = findCatalogOnBaseTypology(docRow.typology_name, docRow);
             if (fromHardcoded) return fromHardcoded;
             const byId = docRow.trd_typology_id ? typRowsById.get(Number(docRow.trd_typology_id)) : null;
             if (byId?.onbase_name) return String(byId.onbase_name).trim();
@@ -7153,7 +7166,7 @@ exports.executeAutomation = async (req, res) => {
                     const combinedMeta = { ...meta, ...docMeta };
 
                     const joinedName = resolveDocumentDisplayName(r, combinedMeta);
-                    const catalogTyp = findCatalogOnBaseTypology(r.typology_name);
+                    const catalogTyp = findCatalogOnBaseTypology(r.typology_name, r);
                     const aesTypology = catalogTyp || r.typology_onbase_name || null;
 
                     return {
@@ -8211,4 +8224,4 @@ exports.syncManualVerifyInVerifierMemory = ({ action = 'ok', documentIds = [], e
     }
 };
 
-exports._internals = { findCatalogOnBaseTypology, resolveDocumentDisplayName };
+exports._internals = { findCatalogOnBaseTypology, resolveDocumentDisplayName, CONTRATOS_BIENES_SERVICIOS_AES_MAP, isBienesYServiciosContractContext };
