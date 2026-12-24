@@ -1,0 +1,64 @@
+{
+ "file": "00.1060_Grupo de Formación Integral.pdf",
+ "meta": {
+  "labels": {
+   "FONDO": "SERVICIO NACIONAL DE APRENDIZAJE - SENA",
+   "SUBFONDO": "DIRECCIÓN REGIONAL",
+   "SECCIÓN": "DIRECCIÓN REGIONAL",
+   "SUBSECCIÓN": "Grupo de Formación Profesional Integral, Empleo y Sistema Nacional de Formación para el Trabajo"
+  },
+  "codes": [
+   "00.1010",
+   "00.1060"
+  ]
+ },
+ "series": [
+  {
+   "code": "27",
+   "name": "DERECHOS DE PETICIÓN",
+   "subseries": [],
+   "typologies": [
+    "Derecho de petición",
+    "Respuesta a derecho de petición"
+   ]
+  },
+  {
+   "code": "42",
+   "name": "INFORMES",
+   "subseries": [
+    {
+     "code": "42.29",
+     "name": "Informes de Gestión",
+     "typologies": [
+      "Informe de gestión",
+      "Comunicación de remisión informe"
+     ]
+    },
+    {
+     "code": "42.32",
+     "name": "Informes de Gestión Curricular del Catálogo de Programas Formación Profesional Integral -PFI",
+     "typologies": [
+      "Informe de gestión curricular del catálogo de programas formación profesional integral -PFI"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "85",
+   "name": "PROGRAMAS",
+   "subseries": [
+    {
+     "code": "85.32",
+     "name": "Programas Regional de Atención a Egresados",
+     "typologies": [
+      "Programa de egresados",
+      "Acta regional aprobación del programa de egresados",
+      "Informe de gestión programa de egresados"
+     ]
+    }
+   ],
+   "typologies": []
+  }
+ ]
+}

@@ -1,5 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { pool } = require('../database_pg');
+const { isContractExpired, formatYmd } = require('../utils/userLifecycle');
+const { logActivity } = require('./auditMiddleware');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'Aut0m4t1z4d0r2026%*SecretKeySuperSeguraSena2026!#';
 
@@ -34,30 +36,59 @@ const requireAuth = async (req, res, next) => {
         const decoded = jwt.verify(token, JWT_SECRET);
         req.user = decoded;
 
-        // Validar en vivo que las cuentas no-superadmin no hayan sido suspendidas
+        // Validar en vivo que las cuentas no-superadmin no hayan sido suspendidas ni tengan contrato vencido
         if (decoded && decoded.id && decoded.role !== 'superadmin') {
             const uid = Number(decoded.id);
             const now = Date.now();
             const cached = userActiveCache.get(uid);
             let isActive = true;
+            let rejectMsg = 'Su cuenta ha sido suspendida. Contacte al administrador.';
 
             if (cached && (now - cached.ts) < USER_ACTIVE_TTL_MS) {
                 isActive = cached.active;
+                if (cached.reason) rejectMsg = cached.reason;
             } else {
-                const dbRes = await pool.query('SELECT is_active FROM users WHERE id = $1 LIMIT 1', [uid]);
+                const dbRes = await pool.query(
+                    'SELECT is_active, user_type, contract_end_date, full_name, role, suspended_reason FROM users WHERE id = $1 LIMIT 1',
+                    [uid]
+                );
                 if (!dbRes.rows.length) {
                     isActive = false;
                 } else {
-                    const val = dbRes.rows[0].is_active;
-                    isActive = !(val === 0 || val === false || val === '0');
+                    const row = dbRes.rows[0];
+                    const val = row.is_active;
+                    const activeFlag = !(val === 0 || val === false || val === '0');
+                    const endYmd = formatYmd(row.contract_end_date);
+
+                    if (activeFlag && isContractExpired(row)) {
+                        isActive = false;
+                        rejectMsg = `Su contrato finalizó el ${endYmd} y su cuenta fue suspendida automáticamente. Contacte al administrador.`;
+                        await pool.query(
+                            `UPDATE users
+                             SET is_active = 0,
+                                 suspended_at = COALESCE(suspended_at, CURRENT_TIMESTAMP),
+                                 suspended_reason = 'TERMINACION_CONTRATO',
+                                 suspended_by = NULL
+                             WHERE id = $1`,
+                            [uid]
+                        ).catch(() => {});
+                        try {
+                            logActivity(uid, row.full_name, row.role || 'user', 'SUSPENSION_AUTOMATICA_CONTRATO', `Sesión revocada automáticamente por terminación de contrato (${endYmd})`, req.ip);
+                        } catch (_) {}
+                    } else if (!activeFlag) {
+                        isActive = false;
+                        if (row.suspended_reason === 'TERMINACION_CONTRATO' && endYmd) {
+                            rejectMsg = `Su contrato finalizó el ${endYmd} y su cuenta fue suspendida automáticamente. Contacte al administrador.`;
+                        }
+                    }
                 }
-                userActiveCache.set(uid, { active: isActive, ts: now });
+                userActiveCache.set(uid, { active: isActive, reason: rejectMsg, ts: now });
                 if (userActiveCache.size > 1000) userActiveCache.clear();
             }
 
             if (!isActive) {
-                console.log(`[AUTH MIDDLEWARE] REJECTED - Suspended user #${uid}`);
-                return res.status(401).json({ error: 'Su cuenta ha sido suspendida. Contacte al administrador.' });
+                console.log(`[AUTH MIDDLEWARE] REJECTED - Suspended/Expired user #${uid}`);
+                return res.status(401).json({ error: rejectMsg });
             }
         }
 

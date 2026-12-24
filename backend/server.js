@@ -79,7 +79,10 @@ const path = require('path');
 const jwt = require('jsonwebtoken');
 const db = require('./database');
 const pool = db.pool; // pool de Postgres directo
-const { requireAuth } = require('./middleware/authMiddleware');
+const { requireAuth, invalidateUserActiveCache } = require('./middleware/authMiddleware');
+const { ensureUsersLifecycleSchema, enforceExpiredContractors } = require('./utils/userLifecycle');
+const { ensureCustodySchema } = require('./controllers/sharepointCustodyController');
+const { logActivity } = require('./middleware/auditMiddleware');
 
 const SECRET_KEY = process.env.JWT_SECRET || 'Aut0m4t1z4d0r2026%*SecretKeySuperSeguraSena2026!#';
 
@@ -191,6 +194,9 @@ const ensureSchema = async () => {
         await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_supervisor INTEGER DEFAULT 0');
         await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS contract_number TEXT');
         await pool.query('CREATE INDEX IF NOT EXISTS idx_users_supervisor_id ON users (supervisor_id)').catch(() => {});
+        await ensureUsersLifecycleSchema(pool);
+        await ensureCustodySchema(pool);
+        await enforceExpiredContractors(pool, invalidateUserActiveCache, logActivity).catch(() => {});
         await pool.query('ALTER TABLE trd_typologies ADD COLUMN IF NOT EXISTS stage TEXT');
         await pool.query('ALTER TABLE user_trd_permissions ADD COLUMN IF NOT EXISTS allowed_stages TEXT');
         // Columnas para edición persistente de Folios en Hoja de Control (GD-F-003) y Rótulos Físicos (GD-F-017 / GD-F-018)
@@ -404,6 +410,7 @@ app.use('/api/deserciones', require('./routes/deserciones')); // Módulo de Dese
 app.use('/api/aes-confirmations', require('./routes/aes_confirmations')); // Registro Horario de Confirmación Cargue AES
 app.use('/api/historias-academicas', require('./routes/historias_academicas')); // Sincronización Correo y Validación Historias Académicas (68.9224.4-37)
 app.use('/api/sharepoint-import', require('./routes/sharepoint_import')); // Absorción directa desde enlaces SharePoint / OneDrive
+app.use('/api/sharepoint-custody', require('./routes/sharepoint_custody')); // Custodia y copia multi-SharePoint (CIMI + Regional + BD)
 app.use('/api/rotulos', requireAuth, require('./routes/rotulos')); // Rótulos Oficiales SENA Carpeta (GD-F-017 v04) y Caja (GD-F-018 v03)
 
 // ── RUTA TEMPORAL: Reproductor de video para análisis (SOLO USO LOCAL) ──
@@ -782,6 +789,11 @@ function startServer(targetPort, retries = 15) {
         console.log(`[SERVER] 🔀 Proxy inverso OpenResty/Nginx listo.`);
     });
 }
+
+// Barrido horario de contratistas con contrato vencido (además de validación en login y cada petición autenticada)
+setInterval(() => {
+    enforceExpiredContractors(pool, invalidateUserActiveCache, logActivity).catch(() => {});
+}, 60 * 60 * 1000);
 
 startServer(port);
 

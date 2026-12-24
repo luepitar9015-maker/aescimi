@@ -69,8 +69,12 @@ const formatFileSize = (bytes) => {
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 };
 
+const compareNodeCode = (a, b) =>
+    String(a?.code || '').localeCompare(String(b?.code || ''), undefined, { numeric: true });
+
 const buildTree = (flatData) => {
     const tree = {};
+    const subsectionIndex = {};
     if (!Array.isArray(flatData)) return {};
 
     try {
@@ -108,7 +112,7 @@ const buildTree = (flatData) => {
 
             if (item.subsection_code) {
                 const subKey = item.subsection_code;
-                tree[regKey].children[cenKey].children[secKey].children[subKey] = {
+                const subNode = {
                     type: 'subsection',
                     code: item.subsection_code,
                     name: item.subsection_name,
@@ -117,9 +121,103 @@ const buildTree = (flatData) => {
                     storage_path: item.storage_path,
                     children: {}
                 };
+                tree[regKey].children[cenKey].children[secKey].children[subKey] = subNode;
+                if (!subsectionIndex[regKey]) subsectionIndex[regKey] = {};
+                if (!subsectionIndex[regKey][cenKey]) subsectionIndex[regKey][cenKey] = {};
+                subsectionIndex[regKey][cenKey][subKey] = subNode;
             } else {
                 tree[regKey].children[cenKey].children[secKey].id = item.id;
                 tree[regKey].children[cenKey].children[secKey].storage_path = item.storage_path;
+            }
+        });
+
+        const normalizeOrgLabel = (str) =>
+            String(str || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toUpperCase()
+                .trim();
+
+        const isRegionalSubGroupCode = (code) => /^10(?!10$)\d{2}(\.\d+)?$/.test(String(code || '').trim());
+
+        const mergeIntoParent = (parentMap, key, incomingNode) => {
+            if (!parentMap[key]) {
+                parentMap[key] = {
+                    ...incomingNode,
+                    type: 'subsection',
+                    children: { ...(incomingNode.children || {}) }
+                };
+            } else {
+                const target = parentMap[key];
+                if (!target.id && incomingNode.id) target.id = incomingNode.id;
+                if (!target.storage_path && incomingNode.storage_path) target.storage_path = incomingNode.storage_path;
+                if ((!target.name || target.name === 'Desconocido') && incomingNode.name) target.name = incomingNode.name;
+                Object.entries(incomingNode.children || {}).forEach(([cKey, cNode]) => {
+                    mergeIntoParent(target.children, cKey, cNode);
+                });
+            }
+        };
+
+        // Paso 1: Reubicar subsecciones anidadas dentro del mismo centro (ej. 1010 -> 1020 -> 1023)
+        Object.entries(tree).forEach(([regKey, regional]) => {
+            Object.entries(regional.children || {}).forEach(([cenKey, center]) => {
+                const subMap = subsectionIndex[regKey]?.[cenKey];
+                if (!subMap) return;
+                Object.keys(center.children || {}).forEach((secKey) => {
+                    const secNode = center.children[secKey];
+                    if (subMap[secKey] && subMap[secKey] !== secNode) {
+                        if (!subMap[secKey].id && secNode.id) subMap[secKey].id = secNode.id;
+                        if (!subMap[secKey].storage_path && secNode.storage_path) {
+                            subMap[secKey].storage_path = secNode.storage_path;
+                        }
+                        Object.entries(secNode.children || {}).forEach(([cKey, cNode]) => {
+                            mergeIntoParent(subMap[secKey].children, cKey, cNode);
+                        });
+                        delete center.children[secKey];
+                    }
+                });
+            });
+
+            // Paso 2: Garantizar que en Dirección Regional todo grupo regional (ej. 1020 -> 1023, 1040, 1050, 1060, 1080)
+            // cuelgue siempre DEBAJO del Despacho del Director / Despacho Dirección Regional (1010)
+            const centers = regional.children || {};
+            let despachoCenterKey = null;
+            let despachoSectionNode = null;
+
+            Object.entries(centers).forEach(([cenKey, center]) => {
+                Object.values(center.children || {}).forEach((secNode) => {
+                    const secCode = String(secNode.code || '').trim();
+                    const secName = normalizeOrgLabel(secNode.name);
+                    if (
+                        !despachoSectionNode &&
+                        (secCode === '1010' || secName.includes('DESPACHO DEL DIRECTOR') || secName.includes('DESPACHO DIRECCION'))
+                    ) {
+                        despachoCenterKey = cenKey;
+                        despachoSectionNode = secNode;
+                    }
+                });
+            });
+
+            if (despachoSectionNode && despachoCenterKey) {
+                const dirCenter = centers[despachoCenterKey];
+                // 2a. Mover cualquier otra sección hermana dentro de Dirección Regional debajo del Despacho del Director
+                Object.keys(dirCenter.children || {}).forEach((secKey) => {
+                    const secNode = dirCenter.children[secKey];
+                    if (secNode === despachoSectionNode) return;
+                    mergeIntoParent(despachoSectionNode.children, secKey, secNode);
+                    delete dirCenter.children[secKey];
+                });
+
+                // 2b. Si algún grupo regional 10xx (ej. 1020) fue registrado por error como centro aparte, bajarlo debajo del Despacho
+                Object.keys(centers).forEach((cenKey) => {
+                    if (cenKey === despachoCenterKey) return;
+                    if (!isRegionalSubGroupCode(cenKey)) return;
+                    const strayCenter = centers[cenKey];
+                    Object.entries(strayCenter.children || {}).forEach(([secKey, secNode]) => {
+                        mergeIntoParent(despachoSectionNode.children, secKey, secNode);
+                    });
+                    delete centers[cenKey];
+                });
             }
         });
     } catch (e) {
@@ -131,22 +229,46 @@ const buildTree = (flatData) => {
 
 const flattenTree = (treeObj) => {
     const rows = [];
-    const walk = (node) => {
+    const walk = (node, depth = 0) => {
         if (!node) return;
-        rows.push(node);
+        rows.push({ ...node, depth });
         if (node.children) {
-            Object.values(node.children).forEach(walk);
+            Object.values(node.children)
+                .sort(compareNodeCode)
+                .forEach((child) => walk(child, depth + 1));
         }
     };
-    Object.values(treeObj || {}).forEach(walk);
+    Object.values(treeObj || {})
+        .sort(compareNodeCode)
+        .forEach((root) => walk(root, 0));
     return rows;
 };
 
 const LEVEL_META = {
     regional: { label: 'REGIONAL', nodeClass: 'cm-node-regional', pillClass: 'regional' },
-    center: { label: 'CENTRO', nodeClass: 'cm-node-center', pillClass: 'center' },
+    center: { label: 'CENTRO DE FORMACIÓN', nodeClass: 'cm-node-center', pillClass: 'center' },
     section: { label: 'SECCIÓN', nodeClass: 'cm-node-section', pillClass: 'section' },
     subsection: { label: 'SUBSECCIÓN', nodeClass: 'cm-node-subsection', pillClass: 'subsection' }
+};
+
+const isRegionalDirectionNode = (node) => {
+    if (!node || node.type !== 'center') return false;
+    const code = String(node.code || '').trim();
+    const name = String(node.name || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase();
+    return code === '1010' || name.includes('DIRECCION REGIONAL');
+};
+
+const getLevelMeta = (node) => {
+    if (node?.type === 'center') {
+        return {
+            ...LEVEL_META.center,
+            label: isRegionalDirectionNode(node) ? 'DIRECCIÓN REGIONAL' : 'CENTRO DE FORMACIÓN'
+        };
+    }
+    return LEVEL_META[node?.type] || LEVEL_META.subsection;
 };
 
 function CreationModule() {
@@ -268,25 +390,20 @@ function CreationModule() {
     const flatTreeRows = useMemo(() => flattenTree(organogramData), [organogramData]);
 
     const kpis = useMemo(() => {
-        const regionals = new Set();
-        const centers = new Set();
-        const sections = new Set();
-        let subsections = 0;
+        let regionalCount = 0;
+        let centerCount = 0;
+        let sectionCount = 0;
+        let subsectionCount = 0;
 
-        structure.forEach((item) => {
-            if (item.regional_code) regionals.add(item.regional_code);
-            if (item.center_code) centers.add(`${item.regional_code || ''}-${item.center_code}`);
-            if (item.section_code) sections.add(`${item.regional_code || ''}-${item.center_code || ''}-${item.section_code}`);
-            if (item.subsection_code) subsections += 1;
+        flatTreeRows.forEach((node) => {
+            if (node.type === 'regional') regionalCount += 1;
+            else if (node.type === 'center') centerCount += 1;
+            else if (node.type === 'section') sectionCount += 1;
+            else if (node.type === 'subsection') subsectionCount += 1;
         });
 
-        return {
-            regionalCount: regionals.size,
-            centerCount: centers.size,
-            sectionCount: sections.size,
-            subsectionCount: subsections
-        };
-    }, [structure]);
+        return { regionalCount, centerCount, sectionCount, subsectionCount };
+    }, [flatTreeRows]);
 
     const existingRegionals = useMemo(() => {
         const map = new Map();
@@ -729,8 +846,8 @@ function CreationModule() {
     // --- Org Chart Node Renderer ---
     const renderTreeNode = (node) => {
         if (!node) return null;
-        const meta = LEVEL_META[node.type] || LEVEL_META.subsection;
-        const children = node.children ? Object.values(node.children) : [];
+        const meta = getLevelMeta(node);
+        const children = node.children ? Object.values(node.children).sort(compareNodeCode) : [];
         const isClickable = Boolean(node.id && (node.type === 'section' || node.type === 'subsection'));
         const isSelected = Boolean(
             selectedNode && node.id && selectedNode.id === node.id && selectedNode.code === node.code
@@ -939,7 +1056,7 @@ function CreationModule() {
                     <div className="cm-kpi-grid">
                         <div className="cm-kpi-card">
                             <div>
-                                <div className="cm-kpi-label">Regionales / Centros</div>
+                                <div className="cm-kpi-label">Regionales / Dir. Regional y Centros</div>
                                 <div className="cm-kpi-value">
                                     {kpis.regionalCount} · {kpis.centerCount}
                                 </div>
@@ -1003,7 +1120,7 @@ function CreationModule() {
                                         <span className="cm-legend-swatch regional" /> Regional
                                     </span>
                                     <span className="cm-legend-item">
-                                        <span className="cm-legend-swatch center" /> Centros
+                                        <span className="cm-legend-swatch center" /> Dirección Regional / Centros de Formación
                                     </span>
                                     <span className="cm-legend-item">
                                         <span className="cm-legend-swatch section" /> Secciones
@@ -1054,13 +1171,14 @@ function CreationModule() {
                             <div className="cm-card-body">
                                 <div className="cm-list-tree">
                                     {flatTreeRows.map((node) => {
-                                        const meta = LEVEL_META[node.type] || LEVEL_META.subsection;
+                                        const meta = getLevelMeta(node);
                                         const isClickable = Boolean(node.id && (node.type === 'section' || node.type === 'subsection'));
                                         const isSelected = Boolean(selectedNode && node.id && selectedNode.id === node.id);
                                         return (
                                             <div
                                                 key={`list-${node.type}-${node.code}-${node.id || 'grp'}`}
                                                 className={`cm-list-node level-${node.type} ${isClickable ? 'is-clickable' : ''} ${isSelected ? 'is-selected' : ''}`}
+                                                style={node.depth > 3 ? { marginLeft: `${22 * node.depth}px` } : undefined}
                                                 onClick={() => isClickable && handleNodeClick(node)}
                                             >
                                                 <div className="cm-list-meta">
@@ -1314,7 +1432,7 @@ function CreationModule() {
                                 Registrar Nueva Dependencia
                             </h2>
                             <p className="cm-card-subtitle">
-                                Seleccione una Regional y Centro existentes con un clic o registre unos nuevos para agregar secciones y subsecciones.
+                                Seleccione una Regional y Dirección Regional / Centro de Formación existentes con un clic o registre unos nuevos para agregar secciones y subsecciones.
                             </p>
                         </div>
                     </div>
@@ -1374,7 +1492,7 @@ function CreationModule() {
                                 {/* CENTRO */}
                                 <div className="cm-form-section royal">
                                     <h3 className="cm-form-section-title">
-                                        <Building2 size={16} style={{ color: '#003893' }} /> 2. Centro / Grupo Superior
+                                        <Building2 size={16} style={{ color: '#003893' }} /> 2. Dirección Regional / Centro de Formación
                                     </h3>
                                     {existingCenters.length > 0 && (
                                         <div className="cm-quick-chips">
@@ -1399,7 +1517,7 @@ function CreationModule() {
                                     )}
                                     <div className="cm-field-row">
                                         <div className="cm-field">
-                                            <label className="cm-label">Código Centro</label>
+                                            <label className="cm-label">Código Dirección Regional / Centro de Formación</label>
                                             <input
                                                 type="text"
                                                 className="cm-input"
@@ -1410,7 +1528,7 @@ function CreationModule() {
                                             />
                                         </div>
                                         <div className="cm-field">
-                                            <label className="cm-label">Nombre Centro</label>
+                                            <label className="cm-label">Nombre Dirección Regional / Centro de Formación</label>
                                             <input
                                                 type="text"
                                                 className="cm-input"

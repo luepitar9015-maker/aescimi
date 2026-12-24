@@ -1,0 +1,182 @@
+{
+ "file": "00.1050_Agencia Pública de Empleo Regional.pdf",
+ "meta": {
+  "labels": {
+   "FONDO": "SERVICIO NACIONAL DE APRENDIZAJE SENA",
+   "SUBFONDO": "DIRECCIÓN REGIONAL",
+   "SECCIÓN": "DIRECCIÓN REGIONAL",
+   "SUBSECCIÓN": "Oficina Regional de la Agencia Pública de Empleo"
+  },
+  "codes": [
+   "00",
+   "00.1010",
+   "00.1050"
+  ]
+ },
+ "series": [
+  {
+   "code": "27",
+   "name": "DERECHOS DE PETICIÓN",
+   "subseries": [],
+   "typologies": [
+    "Derecho de petición",
+    "Respuesta a derecho de petición"
+   ]
+  },
+  {
+   "code": "42",
+   "name": "INFORMES",
+   "subseries": [
+    {
+     "code": "42.04",
+     "name": "Informes de Atención a las Alertas Tempranas para la Prevención del Reclutamiento",
+     "typologies": [
+      "Requerimiento organismos de control",
+      "Informe de atención al sistemas de alertas tempranas"
+     ]
+    },
+    {
+     "code": "42.05",
+     "name": "Informes de Atención a Población Adolescentes y Jóvenes Vulnerables",
+     "typologies": [
+      "Actas de reuniones",
+      "Informe a población adolescente y jóvenes vulnerables"
+     ]
+    },
+    {
+     "code": "42.06",
+     "name": "Informes de Atención a Poblaciones Indígenas y Rrom",
+     "typologies": [
+      "Requerimiento a entes de control",
+      "Actas de reunión interinstitucional",
+      "Informe de gestión entes externos",
+      "Actas de procesos concertación de acciones con población indígena y Rrom",
+      "Informe de atención a población indígena y Rrom"
+     ]
+    },
+    {
+     "code": "42.07",
+     "name": "Informes de Atención Población Migrante",
+     "typologies": [
+      "Actas de reuniones",
+      "Informe atención a población migrantes"
+     ]
+    },
+    {
+     "code": "42.08",
+     "name": "Informes de Atención Poblaciones Mujeres y Equidad de Genero",
+     "typologies": [
+      "Actas de reunión interinstitucional",
+      "Informes de CERREM mujeres",
+      "Informes de gestión a entes externos",
+      "Actas de procesos de concertación de acciones mujeres equidad de género",
+      "Informe de atención a población mujeres equidad de género"
+     ]
+    },
+    {
+     "code": "42.09",
+     "name": "Informes de Atención Poblaciones Vulnerables Acción Integral Contra Minas Antipersona",
+     "typologies": [
+      "Actas de reunión interinstitucional",
+      "Informes de gestión a entes externos",
+      "Actas de procesos de concertación de acciones contra minas antipersona",
+      "Informe de atención integral contra minas antipersona"
+     ]
+    },
+    {
+     "code": "42.10",
+     "name": "Informes de Atención Poblaciones - Negras, Afrocolombianas, Palenqueras y Raizales",
+     "typologies": [
+      "Actas de reunión interinstitucional",
+      "Informes gestión a entes externos",
+      "Actas de concertación de acciones institucionales con poblaciones negras, afrocolombianas, palenqueras y raizales",
+      "Informe de atención poblaciones negras, afrocolombianas, palenqueras y raizales"
+     ]
+    },
+    {
+     "code": "42.29",
+     "name": "Informes de Gestión",
+     "typologies": [
+      "Informe de gestión y seguimiento"
+     ]
+    },
+    {
+     "code": "42.43",
+     "name": "Informes de Orientación e Intermediación Laboral",
+     "typologies": [
+      "Informe de orientación e intermediación laboral"
+     ]
+    },
+    {
+     "code": "42.48",
+     "name": "Informes de Regionales de la Implementación del Programa de Atención a Población Victima",
+     "typologies": [
+      "Actas de reuniones interinstitucionales",
+      "Respuesta a requerimiento de la unidad de victimas y otras entidades",
+      "Solicitudes a la unidad de victimas y otras entidades",
+      "Informe a entes externos",
+      "Informe regional de la implementación del programa de atención a población victima"
+     ]
+    },
+    {
+     "code": "42.75",
+     "name": "Informes Regionales de Atención a Población con Discapacidad",
+     "typologies": [
+      "Informe regional de atención a población con discapacidad"
+     ]
+    },
+    {
+     "code": "42.76",
+     "name": "Informes Regionales de Atención Población Reintegrada",
+     "typologies": [
+      "Informe regional de atención a población reintegrada"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "53",
+   "name": "PLANES",
+   "subseries": [
+    {
+     "code": "53.19",
+     "name": "Planes de Emprendimiento para Población Victima del Desplazamiento por el Conflicto Armado",
+     "typologies": [
+      "Plan de emprendimiento para población victima del desplazamiento por el conflicto armado",
+      "Matriz de informe de proyecciones financiera",
+      "Acta de seguimiento de asesoría",
+      "Ficha técnica de la unidad productiva",
+      "Matriz de diagnostico",
+      "Informe diagnostico unidad productiva"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "66",
+   "name": "PROCESOS DE ATENCIÓN DE JUSTICIA Y PAZ A POBLACIÓN VICTIMA DE LA VIOLENCIA",
+   "subseries": [],
+   "typologies": [
+    "Matriz datos víctimas por postulado",
+    "Acta de atención a víctimas",
+    "Informe consolidado de atención realizado a las victimas"
+   ]
+  },
+  {
+   "code": "67",
+   "name": "PROCESOS DE ATENCIÓN DE RESTITUCIÓN DE TIERRAS POBLACIÓN VICTIMA DE LA VIOLENCIA",
+   "subseries": [],
+   "typologies": [
+    "Fallos de restitución de tierras",
+    "Solicitud datos de contacto a la unidad de restitución de tierras",
+    "Actas de atención o rechazo de los servicios prestados a la población víctima",
+    "Comunicación de traslados",
+    "Informe al juzgado",
+    "Respuestas del juzgado",
+    "Matriz de seguimiento"
+   ]
+  }
+ ]
+}

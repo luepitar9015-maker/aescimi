@@ -1,0 +1,126 @@
+{
+ "file": "00.1080 Grupo de Promoción Relaciones.pdf",
+ "meta": {
+  "labels": {
+   "FONDO": "SERVICIO NACIONAL DE APRENDIZAJE - SENA",
+   "SUBFONDO": "DIRECCIÓN REGIONAL",
+   "SECCIÓN": "DESPACHO DIRECTOR REGIONAL",
+   "SUBSECCIÓN": "Grupo Promoción y Relaciones Corporativas"
+  },
+  "codes": [
+   "00.1010",
+   "00.1080"
+  ]
+ },
+ "series": [
+  {
+   "code": "27",
+   "name": "DERECHOS DE PETICIÒN",
+   "subseries": [],
+   "typologies": [
+    "Derecho de Petición",
+    "Respuesta a Derecho de Petición"
+   ]
+  },
+  {
+   "code": "42",
+   "name": "INFORMES",
+   "subseries": [
+    {
+     "code": "42.29",
+     "name": "Informes de Gestión",
+     "typologies": [
+      "Informe de gestión",
+      "Comunicación de remisión informe"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "61",
+   "name": "PROCESOS",
+   "subseries": [
+    {
+     "code": "61.01",
+     "name": "Procesos de Cobros de Cartera",
+     "typologies": [
+      "Proceso Administrativo de Compensación Comunicación acuerdo de pago por compensación de renuncia de términos",
+      "Resolución sanción",
+      "Citación para notificación",
+      "Acta de notificación",
+      "Recursos de reposición",
+      "Acta de ejecutoria",
+      "Resolución facilidad de pago",
+      "Resolución incumplimiento compensación",
+      "Acta de traslado a coactivo",
+      "Proceso Administrativo Sancionatorio Auto de Formulación de Cargo",
+      "Citación a notificación con certificación de envió",
+      "Notificación auto de cargos con certificación de envió",
+      "Comunicación de descargo",
+      "Auto de prueba",
+      "Comunicación auto de prueba con certificación de envió",
+      "Auto de alegatos",
+      "Comunicación auto de alegatos con certificación de envió",
+      "Notificación acto administrativo",
+      "Recursos contra acto administrativo",
+      "Resolución que resuelve recurso",
+      "Notificación de acto administrativo de recurso",
+      "Constancia de ejecutoria",
+      "Cobro persuasivo",
+      "Solicitud facilidad de pago por compensación",
+      "Constancia de pago persuasivo",
+      "Solicitud de acuerdo de pago",
+      "Auto de archivo o acta de traslado a coactivo",
+      "Resolución compensación",
+      "Auto archivo",
+      "Solicitudes de Pago"
+     ]
+    },
+    {
+     "code": "61.02",
+     "name": "Procesos de Fiscalización Cuota Contrato de Aprendizaje, Aportes Parafiscales, FIC",
+     "typologies": [
+      "Comunicación de primer requerimiento relación de la planta de personal",
+      "Comunicación de segundo requerimiento relación de la planta de personal",
+      "Comunicación inicio del proceso de fiscalización",
+      "Reporte estado de cuenta inicial",
+      "Comunicación de respuesta a requerimiento",
+      "Certificado de Existencia y Representación Legal",
+      "Cámara de Comercio o RUT (persona natural)",
+      "Registro de concertación de visita",
+      "Informe de visita de fiscalización a la empresa",
+      "Liquidación final con radicado",
+      "Reporte estado de cuenta final",
+      "Recibo de Pago"
+     ]
+    },
+    {
+     "code": "61.03",
+     "name": "Procesos de Regulación Cuota Contrato de Aprendizaje",
+     "typologies": [
+      "Requerimiento de la planta de personal regulaciónn por primera vez",
+      "Requerimiento de planta de personal y planilla de seguridad social para modificación de cuota",
+      "Comunicación de remisión de matriz 1 y 2",
+      "Resolución cuota de aprendices",
+      "Citación para notificación",
+      "Notificación personal",
+      "Notificación por aviso, estrado o página web",
+      "Recursos contra acto administrativo",
+      "Resolución que resuelve recurso de reposición",
+      "Notificación recurso de reposición",
+      "Traslado recurso de reposición con subsidio de apelación",
+      "Auto prueba de oficio",
+      "Resolución que resuelve recurso de apelación",
+      "Citación para notificación recurso de apelación",
+      "Notificación recurso de apelación",
+      "Constancia de ejecutoria",
+      "Comunicación a empresa no modifica cuota",
+      "Comunicación a empresa no obligada con la regulación de cuota"
+     ]
+    }
+   ],
+   "typologies": []
+  }
+ ]
+}

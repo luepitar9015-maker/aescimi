@@ -1,0 +1,905 @@
+{
+ "file": "00.1040_Grupo de Apoyo Administrativo.pdf",
+ "meta": {
+  "labels": {
+   "FONDO": "SERVICIO NACIONAL DE APRENDIZAJE - SENA",
+   "SUBFONDO": "DIRECCIÓN REGIONAL",
+   "SECCIÓN": "Grupo de Apoyo Administrativo Mixto",
+   "SUBSECCIÓN": ""
+  },
+  "codes": [
+   "00.1010",
+   "00.1040"
+  ]
+ },
+ "series": [
+  {
+   "code": "27",
+   "name": "DERECHOS DE PETICIÓN",
+   "subseries": [],
+   "typologies": [
+    "Derecho de petición",
+    "Respuesta a derecho de petición"
+   ]
+  },
+  {
+   "code": "36",
+   "name": "HISTORIALES DE VEHÍCULOS",
+   "subseries": [],
+   "typologies": [
+    "Factura de compra",
+    "Certificado de inscripción ante el RUNT",
+    "Seguro obligatorio-SOAT",
+    "Tarjeta de propiedad del vehículo",
+    "Solicitud y pago de impuesto",
+    "Certificado de la revisión tecnicomecánica y de emisiones contaminantes",
+    "Siniestro",
+    "Informe de multa y comparendo",
+    "Reporte de incidentes",
+    "Ficha de control de mantenimiento",
+    "Estudio y justificación de retiro de vehículos circulación",
+    "Resolución de baja del automotor",
+    "Comunicación de baja de la matricula del automotor por Parte del organismo de tránsito"
+   ]
+  },
+  {
+   "code": "42",
+   "name": "INFORMES",
+   "subseries": [
+    {
+     "code": "42.29",
+     "name": "Informes de Gestión",
+     "typologies": [
+      "Informes de gestión",
+      "Comunicación de remisión del informe consolidado a la dirección de planeación y direccionamiento corporativo"
+     ]
+    },
+    {
+     "code": "42.15",
+     "name": "Informes de Cartera de Vivienda y Ahorro",
+     "typologies": [
+      "Informe consolidado de cartera de vivienda y ahorro",
+      "Matriz de cartera de vivienda y ahorro"
+     ]
+    },
+    {
+     "code": "42.34",
+     "name": "Informes de Gestión del Subcomité de Depuración Contable",
+     "typologies": [
+      "Informe de gestión del subcomité de depuración contable"
+     ]
+    },
+    {
+     "code": "42.39",
+     "name": "Informes de Legalización de Viáticos y Gastos de Viaje",
+     "typologies": [
+      "Informe de Legalización de Viáticos y Gastos de Viaje"
+     ]
+    },
+    {
+     "code": "42.27",
+     "name": "Informes de Excedente de Cartera del Servicio Médico Asistencial -Regional",
+     "typologies": [
+      "Relación de excedentes de pago",
+      "Comunicación de remisión de excedentes de pago regional",
+      "Cobro de excedentes de pago",
+      "Comunicación de libranza",
+      "Acuerdo de pago",
+      "Comunicación de remisión a cobro coactivo"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "06",
+   "name": "ASIENTOS DIARIOS DE INFORMACIÓN PRESUPUESTAL",
+   "subseries": [],
+   "typologies": [
+    "Solicitud presupuestal",
+    "Respuesta solicitud presupuestal"
+   ]
+  },
+  {
+   "code": "02",
+   "name": "ACTAS",
+   "subseries": [
+    {
+     "code": "02.49",
+     "name": "Actas de Subcomités de Depuración Contable",
+     "typologies": [
+      "Acta de subcomité de depuración contable"
+     ]
+    },
+    {
+     "code": "02.08",
+     "name": "Actas Comité de Baja de Bienes",
+     "typologies": [
+      "Acta de comité de baja",
+      "Resolución de baja",
+      "Comprobante de baja de bienes en sistema de información"
+     ]
+    },
+    {
+     "code": "02.04",
+     "name": "Actas de Comisión Regional de Personal",
+     "typologies": [
+      "Acta de comisión regional de personal"
+     ]
+    },
+    {
+     "code": "02.07",
+     "name": "Actas de Comité Convencional Regional",
+     "typologies": [
+      "Acta de comité convencional regional"
+     ]
+    },
+    {
+     "code": "02.32",
+     "name": "Actas de Comité Regional de Convivencia Laboral",
+     "typologies": [
+      "Acta de comité regional de convivencia laboral",
+      "Acta de comité de convivencia laboral regional"
+     ]
+    },
+    {
+     "code": "02.37",
+     "name": "Actas Comité Regional del Sistema Salarial de Evaluación por Méritos para Instructores - SEMMI",
+     "typologies": [
+      "Comunicación de apertura",
+      "Actas comité regional del sistema salarial de evaluación por méritos para instructores - SEMMI",
+      "Comunicación de aprobación de planillas con observaciones"
+     ]
+    },
+    {
+     "code": "02.44",
+     "name": "Actas de Eliminación de Documentos",
+     "typologies": [
+      "Acta de eliminación de documentos",
+      "Comunicación aprobación de eliminación a regionales",
+      "Certificado o acta de aprovechamiento de residuos"
+     ]
+    },
+    {
+     "code": "02.47",
+     "name": "Actas de la Junta Administradora Regional del Servicio Médico Asistencial -SMA",
+     "typologies": [
+      "Acta de junta administradora regional del servicio médico asistencial -SMA"
+     ]
+    },
+    {
+     "code": "02.31",
+     "name": "Actas de Comité Regional de Bienestar Social",
+     "typologies": [
+      "Acta de comité regional de bienestar social"
+     ]
+    },
+    {
+     "code": "02.33",
+     "name": "Actas de Comité Regional de Incentivos",
+     "typologies": [
+      "Actas de comité regional de incentivos"
+     ]
+    },
+    {
+     "code": "02.36",
+     "name": "Actas de Comité Regional de Vivienda",
+     "typologies": [
+      "Acta de comité regional de vivienda"
+     ]
+    },
+    {
+     "code": "02.28",
+     "name": "Actas de Comité Paritario de Seguridad y Salud en el Trabajo - COPASST Regional",
+     "typologies": [
+      "Acta de comité paritario de seguridad y salud en el trabajo -COPASST regional"
+     ]
+    },
+    {
+     "code": "02.35",
+     "name": "Actas de Comité Regional de Seguridad Vial",
+     "typologies": [
+      "Acta de comité regional de seguridad vial"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "09",
+   "name": "BOLETINES DIARIOS DE TESORERÍA",
+   "subseries": [],
+   "typologies": [
+    "Reporte ordenes de pago",
+    "Obligacion presupuestal",
+    "Pago con traspaso a pagaduria"
+   ]
+  },
+  {
+   "code": "14",
+   "name": "COMPROBANTES DE ALMACEN",
+   "subseries": [
+    {
+     "code": "14.01",
+     "name": "Comprobantes de Ingreso de Bienes de Almacén",
+     "typologies": [
+      "Comprobante nota de entrada",
+      "Comprobante de Ingreso de bienes de almacén"
+     ]
+    },
+    {
+     "code": "14.04",
+     "name": "Comprobantes de Transacciones de Baja de Bienes por Cuentas de Responsabilidad",
+     "typologies": [
+      "Comprobante de transacción acta de baja por cuenta de responsabilidad"
+     ]
+    },
+    {
+     "code": "14.05",
+     "name": "Comprobantes de Traspasos entre Cuentadantes Papel",
+     "typologies": [
+      "Comprobante transacción de traspaso entre cuentadantes Papel"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "46",
+   "name": "INVENTARIOS TOMA FÍSICA DE BIENES",
+   "subseries": [
+    {
+     "code": "46.01",
+     "name": "Inventario Toma Física al Servicio",
+     "typologies": [
+      "Circular interna toma física de bienes",
+      "Reporte de cuentadante toma física de bienes al servicio",
+      "Informe toma física bienes en servicio"
+     ]
+    },
+    {
+     "code": "46.02",
+     "name": "Inventarios Toma Física de Bienes en Almacén",
+     "typologies": [
+      "Circular de socialización del proceso de toma física en almacén",
+      "Informe toma física bienes en almacén"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "23",
+   "name": "CONTRATOS DE APRENDIZAJE",
+   "subseries": [],
+   "typologies": [
+    "Solicitud de contratación",
+    "Hoja de vida",
+    "Carta de fechas de etapa lectiva y productiva",
+    "Fotocopia de documento de identificación",
+    "Certificación bancaria",
+    "Certificados de examen medico de ingreso",
+    "Contrato de aprendizaje",
+    "Formulario de afiliación al sistema de seguridad en salud",
+    "Formulario de afiliación al sistema de riesgo laboral",
+    "Suspensión (incapacidad, y/o licencia de maternidad)",
+    "Certificados de examen médico de egreso"
+   ]
+  },
+  {
+   "code": "40",
+   "name": "HISTORIAS LABORALES VINCULACIÓN FUNCIONARIOS DE CARRERA ADMINISTRATIVA , PROVISIONALES O",
+   "subseries": [],
+   "typologies": [
+    "TEMPORALES Resolución de lista de elegibles",
+    "Resolución de Nombramiento (Periodo de Prueba, provisional, temporal, ordinario, Ascenso)",
+    "Comunicación de nombramiento",
+    "Comunicación de Aceptación del Cargo",
+    "Formato Lista de chequeo documentos requeridos para posesión",
+    "Documento de identificación.",
+    "Registro Civil de nacimiento",
+    "Certificado de antecedentes penales.",
+    "Certificado de antecedentes fiscales.",
+    "Certificado de antecedentes disciplinarios.",
+    "Consulta del sistema registro nacional de medidas correctivas- RNMC",
+    "Consulta y autorización del funcionario de delitos sexuales",
+    "Hoja de vida en el formato único de la función pública",
+    "Declaración de bienes y rentas",
+    "Certificaciones de estudios y experiencia",
+    "Acta de posesión",
+    "Certificado de aptitud laboral. (Examen De Ingreso).",
+    "Afiliaciones a régimen de salud, pensión, cesantías, caja de compensación y ARL",
+    "Evaluación de desempeño periodo de prueba",
+    "Evaluación de desempeño periódica o anual",
+    "Resolución de escala salarial SSEMI instructores",
+    "Acta de posesión SSEMI",
+    "Comunicación de interposición de recursos",
+    "Resolución que resuelve el recurso de reposición",
+    "Resolución que resuelve Recurso en subsidio de apelación",
+    "Resolución encargo",
+    "Resolución traslado",
+    "Resolución de reubicación",
+    "Resolución de comisión de servicios",
+    "Resolución de comisión al exterior",
+    "Resolución ascenso SSEMI instructor",
+    "Resolución licencias no remuneradas",
+    "Resolución de coordinación",
+    "Resolución prima técnica gerentes públicos",
+    "Comunicación de notificación de pago de quinquenio",
+    "Resolución de vacaciones",
+    "Resolución pago prestaciones sociales",
+    "Resolución por luto",
+    "Resolución por fallecimiento de servidor público",
+    "Resolución teletrabajo",
+    "Resolución de insubsistencia",
+    "Comunicación solicitando renuncia",
+    "Comunicación aceptación renuncia",
+    "Resolución de retiro por pensión",
+    "Comunicación de retiro por pensión",
+    "Acta de entrega de puesto de trabajo y paz y salvo",
+    "Comunicación notificando el retiro por pensión para ingreso a la nomina de Colpensiones",
+    "Notificación de resolución de Colpensiones por pensión",
+    "Recurso de reposición y/o subsidio de apelación",
+    "Comunicación de respuesta a reposición y/o subsidio de apelación de Colpensiones",
+    "Cancelación del registro de carrera",
+    "Circular convocatoria interna y/o externa",
+    "Comunicación de remisión de inscripción y formulario de inscripción para concurso trabajadores oficiales",
+    "Formato de resultados prueba",
+    "Acta final de concurso",
+    "Formato de lista de elegibles",
+    "Comunicación de elegibilidad",
+    "Formato de calificación de hoja de vida personal vinculado",
+    "Comunicación notificación de elegibles",
+    "Hoja de vida en el formato único de la función pública.",
+    "Declaración de bienes y rentas.",
+    "Certificado de estudio educación no formal",
+    "Contrato individual de trabajo",
+    "Certificado de aptitud laboral. (Examen de Ingreso)",
+    "Afiliaciones a Régimen de Salud, Pensión, Cesantías, Caja de Compensación, ARL y FNA",
+    "Certificación Bancaria",
+    "Formato de ascenso",
+    "Circular y aviso de traslado horizontal",
+    "Notificación de resolución de colpensiones y/o fondos privados de pensión",
+    "Modificación contrato Individual de trabajo",
+    "Resolución de licencia no remuneradas",
+    "Resolución de traslado",
+    "Solicitud de permiso o licencia",
+    "Autorización de permiso o licencia",
+    "Comunicación suspensión de contrato",
+    "Comunicación terminación de contrato",
+    "Comunicación de renuncia",
+    "Comunicación aceptación de renuncia",
+    "Resolución de liquidación prestación social"
+   ]
+  },
+  {
+   "code": "20",
+   "name": "CONSECUTIVOS DE ACTOS ADMINISTRATIVOS",
+   "subseries": [
+    {
+     "code": "20.02",
+     "name": "Índices Consecutivos de Actos Administrativos Resoluciones",
+     "typologies": [
+      "Índice Resoluciones"
+     ]
+    },
+    {
+     "code": "20.03",
+     "name": "Índices Consecutivos de Circulares",
+     "typologies": [
+      "Índice circulares"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "21",
+   "name": "CONSECUTIVOS DE COMUNICACIONES OFICIALES",
+   "subseries": [
+    {
+     "code": "21.01",
+     "name": "Consecutivos de Comunicaciones Oficiales Enviadas",
+     "typologies": [
+      "Índice comunicaciones oficiales envidas"
+     ]
+    },
+    {
+     "code": "21.02",
+     "name": "Consecutivos de Comunicaciones Oficiales Recibidas",
+     "typologies": [
+      "Índice comunicaciones oficiales recibidas"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "43",
+   "name": "INSTRUMENTOS ARCHIVÍSTICOS",
+   "subseries": [
+    {
+     "code": "43.03",
+     "name": "Inventarios Documentales de Archivo Central",
+     "typologies": [
+      "Formato único de inventario documental"
+     ]
+    },
+    {
+     "code": "43.04",
+     "name": "Inventarios Documentales de Archivo de Histórico",
+     "typologies": [
+      "Formato único de inventario documental"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "44",
+   "name": "INSTRUMENTOS DE CONTROL",
+   "subseries": [
+    {
+     "code": "44.01",
+     "name": "Instrumentos de Control de Entrega de Papel Comunicaciones Oficiales",
+     "typologies": [
+      "Planillas de entrega de comunicaciones oficiales internas Papel",
+      "Planillas de entrega de comunicaciones oficiales producidas para el medio Papel externo"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "53",
+   "name": "PLANES",
+   "subseries": [
+    {
+     "code": "53.29",
+     "name": "Planes de Transferencias Documentales Primarias",
+     "typologies": [
+      "Cronograma de transferencias documentales primarias",
+      "Solicitud de transferencia primaria",
+      "Acta de transferencia e inventario"
+     ]
+    },
+    {
+     "code": "53.11",
+     "name": "Planes de Bienestar Regional al Funcionario",
+     "typologies": [
+      "Plan de bienestar",
+      "Informe de ejecución del plan de bienestar"
+     ]
+    },
+    {
+     "code": "53.13",
+     "name": "Planes de Capacitación Institucional -PIC Regional",
+     "typologies": [
+      "Informe de ejecución del plan institucional de capacitación – PIC"
+     ]
+    },
+    {
+     "code": "53.15",
+     "name": "Planes de Capacitaciones de Seguridad y Salud en el Trabajo",
+     "typologies": [
+      "Cronograma",
+      "Registro de capacitación",
+      "Transferencias de conocimiento",
+      "Registro Cumplimiento cronograma de capacitaciones",
+      "Informe nacional de capacitaciones comité de convivencia laboral",
+      "Informe nacional de capacitaciones paritario de seguridad y salud en el trabajo (COPASST)"
+     ]
+    },
+    {
+     "code": "53.23",
+     "name": "Planes de Prevención, Preparación y Respuesta ante Emergencias",
+     "typologies": [
+      "Plan de emergencia",
+      "Comunicación de la convocatoria",
+      "Inscripción de brigadistas",
+      "Acta de conformación de la brigada",
+      "Cronograma de capacitación brigadistas",
+      "Registro de capacitaciones",
+      "Registro de entrega de dotación a brigadistas",
+      "Guion de simulacro",
+      "Comunicación de Simulacro",
+      "Informe de simulacro y/o evento real",
+      "Mapa de riesgo",
+      "Registro de divulgación",
+      "Estadística de cumplimiento"
+     ]
+    },
+    {
+     "code": "53.26",
+     "name": "Planes de Saneamiento Ambiental Regional",
+     "typologies": [
+      "Planes de saneamiento ambiental regional",
+      "Metodología de socialización",
+      "Informe plan de saneamiento"
+     ]
+    },
+    {
+     "code": "53.33",
+     "name": "Planes Estratégico de Seguridad Vial Regional",
+     "typologies": [
+      "Plan estratégico de seguridad vial regional",
+      "Plan de trabajo",
+      "Capacitaciones asociadas a seguridad vial"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "90",
+   "name": "REGISTROS Y CONTROLES DE CONSULTAS Y PRÉSTAMOS DE DOCUMENTOS",
+   "subseries": [],
+   "typologies": [
+    "Registro de consulta",
+    "Registro de préstamo",
+    "Informe estadístico de consulta y préstamo"
+   ]
+  },
+  {
+   "code": "32",
+   "name": "HISTORIALES DE AFILIACIONES AL SERVICIO MÉDICO ASISTENCIAL -SMA",
+   "subseries": [],
+   "typologies": [
+    "Solicitud de afiliación",
+    "Comunicación de solicitud desafiliación o novedades en cumplimiento de requisitos"
+   ]
+  },
+  {
+   "code": "38",
+   "name": "HISTORIAS CLINICAS MEDICAS",
+   "subseries": [],
+   "typologies": [
+    "Apertura de historia",
+    "Hoja de Evolución",
+    "Resumen de especialista",
+    "Fórmula medica",
+    "Referencia y contra – referencia",
+    "Orden de atención con especialistas",
+    "Orden de laboratorio",
+    "Exámenes paraclínicos",
+    "Autorización de prestación de servicios",
+    "Odontograma"
+   ]
+  },
+  {
+   "code": "85",
+   "name": "PROGRAMAS",
+   "subseries": [
+    {
+     "code": "85.29",
+     "name": "Programas Generales de Estímulos Regional",
+     "typologies": [
+      "Resolución y notificación de asignacion de estímulos educativos",
+      "Comunicación de aceptación del estimulo educativo",
+      "Resolución que ordena el pago a la universidad",
+      "Comunicación de orden de pago"
+     ]
+    },
+    {
+     "code": "85.14",
+     "name": "Programas de Elementos de Protección Personal",
+     "typologies": [
+      "Programa de elementos de protección personal",
+      "Caracterización",
+      "Registro de reposición y entrega"
+     ]
+    },
+    {
+     "code": "85.19",
+     "name": "Programas de Inocuidad Alimentaria",
+     "typologies": [
+      "Programa de inocuidad alimentaria",
+      "Actas de conformación de comité",
+      "Acta de reuniones",
+      "Censo de inventarios de servicios de alimentación",
+      "Listas de chequeo inocuidad"
+     ]
+    },
+    {
+     "code": "85.21",
+     "name": "Programas de Inspecciones Planeadas a Sitios de Trabajo Regional",
+     "typologies": [
+      "Programa de inspecciones planeadas a sitios de trabajo regional",
+      "Informes de inspecciones realizadas",
+      "Soportes de cumplimiento de medidas de control"
+     ]
+    },
+    {
+     "code": "85.23",
+     "name": "Programas de Riesgo Químico Regional",
+     "typologies": [
+      "Programa de riesgo químico regional",
+      "Inventario de sustancias químicas",
+      "Seguimiento al programa",
+      "Matriz de compatibilidad",
+      "Cronograma de capacitaciones",
+      "Soporte de transferencia de conocimiento"
+     ]
+    },
+    {
+     "code": "85.25",
+     "name": "Programas de Tareas Criticas Regional",
+     "typologies": [
+      "Programa de tareas criticas regional",
+      "Designación de coordinador de trabajo en alturas",
+      "Designación de supervisor de espacios confinados",
+      "Programa de promoción y prevención contra caídas",
+      "Caracterización de tareas criticas"
+     ]
+    },
+    {
+     "code": "85.27",
+     "name": "Programas de Vigilancias Epidemiológicas Regional",
+     "typologies": [
+      "Programa de vigilancia epidemiológico de riesgo biomecánico",
+      "Programa de vigilancia epidemiológica de riesgo cardiovascular",
+      "Programa de vigilancia epidemiológica de riesgo auditivo y voz",
+      "Programa de vigilancia Riesgo químico",
+      "Programa de vigilancia de promoción y prevención",
+      "Programa de vigilancia epidemiológica de riesgo biológico",
+      "Programa de vigilancia epidemiológica de riesgo visual",
+      "Informe de ausentismo laboral",
+      "Informe de Inclusión a programas de vigilancia epidemiológica"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "35",
+   "name": "HISTORIALES DE CRÈDITOS HIPOTECARIOS FONDO NACIONAL DE VIVIENDA SENA",
+   "subseries": [],
+   "typologies": [
+    "Formulario de solicitud de crédito hipotecario de Vivienda",
+    "Certificación de capacidad de pago previa aprobación del crédito",
+    "Copia acta comité de vivienda",
+    "Copia acta Comité convencional trabajadores oficiales",
+    "Comunicación de aprobación de crédito hipotecario",
+    "Certificación aprobación crédito hipotecario a beneficiarios",
+    "Comunicación de entrega de documentos para legalización de crédito hipotecario",
+    "Certificado registro presupuestal",
+    "Reporte de estudio jurídico de titulación, legalización crédito hipotecarios",
+    "Avalúo comercial",
+    "Certificado de capacidad de pago previo tramite notarial",
+    "Formato de proyección plan de amortización de crédito hipotecario",
+    "Minuta Única de hipoteca crédito de vivienda",
+    "Acta de reparto notarial",
+    "Escritura de hipoteca a favor de SENA",
+    "Certificado de tradición y libertad hipoteca a favor del SENA",
+    "Pagaré créditos hipotecarios",
+    "Autorización de descuento de nómina",
+    "Certificación de capacidad de pago previo al desembolso del crédito",
+    "Autorización desembolso crédito hipotecario",
+    "Reporte de seguimiento legalización de crédito",
+    "CI de solicitud desembolso de crédito hipotecario",
+    "Orden de pago",
+    "Formato de afiliación a pólizas colectivas deudores activos",
+    "Novedad Desembolso de Crédito a área de cartera",
+    "Comunicación novedad de retiro- reliquidación crédito hipotecario",
+    "Pólizas de vida e incendio para deudores exfuncionarios",
+    "Reporte de actualización de valor comercial inmueble",
+    "Comunicación de cobros persuasivos (si aplica)",
+    "Comunicación de traslado de carpeta Cobro jurídico (si aplica)",
+    "Comunicación de solicitudes de deudores hipotecarios",
+    "Respuesta a solicitud de deudores hipotecarios",
+    "Comunicación de cancelación de hipoteca",
+    "Minuta de cancelación de hipoteca",
+    "Acta de reparto notarial de cancelación de hipoteca",
+    "Certificado de paz y salvo de crédito hipotecario",
+    "Certificado de tradición y libertad"
+   ]
+  },
+  {
+   "code": "55",
+   "name": "PROCESOS DE DEVOLUCIÓN DE AHORROS DE AFILIADOS AL FONDO NACIONAL DE VIVIENDA DEL SENA",
+   "subseries": [],
+   "typologies": [
+    "Solicitud autorización o novedad de descuento",
+    "Solicitud retiro voluntario de ahorro, cruce de cuentas",
+    "Resolución de retiro definitivo de la entidad",
+    "Certificación saldo de ahorro",
+    "Certificación saldo préstamo sobre ahorro",
+    "Resolución de devolución del ahorro",
+    "Recurso de reposición",
+    "Respuesta a recurso de reposición",
+    "Notificación de la respuesta del recurso",
+    "Comunicación al grupo de presupuesto para trámite pago",
+    "Orden de pago"
+   ]
+  },
+  {
+   "code": "58",
+   "name": "PROCESOS DE PRÈSTAMOS SOBRE AHORROS FONDO NACIONAL DE VIVIENDA DEL SENA",
+   "subseries": [],
+   "typologies": [
+    "Solicitud de préstamo sobre ahorro y soportes según modalidad",
+    "Certificado saldo de ahorro, préstamo sobre ahorro",
+    "Certificado capacidad de pago",
+    "Resolución de reconocimiento de préstamo sobre ahorro",
+    "Reporte simulación inicial préstamo sobre ahorro",
+    "Comunicación aprobación préstamo sobre ahorro",
+    "Comunicación al grupo de presupuesto para registro presupuesta y pago",
+    "Orden de pago"
+   ]
+  },
+  {
+   "code": "13",
+   "name": "COMPROBANTES DE APORTES AL SISTEMA DE SEGURIDAD SOCIAL",
+   "subseries": [],
+   "typologies": [
+    "Certificación de pagos seguridad social regional",
+    "Reporte de pago de seguridad social empleados activos",
+    "Reporte de pago de Seguridad Social pensionados",
+    "Reporte de pago de seguridad social aprendices",
+    "Reporte de entidades seguridad Social (Kactus_ Reporte)",
+    "Comprobante de pago por empleado mensual regional",
+    "Comunicación de envió copia de incapacidad EPS",
+    "Comunicación de solicitud a EPS, para recuperación de incapacidad mayor 90 días",
+    "Comunicación de solicitud a EPS, para recuperación de incapacidad mayor 180 días",
+    "Comunicación de solicitud a EPS por recobro de incapacidad"
+   ]
+  },
+  {
+   "code": "50",
+   "name": "NOMINA",
+   "subseries": [],
+   "typologies": [
+    "Listado general de bancos",
+    "Certificación pago de nómina",
+    "Resumen general de nomina regional",
+    "Autorización de tiempo suplementario",
+    "Legalización tiempo suplementario",
+    "Resolución de nombramiento provisional y ordinarios",
+    "Novedad de aprendices",
+    "Resoluciones novedades de personal",
+    "Novedad de trabajadores oficiales",
+    "Novedad de pensionados",
+    "Descuento de nómina",
+    "Libranza con entidades financieras",
+    "Libranza de servicio médico asistencial",
+    "Embargo",
+    "Autorización descuentos préstamos de vivienda"
+   ]
+  },
+  {
+   "code": "80",
+   "name": "PROCESOS RETIROS DE CESANTIAS",
+   "subseries": [
+    {
+     "code": "80.01",
+     "name": "Procesos de Retiro Cesantías Fondo Nacional de Ahorro - FNA",
+     "typologies": [
+      "Relación de funcionarios para pago mensual",
+      "Certificación de pago de cesantías al fondo nacional del ahorro",
+      "Consolidado anual de cesantías al fondo nacional del ahorro",
+      "Solicitud retiro de cesantías",
+      "Comunicación de autorización retiro de cesantías",
+      "Resolución de liquidación de retiro definitivo de cesantías"
+     ]
+    },
+    {
+     "code": "80.02",
+     "name": "Procesos de Retiro de Cesantías -SENA",
+     "typologies": [
+      "Resolución liquidación anual de cesantías",
+      "Solicitud pago de cesantías",
+      "Resolución pago de cesantías parcial o definitiva",
+      "Comunicación de notificación de resolución",
+      "Recurso de reposición (si aplica)",
+      "Solicitud de registro presupuestal para pago"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "84",
+   "name": "PROCESOS JUDICIALES LIQUIDACIÓN SENTENCIAS",
+   "subseries": [],
+   "typologies": [
+    "Comunicación de las sentencias judicial del abogado externo al ordenador de gasto",
+    "Resumen del proceso cumplimiento sentencia judicial",
+    "Lista de chequeo de gestiones para cumplimiento de sentencias",
+    "lista de chequeo de documentos para liquidación de sentencias contrato realidad",
+    "Fallo de primera instancia",
+    "Fallo de Segunda Instancia",
+    "Constancia de ejecutoria",
+    "Solicitud al demandante de información y documentos faltante para pago",
+    "Respuesta a solicitud de información por parte del demandante",
+    "Solicitud Certificación de tiempo de servicio",
+    "Respuesta a solicitud de certificación tiempo servicio",
+    "Liquidación de salarios y prestaciones sociales",
+    "Resolución que reconoce y ordena el pago",
+    "Solicitud ante la DIAN sobre deudas del demandante ante el estado",
+    "Respuesta de la DIAN a solicitud",
+    "Comunicación de acto administrativo al demandante",
+    "Solicitud de registro presupuestal",
+    "Recurso de apelación",
+    "Constancia ejecutoria de la resolución",
+    "Solicitud soporte de pago de la obligación",
+    "Respuesta de solicitud constancia de pago de la obligación",
+    "Proyecto de acto administrativo sobre apelación",
+    "Comunicación de antecedentes comité de defensa Judicial y conciliaciones",
+    "Liquidación de seguridad social privados",
+    "Resolución que ordena el pago de seguridad social",
+    "Soporte de pago de seguridad social privados",
+    "Comunicación al demandante del pago se seguridad social privados",
+    "Solicitud a Colpensiones de la liquidación",
+    "Respuesta de Colpensiones a solicitud de liquidación",
+    "Resolución que reconoce y ordena el pago de seguridad social a Colpensiones",
+    "Constancia de archivo de procesos"
+   ]
+  },
+  {
+   "code": "39",
+   "name": "HISTORIAS CLÍNICAS OCUPACIONALES",
+   "subseries": [],
+   "typologies": [
+    "Valoración médica de ingreso",
+    "Valoración médica periódicas",
+    "Valoración médica de egreso",
+    "Valoración post incapacidad",
+    "Valoración deportista",
+    "Valoración reubicación",
+    "Valoración brigadista",
+    "Valoración espacios confinados",
+    "Valoraciones psicológicas ocupacionales",
+    "Valoración trabajo en alturas",
+    "Valoración medica para teletrabajador",
+    "Valoración psicológica para teletrabajador",
+    "Valoración ingreso psicológicas",
+    "Valoración egreso psicológicas",
+    "Batería de riesgo psicosocial",
+    "Encuesta de síntomas de desordenes musculoesqueléticos",
+    "Calificación de perdida de capacidad laboral",
+    "Notificación al ministerio de trabajo",
+    "Notificación de reintegro laboral",
+    "Notificación carta de recomendaciones",
+    "Notificación por parte de EPS",
+    "Concepto medico ocupacional",
+    "Notificaciones a EPS accidente de trabajo- AT"
+   ]
+  },
+  {
+   "code": "75",
+   "name": "PROCESOS DE ELECCIÓN DE REPRESENTANTES DE LA COMISIÓN DEL COPASST",
+   "subseries": [],
+   "typologies": [
+    "Resolución de convocatoria a elecciones",
+    "Publicación de la convocatoria canal institucionales",
+    "Postulación de candidatos",
+    "Comunicación de confirmación de candidatos y votación",
+    "Designación de jurados",
+    "Acta de apertura",
+    "Acta de cierre",
+    "Comunicación de resultados de la convocatoria",
+    "Resolución de conformación comité copasst",
+    "Cronograma de capacitaciones",
+    "Registro de capacitaciones"
+   ]
+  },
+  {
+   "code": "76",
+   "name": "PROCESOS DE ELECCIÓN DE REPRESENTANTES DEL COMITÉ DE CONVENCIA LABORAL REGIONAL",
+   "subseries": [],
+   "typologies": [
+    "Resolución de convocatoria a elecciones",
+    "Publicación de la convocatoria canal institucional",
+    "Postulación de candidatos",
+    "Comunicación de confirmación de candidatos y votación",
+    "Designación de jurados",
+    "Acta de apertura",
+    "Acta de cierre",
+    "Comunicación de resultados de la convocatoria",
+    "Resolución de conformación comité convivencia laboral",
+    "Cronograma de capacitaciones",
+    "Registro de capacitaciones"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,87 @@
+{
+ "file": "00.1023_Servicio Medico Asitencial.pdf",
+ "meta": {
+  "labels": {
+   "FONDO": "SERVICIO NACIONAL DE APRENDIZAJE - SENA",
+   "SUBFONDO": "DIRECCIÓN REGIONAL",
+   "SECCIÓN": "DESPACHO DIRECCIÒN REGIONAL",
+   "SUBSECCIÓN": "Servicio Medico Asistencial"
+  },
+  "codes": [
+   "00",
+   "00.1010",
+   "00.1023"
+  ]
+ },
+ "series": [
+  {
+   "code": "02",
+   "name": "ACTAS",
+   "subseries": [
+    {
+     "code": "02.47",
+     "name": "Actas de la Junta Administradora Regional del Servicio Médico Asistencial - SMA",
+     "typologies": [
+      "Acta de la Junta Administradora Nacional del Servicio Médico Asistencial (SMA)"
+     ]
+    }
+   ],
+   "typologies": []
+  },
+  {
+   "code": "27",
+   "name": "DERECHOS DE PETICIÓN",
+   "subseries": [],
+   "typologies": [
+    "Derecho de petición",
+    "Respuesta a derecho de petición"
+   ]
+  },
+  {
+   "code": "32",
+   "name": "HISTORIALES DE AFILIACIONES AL SERVICIO MÉDICO ASISTENCIAL -SMA",
+   "subseries": [],
+   "typologies": [
+    "Solicitud de Afiliación",
+    "Autorización Atención en otra Regional",
+    "Desafiliaciones"
+   ]
+  },
+  {
+   "code": "38",
+   "name": "HISTORIAS CLINICAS MEDICAS",
+   "subseries": [],
+   "typologies": [
+    "Apertura de historia",
+    "Hoja de evolución",
+    "Resumen de especialista",
+    "Fórmula medica",
+    "Referencia y contra – referencia",
+    "Orden de atención con especialistas",
+    "Orden de laboratorio",
+    "Exámenes paraclínicos",
+    "Autorización de prestación de servicios",
+    "Odontograma"
+   ]
+  },
+  {
+   "code": "42",
+   "name": "INFORMES",
+   "subseries": [
+    {
+     "code": "42.27",
+     "name": "Informe de Excedentes de Cartera del Servicio Médico Regional",
+     "typologies": [
+      "Relación de excedentes de pago",
+      "Comunicación de remisión de excedentes de pago regional",
+      "Cobro de excedentes de pago",
+      "Comunicación de libranza",
+      "Acuerdo de pago",
+      "Comunicación de remisión a cobro coactivo"
+     ]
+    }
+   ],
+   "typologies": []
+  }
+ ]
+}

@@ -83,7 +83,7 @@ const resolveDocDependency = (row, orgList = [], sessionUser = null) => {
     if (text.includes('681040') || text.includes('68.1080')) {
         return {
             dependency_id: orgRelCorp.id || 9,
-            dependency_name: orgRelCorp.section_name || 'Grupo de Promoción y Relaciones Corporativas',
+            dependency_name: orgRelCorp.subsection_name || orgRelCorp.section_name || 'Grupo de Promoción y Relaciones Corporativas',
             dependency_code: '681040',
             onbase_user: String(orgRelCorp.onbase_user || orgRelCorp.onbase_username || '').trim() || 'Sin configurar',
             rule: 'TRD 681040 (Relaciones Corporativas)'
@@ -121,7 +121,7 @@ const resolveDocDependency = (row, orgList = [], sessionUser = null) => {
     if (Number(row.organization_id) === 9) {
         return {
             dependency_id: orgRelCorp.id || 9,
-            dependency_name: orgRelCorp.section_name || 'Grupo de Promoción y Relaciones Corporativas',
+            dependency_name: orgRelCorp.subsection_name || orgRelCorp.section_name || 'Grupo de Promoción y Relaciones Corporativas',
             dependency_code: '681040',
             onbase_user: String(orgRelCorp.onbase_user || orgRelCorp.onbase_username || '').trim() || 'Sin configurar',
             rule: 'Org ID 9'
@@ -142,7 +142,7 @@ const resolveDocDependency = (row, orgList = [], sessionUser = null) => {
         if (Number(sessionUser.organization_id) === 9) {
             return {
                 dependency_id: orgRelCorp.id || 9,
-                dependency_name: orgRelCorp.section_name || 'Grupo de Promoción y Relaciones Corporativas',
+                dependency_name: orgRelCorp.subsection_name || orgRelCorp.section_name || 'Grupo de Promoción y Relaciones Corporativas',
                 dependency_code: '681040',
                 onbase_user: String(orgRelCorp.onbase_user || orgRelCorp.onbase_username || '').trim() || 'Sin configurar',
                 rule: 'Usuario Sesión (Relaciones Corporativas)'

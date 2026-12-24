@@ -3,11 +3,70 @@ import axios from 'axios';
 import { Plus, Edit, Trash2, Key, X, ShieldAlert, Upload, Download, Power, Zap, Search, Users, RefreshCw } from 'lucide-react';
 import QuickExpedientePermissionsModal from '../components/QuickExpedientePermissionsModal';
 
+const EMPTY_FORM = {
+    full_name: '',
+    document_no: '',
+    email: '',
+    area: '',
+    position: '',
+    role: 'user',
+    user_type: 'funcionario',
+    organization_id: '',
+    supervisor_id: '',
+    is_supervisor: 0,
+    contract_number: '',
+    contract_start_date: '',
+    contract_end_date: '',
+    password: ''
+};
+
+const getEffectiveUserType = (u) => {
+    if (u?.user_type) return u.user_type;
+    if (u?.role === 'admin') return 'administrador';
+    if (u?.role === 'instructor_fuid') return 'instructor_fuid';
+    if (String(u?.contract_number || '').trim()) return 'contratista';
+    return 'funcionario';
+};
+
+const mapUserTypeToRole = (t) => {
+    if (t === 'administrador') return 'admin';
+    if (t === 'instructor_fuid') return 'instructor_fuid';
+    return 'user';
+};
+
+const USER_TYPE_META = {
+    administrador: { label: 'Administrador', badgeClass: 'bg-purple-100 text-purple-800 border-purple-200' },
+    funcionario: { label: 'Funcionario', badgeClass: 'bg-sky-100 text-sky-800 border-sky-200' },
+    contratista: { label: 'Contratista', badgeClass: 'bg-blue-100 text-blue-800 border-blue-200' },
+    instructor_fuid: { label: 'Instructor FUID', badgeClass: 'bg-amber-100 text-amber-800 border-amber-200' }
+};
+
+const formatDateShort = (val) => {
+    if (!val) return '';
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return String(val);
+    return d.toLocaleString('es-CO', {
+        timeZone: 'America/Bogota',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+};
+
+const formatReasonLabel = (reason) => {
+    if (!reason) return 'Suspensión';
+    if (reason === 'TERMINACION_CONTRATO') return 'Terminación de contrato';
+    if (reason === 'SUSPENSION_MANUAL') return 'Suspensión manual';
+    return reason;
+};
+
 export default function UsersManagement() {
 
     const [users, setUsers] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
-    const [quickCategory, setQuickCategory] = useState('all'); // 'all' | 'supervisors' | 'user' | 'instructor_fuid' | 'admin' | 'suspended'
+    const [quickCategory, setQuickCategory] = useState('all'); // 'all' | 'administrador' | 'funcionario' | 'contratista' | 'instructor_fuid' | 'supervisors' | 'expiring' | 'suspended'
     const [supervisorFilter, setSupervisorFilter] = useState('all');
     const [showModal, setShowModal] = useState(false);
     const [showTrdModal, setShowTrdModal] = useState(false);
@@ -21,19 +80,7 @@ export default function UsersManagement() {
     const [userTrdPerms, setUserTrdPerms] = useState([]);
     const [allTrdItems, setAllTrdItems] = useState([]);
     const [trdSearchTerm, setTrdSearchTerm] = useState('');
-    const [formData, setFormData] = useState({
-        full_name: '',
-        document_no: '',
-        email: '',
-        area: '',
-        position: '',
-        role: 'user',
-        organization_id: '',
-        supervisor_id: '',
-        is_supervisor: 0,
-        contract_number: '',
-        password: '' // Only for creation or reset
-    });
+    const [formData, setFormData] = useState(EMPTY_FORM);
     const [dependencies, setDependencies] = useState([]);
     const [error, setError] = useState('');
     const [selectedUserIds, setSelectedUserIds] = useState([]);
@@ -72,16 +119,35 @@ export default function UsersManagement() {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (formData.user_type === 'contratista') {
+            if (!formData.contract_start_date || !formData.contract_end_date) {
+                setError('Para contratistas, la fecha de inicio y fecha final del contrato son obligatorias.');
+                return;
+            }
+            if (formData.contract_end_date < formData.contract_start_date) {
+                setError('La fecha final del contrato no puede ser anterior a la fecha de inicio.');
+                return;
+            }
+        }
+        const payload = {
+            ...formData,
+            role: mapUserTypeToRole(formData.user_type)
+        };
         try {
+            let res;
             if (editingUser) {
-                await axios.put(`/api/users/${editingUser.id}`, formData);
+                res = await axios.put(`/api/users/${editingUser.id}`, payload);
             } else {
-                await axios.post('/api/users', formData);
+                res = await axios.post('/api/users', payload);
+            }
+            if (res?.data?.message && typeof window.showToast === 'function') {
+                window.showToast(res.data.message, res.data.auto_suspended ? 'warning' : 'success');
             }
             fetchUsers();
             setShowModal(false);
             setEditingUser(null);
-            setFormData({ full_name: '', document_no: '', email: '', area: '', position: '', role: 'user', organization_id: '', supervisor_id: '', is_supervisor: 0, contract_number: '', password: '' });
+            setFormData(EMPTY_FORM);
+            setError('');
         } catch (err) {
             console.error("Error saving user:", err);
             setError(err.response?.data?.error || 'Error al guardar usuario');
@@ -89,6 +155,7 @@ export default function UsersManagement() {
     };
 
     const handleEdit = (user) => {
+        const effType = getEffectiveUserType(user);
         setEditingUser(user);
         setFormData({
             full_name: user.full_name,
@@ -96,12 +163,15 @@ export default function UsersManagement() {
             email: user.email || '',
             area: user.area || '',
             position: user.position || '',
-            role: user.role || 'user',
+            role: mapUserTypeToRole(effType),
+            user_type: effType,
             organization_id: user.organization_id || '',
             supervisor_id: user.supervisor_id || '',
             is_supervisor: Number(user.is_supervisor) === 1 ? 1 : 0,
             contract_number: user.contract_number || '',
-            password: '' // Don't populate password on edit
+            contract_start_date: user.contract_start_date || '',
+            contract_end_date: user.contract_end_date || '',
+            password: ''
         });
         setShowModal(true);
     };
@@ -350,20 +420,25 @@ export default function UsersManagement() {
 
     const counts = useMemo(() => ({
         all: users.length,
+        administrador: users.filter(u => getEffectiveUserType(u) === 'administrador').length,
+        funcionario: users.filter(u => getEffectiveUserType(u) === 'funcionario').length,
+        contratista: users.filter(u => getEffectiveUserType(u) === 'contratista').length,
+        instructor_fuid: users.filter(u => getEffectiveUserType(u) === 'instructor_fuid').length,
         supervisors: users.filter(u => Number(u.is_supervisor) === 1).length,
-        contractors: users.filter(u => u.role === 'user' && Number(u.is_supervisor) !== 1).length,
-        instructorsFuid: users.filter(u => u.role === 'instructor_fuid').length,
-        admins: users.filter(u => u.role === 'admin').length,
+        expiring: users.filter(u => u.contract_status === 'POR_VENCER').length,
         suspended: users.filter(u => Number(u.is_active) !== 1).length,
     }), [users]);
 
     const filteredUsers = useMemo(() => {
         const q = searchTerm.trim().toLowerCase();
         return users.filter(u => {
+            const effType = getEffectiveUserType(u);
+            if (quickCategory === 'administrador' && effType !== 'administrador') return false;
+            if (quickCategory === 'funcionario' && effType !== 'funcionario') return false;
+            if (quickCategory === 'contratista' && effType !== 'contratista') return false;
+            if (quickCategory === 'instructor_fuid' && effType !== 'instructor_fuid') return false;
             if (quickCategory === 'supervisors' && Number(u.is_supervisor) !== 1) return false;
-            if (quickCategory === 'user' && (u.role !== 'user' || Number(u.is_supervisor) === 1)) return false;
-            if (quickCategory === 'instructor_fuid' && u.role !== 'instructor_fuid') return false;
-            if (quickCategory === 'admin' && u.role !== 'admin') return false;
+            if (quickCategory === 'expiring' && u.contract_status !== 'POR_VENCER') return false;
             if (quickCategory === 'suspended' && Number(u.is_active) === 1) return false;
 
             if (supervisorFilter === 'none' && u.supervisor_id) return false;
@@ -441,7 +516,7 @@ export default function UsersManagement() {
                         <button
                             onClick={() => {
                                 setEditingUser(null);
-                                setFormData({ full_name: '', document_no: '', email: '', area: '', position: '', role: 'user', organization_id: '', supervisor_id: '', is_supervisor: 0, contract_number: '', password: '' });
+                                setFormData(EMPTY_FORM);
                                 setShowModal(true);
                             }}
                             className="bg-[#1D4ED8] hover:bg-[#1E40AF] text-white px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer"
@@ -461,11 +536,13 @@ export default function UsersManagement() {
                     <div className="flex flex-wrap items-center gap-1.5">
                         {[
                             { id: 'all', label: `👥 Todos (${counts.all})`, activeClass: 'bg-slate-800 text-white border-slate-800' },
-                            { id: 'supervisors', label: `👔 Supervisores (${counts.supervisors})`, activeClass: 'bg-blue-600 text-white border-blue-600' },
-                            { id: 'user', label: `📁 Contratistas / Usuarios (${counts.contractors})`, activeClass: 'bg-[#003893] text-white border-[#003893]' },
-                            { id: 'instructor_fuid', label: `📄 Instructores FUID (${counts.instructorsFuid})`, activeClass: 'bg-amber-600 text-white border-amber-600' },
-                            { id: 'admin', label: `🛡️ Admins (${counts.admins})`, activeClass: 'bg-purple-600 text-white border-purple-600' },
-                            { id: 'suspended', label: `🚫 Suspendidos (${counts.suspended})`, activeClass: 'bg-red-600 text-white border-red-600' },
+                            { id: 'administrador', label: `🛡️ Administradores (${counts.administrador})`, activeClass: 'bg-purple-600 text-white border-purple-600' },
+                            { id: 'funcionario', label: `🏛️ Funcionarios (${counts.funcionario})`, activeClass: 'bg-sky-700 text-white border-sky-700' },
+                            { id: 'contratista', label: `📋 Contratistas (${counts.contratista})`, activeClass: 'bg-[#003893] text-white border-[#003893]' },
+                            { id: 'instructor_fuid', label: `📄 Instructores FUID (${counts.instructor_fuid})`, activeClass: 'bg-amber-600 text-white border-amber-600' },
+                            { id: 'supervisors', label: `👔 Supervisores (${counts.supervisors})`, activeClass: 'bg-indigo-600 text-white border-indigo-600' },
+                            { id: 'expiring', label: `⏳ Por vencer ≤15d (${counts.expiring})`, activeClass: 'bg-orange-600 text-white border-orange-600' },
+                            { id: 'suspended', label: `🚫 Terminados / Suspendidos (${counts.suspended})`, activeClass: 'bg-red-600 text-white border-red-600' },
                         ].map(pill => {
                             const active = quickCategory === pill.id;
                             return (
@@ -600,7 +677,7 @@ export default function UsersManagement() {
                                 <th className="px-3 py-2.5 text-left text-[11px] font-bold text-slate-600 uppercase tracking-wider min-w-[190px]">Nombre y Correo</th>
                                 <th className="px-3 py-2.5 text-left text-[11px] font-bold text-slate-600 uppercase tracking-wider min-w-[165px]">Dependencia / Cargo</th>
                                 <th className="px-3 py-2.5 text-left text-[11px] font-bold text-slate-600 uppercase tracking-wider min-w-[160px]">Supervisor</th>
-                                <th className="px-3 py-2.5 text-center text-[11px] font-bold text-slate-600 uppercase tracking-wider w-[120px]">Rol / Estado</th>
+                                <th className="px-3 py-2.5 text-center text-[11px] font-bold text-slate-600 uppercase tracking-wider w-[155px]">Tipo / Estado</th>
                                 <th className="px-3 py-2.5 text-right text-[11px] font-bold text-slate-600 uppercase tracking-wider sticky right-0 bg-slate-50 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] w-[215px]">Acciones</th>
                             </tr>
                         </thead>
@@ -624,11 +701,37 @@ export default function UsersManagement() {
                                     <td className="px-3 py-2.5 align-middle">
                                         <div className="font-mono text-xs font-bold text-slate-800">{user.document_no}</div>
                                         {user.contract_number && (
-                                            <div className="text-[10px] font-semibold text-slate-500 bg-slate-100 inline-block px-1.5 py-0.5 rounded mt-0.5 max-w-[130px] truncate" title={user.contract_number}>
+                                            <div className="text-[10px] font-semibold text-slate-500 bg-slate-100 inline-block px-1.5 py-0.5 rounded mt-0.5 max-w-[140px] truncate" title={user.contract_number}>
                                                 {user.contract_number}
                                             </div>
-                                    )}
-                                </td>
+                                        )}
+                                        {getEffectiveUserType(user) === 'contratista' && (
+                                            <div className="mt-1 space-y-0.5">
+                                                {(user.contract_start_date || user.contract_end_date) ? (
+                                                    <div className="text-[10px] font-mono text-slate-600 leading-tight">
+                                                        {user.contract_start_date || '—'} → {user.contract_end_date || '—'}
+                                                    </div>
+                                                ) : (
+                                                    <div className="text-[10px] text-amber-700 font-semibold">Sin fechas de contrato</div>
+                                                )}
+                                                {user.contract_status === 'TERMINADO' && (
+                                                    <span className="inline-block text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-red-100 text-red-800 border border-red-200">
+                                                        Contrato terminado
+                                                    </span>
+                                                )}
+                                                {user.contract_status === 'POR_VENCER' && (
+                                                    <span className="inline-block text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 border border-orange-200">
+                                                        Vence en {user.days_remaining} día(s)
+                                                    </span>
+                                                )}
+                                                {user.contract_status === 'VIGENTE' && (
+                                                    <span className="inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                        Vigente ({user.days_remaining}d)
+                                                    </span>
+                                                )}
+                                            </div>
+                                        )}
+                                    </td>
                                 <td className="px-3 py-2.5 align-middle max-w-[250px]">
                                     <div className="font-bold text-xs sm:text-[13px] text-slate-900 leading-snug flex flex-wrap items-center gap-1.5">
                                         <span className="break-words">{user.full_name}</span>
@@ -665,23 +768,31 @@ export default function UsersManagement() {
                                         )}
                                     </td>
                                     <td className="px-3 py-2.5 align-middle text-center">
-                                        <div className="flex flex-col items-center gap-1">
-                                            <span className={`px-2 py-0.5 inline-flex text-[10.5px] font-bold rounded-full whitespace-nowrap ${user.role === 'admin'
-                                                ? 'bg-purple-100 text-purple-800'
-                                                : user.role === 'instructor_fuid'
-                                                    ? 'bg-amber-100 text-amber-800'
-                                                    : 'bg-blue-100 text-blue-800'
-                                                }`}>
-                                                {user.role === 'instructor_fuid' ? 'Instructor FUID' : user.role}
-                                            </span>
-                                            <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${Number(user.is_active) === 1
-                                                ? 'bg-[#DBEAFE] text-[#0C2146] border-[#93C5FD]'
-                                                : 'bg-[#FEE2E2] text-[#B91C1C] border-[#FCA5A5]'
-                                                }`}>
-                                                <span className={`w-1.5 h-1.5 rounded-full ${Number(user.is_active) === 1 ? 'bg-[#003893]' : 'bg-[#CE1126]'}`} />
-                                                {Number(user.is_active) === 1 ? 'Activo' : 'Suspendido'}
-                                            </span>
-                                        </div>
+                                        {(() => {
+                                            const effType = getEffectiveUserType(user);
+                                            const meta = USER_TYPE_META[effType] || USER_TYPE_META.funcionario;
+                                            const isAct = Number(user.is_active) === 1;
+                                            return (
+                                                <div className="flex flex-col items-center gap-1">
+                                                    <span className={`px-2 py-0.5 inline-flex text-[10px] font-extrabold rounded-full border whitespace-nowrap ${meta.badgeClass}`}>
+                                                        {meta.label}
+                                                    </span>
+                                                    <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${isAct
+                                                        ? 'bg-[#DBEAFE] text-[#0C2146] border-[#93C5FD]'
+                                                        : 'bg-[#FEE2E2] text-[#B91C1C] border-[#FCA5A5]'
+                                                        }`}>
+                                                        <span className={`w-1.5 h-1.5 rounded-full ${isAct ? 'bg-[#003893]' : 'bg-[#CE1126]'}`} />
+                                                        {isAct ? 'Activo' : (user.suspended_reason === 'TERMINACION_CONTRATO' ? 'Terminado' : 'Suspendido')}
+                                                    </span>
+                                                    {!isAct && (user.suspended_at || user.suspended_reason) && (
+                                                        <div className="text-[9.5px] leading-tight text-red-700 max-w-[155px]" title={`${formatReasonLabel(user.suspended_reason)}${user.suspended_by_name ? ` · por ${user.suspended_by_name}` : ''}`}>
+                                                            <div className="font-semibold">{formatReasonLabel(user.suspended_reason)}</div>
+                                                            {user.suspended_at && <div className="text-slate-500 font-mono">{formatDateShort(user.suspended_at)}</div>}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                     </td>
                                     <td className="px-2.5 py-2.5 align-middle whitespace-nowrap sticky right-0 bg-white group-hover:bg-slate-50 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
                                         <div className="flex items-center justify-end gap-1">
@@ -851,43 +962,100 @@ export default function UsersManagement() {
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700">No. Contrato (Opcional)</label>
-                                        <input
-                                            type="text"
-                                            name="contract_number"
-                                            value={formData.contract_number || ''}
-                                            onChange={handleInputChange}
-                                            placeholder="Ej: CO1.PCCNTR.9200490"
-                                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 border p-2 text-sm"
-                                        />
+                                        <label className="block text-sm font-medium text-gray-700">Tipo de Usuario</label>
+                                        <select
+                                            name="user_type"
+                                            value={formData.user_type}
+                                            onChange={(e) => {
+                                                const nextType = e.target.value;
+                                                setFormData(prev => ({
+                                                    ...prev,
+                                                    user_type: nextType,
+                                                    role: mapUserTypeToRole(nextType),
+                                                    ...(nextType !== 'contratista' ? { contract_start_date: '', contract_end_date: '' } : {})
+                                                }));
+                                            }}
+                                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 border p-2 text-sm font-semibold"
+                                        >
+                                            <option value="funcionario">Funcionario (Sin fecha de vencimiento)</option>
+                                            <option value="contratista">Contratista (Con fechas de contrato)</option>
+                                            <option value="administrador">Administrador</option>
+                                            <option value="instructor_fuid">Instructor FUID (Solo Descarga FUID)</option>
+                                        </select>
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-4">
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700">Rol</label>
-                                        <select
-                                            name="role"
-                                            value={formData.role}
-                                            onChange={handleInputChange}
-                                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 border p-2"
-                                        >
-                                            <option value="user">Usuario / Contratista</option>
-                                            <option value="instructor_fuid">Instructor (Solo Descarga FUID)</option>
-                                            <option value="admin">Administrador</option>
-                                        </select>
-                                    </div>
-                                    <div className="flex items-end pb-2">
-                                        <label className="inline-flex items-center gap-2 cursor-pointer text-sm font-semibold text-blue-800">
+                                {formData.user_type === 'contratista' && (
+                                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 space-y-2.5">
+                                        <div className="text-xs font-extrabold text-[#003893] uppercase tracking-wide">
+                                            Vigencia del Contrato (Suspensión Automática al Vencer)
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-semibold text-gray-700">No. de Contrato</label>
                                             <input
-                                                type="checkbox"
-                                                checked={Number(formData.is_supervisor) === 1}
-                                                onChange={(e) => setFormData(prev => ({ ...prev, is_supervisor: e.target.checked ? 1 : 0 }))}
-                                                className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                type="text"
+                                                name="contract_number"
+                                                value={formData.contract_number || ''}
+                                                onChange={handleInputChange}
+                                                placeholder="Ej: CO1.PCCNTR.9200490"
+                                                className="mt-1 block w-full rounded-md border-gray-300 bg-white border p-2 text-sm"
                                             />
-                                            Es Supervisor de Contrato
-                                        </label>
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            <div>
+                                                <label className="block text-xs font-semibold text-gray-700">Fecha Inicio *</label>
+                                                <input
+                                                    type="date"
+                                                    name="contract_start_date"
+                                                    value={formData.contract_start_date || ''}
+                                                    onChange={handleInputChange}
+                                                    required
+                                                    className="mt-1 block w-full rounded-md border-gray-300 bg-white border p-2 text-sm"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-semibold text-gray-700">Fecha Final (Terminación) *</label>
+                                                <input
+                                                    type="date"
+                                                    name="contract_end_date"
+                                                    value={formData.contract_end_date || ''}
+                                                    onChange={handleInputChange}
+                                                    required
+                                                    className="mt-1 block w-full rounded-md border-gray-300 bg-white border p-2 text-sm"
+                                                />
+                                            </div>
+                                        </div>
+                                        <p className="text-[11px] text-slate-600 m-0">
+                                            Al finalizar el día de la <strong>Fecha Final</strong> (hora Colombia), la cuenta se suspenderá automáticamente y registrará el motivo <em>Terminación de contrato</em>.
+                                        </p>
                                     </div>
+                                )}
+
+                                {editingUser && Number(editingUser.is_active) !== 1 && (
+                                    <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-800 space-y-1">
+                                        <div className="font-bold">Cuenta actualmente suspendida · {formatReasonLabel(editingUser.suspended_reason)}</div>
+                                        {editingUser.suspended_at && (
+                                            <div>Fecha/hora de suspensión: <strong>{formatDateShort(editingUser.suspended_at)}</strong></div>
+                                        )}
+                                        {editingUser.suspended_by_name && (
+                                            <div>Suspendida por: <strong>{editingUser.suspended_by_name}</strong></div>
+                                        )}
+                                        {editingUser.suspended_reason === 'TERMINACION_CONTRATO' && (
+                                            <div className="text-red-700">Para reactivarla, actualice la Fecha Final del contrato y luego pulse <strong>Activar</strong> en la tabla.</div>
+                                        )}
+                                    </div>
+                                )}
+
+                                <div className="flex items-center py-1">
+                                    <label className="inline-flex items-center gap-2 cursor-pointer text-sm font-semibold text-blue-800">
+                                        <input
+                                            type="checkbox"
+                                            checked={Number(formData.is_supervisor) === 1}
+                                            onChange={(e) => setFormData(prev => ({ ...prev, is_supervisor: e.target.checked ? 1 : 0 }))}
+                                            className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                        />
+                                        Es Supervisor de Contrato
+                                    </label>
                                 </div>
 
                                 <div>

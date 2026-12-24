@@ -3,8 +3,9 @@ const router = express.Router();
 const db = require('../database');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { requireAuth, requireAdmin } = require('../middleware/authMiddleware');
+const { requireAuth, requireAdmin, invalidateUserActiveCache } = require('../middleware/authMiddleware');
 const { getCurrentLicenseStatus } = require('../middleware/licenseGuard');
+const { isContractExpired, formatYmd } = require('../utils/userLifecycle');
 
 const SECRET_KEY = process.env.JWT_SECRET || 'Aut0m4t1z4d0r2026%*SecretKeySuperSeguraSena2026!#';
 
@@ -35,8 +36,30 @@ router.post('/login', (req, res) => {
             return res.status(401).json({ error: 'Usuario no encontrado' });
         }
 
+        const endYmd = formatYmd(user.contract_end_date);
+        if (isContractExpired(user)) {
+            console.warn('[AUTH] Contractor contract expired');
+            db.run(
+                `UPDATE users
+                 SET is_active = 0,
+                     suspended_at = COALESCE(suspended_at, CURRENT_TIMESTAMP),
+                     suspended_reason = 'TERMINACION_CONTRATO',
+                     suspended_by = NULL
+                 WHERE id = ?`,
+                [user.id],
+                () => {}
+            );
+            invalidateUserActiveCache([user.id]);
+            try { logActivity(user.id, user.full_name, user.role, 'LOGIN_FALLIDO_CONTRATO_TERMINADO', `Intento de ingreso con contrato finalizado el ${endYmd}`, req.ip); } catch (e) {}
+            return res.status(401).json({ error: `Su contrato finalizó el ${endYmd} y su cuenta fue suspendida automáticamente. Contacte al administrador.` });
+        }
+
         if (user.is_active === 0 || user.is_active === false || user.is_active === '0') {
             console.warn('[AUTH] User suspended');
+            if (user.suspended_reason === 'TERMINACION_CONTRATO' && endYmd) {
+                try { logActivity(user.id, user.full_name, user.role, 'LOGIN_FALLIDO_CONTRATO_TERMINADO', `Cuenta suspendida por terminación de contrato (${endYmd}) intentó ingresar`, req.ip); } catch (e) {}
+                return res.status(401).json({ error: `Su contrato finalizó el ${endYmd} y su cuenta fue suspendida automáticamente. Contacte al administrador.` });
+            }
             try { logActivity(user.id, user.full_name, user.role, 'LOGIN_FALLIDO_CUENTA_SUSPENDIDA', `Cuenta suspendida intentó ingresar: ${user.full_name}`, req.ip); } catch (e) {}
             return res.status(401).json({ error: 'Su cuenta ha sido suspendida. Contacte al administrador.' });
         }
@@ -69,6 +92,7 @@ router.post('/login', (req, res) => {
             {
                 id: user.id,
                 role: user.role,
+                user_type: user.user_type || null,
                 name: user.full_name,
                 organization_id: user.organization_id || null,
                 is_supervisor: Number(user.is_supervisor) === 1 ? 1 : 0,
@@ -93,10 +117,13 @@ router.post('/login', (req, res) => {
                 id: user.id,
                 name: user.full_name,
                 role: user.role,
+                user_type: user.user_type || null,
                 organization_id: user.organization_id || null,
                 is_supervisor: Number(user.is_supervisor) === 1 ? 1 : 0,
                 supervisor_id: user.supervisor_id || null,
                 contract_number: user.contract_number || null,
+                contract_start_date: formatYmd(user.contract_start_date),
+                contract_end_date: endYmd,
                 mustChangePassword: user.role === 'instructor_fuid'
                     ? false
                     : (user.must_change_password === 1 || user.must_change_password === true)
