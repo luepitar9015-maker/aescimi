@@ -21,8 +21,11 @@ const { spawn } = require('child_process');
 const { pipeline } = require('stream/promises');
 const { pool } = require('../database_pg');
 
-const OLD_CIMI_DEFAULT_URL = 'https://sena4.sharepoint.com/teams/CENTROINDUSTRIALDEMATENIMIENTOINTEGRAL/Gestin%20Documental/Forms/AllItems.aspx';
-const CIMI_DEFAULT_URL = 'https://sena4.sharepoint.com/:f:/t/CENTROINDUSTRIALDEMATENIMIENTOINTEGRAL/IgBpYiHLyLfHSqt7hbNZ4mUwASoOcD462jo9TCYFx5fFpNY?e=WMZd8T';
+const OLD_CIMI_URLS = [
+    'https://sena4.sharepoint.com/teams/CENTROINDUSTRIALDEMATENIMIENTOINTEGRAL/Gestin%20Documental/Forms/AllItems.aspx',
+    'https://sena4.sharepoint.com/:f:/t/CENTROINDUSTRIALDEMATENIMIENTOINTEGRAL/IgBpYiHLyLfHSqt7hbNZ4mUwASoOcD462jo9TCYFx5fFpNY?e=WMZd8T',
+];
+const CIMI_DEFAULT_URL = 'https://sena4.sharepoint.com/:f:/t/CENTROINDUSTRIALDEMATENIMIENTOINTEGRAL/IgBpYiHLyLfHSqt7hbNZ4mUwASoOcD462jo9TCYFx5fFpNY?e=9b2sep';
 
 const CHUNK_SIZE = 8 * 1024 * 1024; // 8 MB chunks para archivos > 15 MB
 const SIMPLE_UPLOAD_LIMIT = 15 * 1024 * 1024; // 15 MB
@@ -146,12 +149,16 @@ function getSession(targetId) {
             authPrompt: null,
             currentUrl: '',
             userEmail: '',
+            userPassword: '',
+            hasSavedPassword: false,
             resolvedFolder: '',
             lastFrame: null,
             lastFrameAt: 0,
             logs: [],
             frameTimer: null,
             _capturing: false,
+            _triedAutoEmail: false,
+            _triedAutoPass: false,
             _clickedAuthPushCount: 0,
             _clickedUsePassCount: 0,
             _clickedVerifyCount: 0,
@@ -176,6 +183,48 @@ function addJobLog(job, msg) {
     if (job.logs.length > 400) job.logs.shift();
 }
 
+async function loadSavedTargetCreds(targetId) {
+    const id = Number(targetId);
+    const emailKey = `sp_custody_email_${id}`;
+    const passKey = `sp_custody_pass_${id}`;
+    try {
+        const res = await pool.query(
+            `SELECT key, value FROM system_settings WHERE key = ANY($1::text[])`,
+            [[emailKey, passKey]]
+        );
+        const map = {};
+        for (const r of (res.rows || [])) map[r.key] = String(r.value || '').trim();
+        return {
+            email: map[emailKey] || '',
+            password: map[passKey] || ''
+        };
+    } catch (_) {
+        return { email: '', password: '' };
+    }
+}
+
+async function saveTargetCreds(targetId, email, password) {
+    const id = Number(targetId);
+    const emailKey = `sp_custody_email_${id}`;
+    const passKey = `sp_custody_pass_${id}`;
+    try {
+        if (email && String(email).trim()) {
+            await pool.query(
+                `INSERT INTO system_settings (key, value) VALUES ($1, $2)
+                 ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = CURRENT_TIMESTAMP`,
+                [emailKey, String(email).trim()]
+            );
+        }
+        if (password && String(password).trim()) {
+            await pool.query(
+                `INSERT INTO system_settings (key, value) VALUES ($1, $2)
+                 ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = CURRENT_TIMESTAMP`,
+                [passKey, String(password)]
+            );
+        }
+    } catch (_) {}
+}
+
 function getPublicSession(targetId) {
     const s = getSession(targetId);
     return {
@@ -187,6 +236,7 @@ function getPublicSession(targetId) {
         authPrompt: s.authPrompt,
         currentUrl: s.currentUrl,
         userEmail: s.userEmail,
+        hasSavedPassword: Boolean(s.hasSavedPassword || s.userPassword),
         resolvedFolder: s.resolvedFolder,
         hasFrame: Boolean(s.lastFrame),
         logs: s.logs.slice(-30)
@@ -316,13 +366,13 @@ async function ensureCustodySchema(targetPool = pool) {
              updated_at = CURRENT_TIMESTAMP
          WHERE regional_code = '68' AND center_code = '9224'
            AND (
-                library_url = $3
+                library_url = ANY($3::text[])
              OR library_url = ''
              OR library_url IS NULL
              OR LOWER(COALESCE(site_url, '')) LIKE '%-my.sharepoint.%'
              OR LOWER(COALESCE(library_server_rel, '')) LIKE '/personal/%'
            )`,
-        [CIMI_DEFAULT_URL, cimiParsed.site_url, OLD_CIMI_DEFAULT_URL]
+        [CIMI_DEFAULT_URL, cimiParsed.site_url, OLD_CIMI_URLS]
     );
 
     await targetPool.query(
@@ -602,8 +652,12 @@ async function detectAuthState(sess) {
             return { type: 'CHOOSE_USE_PASSWORD', heading };
         }
 
-        const passInput = document.querySelector('input[type="password"][name="passwd"], input#i0118');
-        if (passInput && passInput.offsetParent !== null) {
+        const passInput = Array.from(document.querySelectorAll('input[type="password"][name="passwd"], input#i0118, input[type="password"]')).find(el => {
+            if (el.offsetParent === null || el.getAttribute('aria-hidden') === 'true' || el.disabled || el.readOnly) return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        });
+        if (passInput) {
             const errEl = document.querySelector('#passwordError, .error');
             return { type: 'NEED_PASSWORD', hasPassInput: true, error: errEl?.innerText?.trim() || '', heading };
         }
@@ -616,8 +670,12 @@ async function detectAuthState(sess) {
             return { type: 'CHOOSE_MFA_METHOD', heading };
         }
 
-        const emailInput = document.querySelector('input[type="email"][name="loginfmt"], input#i0116');
-        if (emailInput && emailInput.offsetParent !== null) {
+        const emailInput = Array.from(document.querySelectorAll('input[type="email"][name="loginfmt"], input#i0116, input[type="email"]')).find(el => {
+            if (el.offsetParent === null || el.getAttribute('aria-hidden') === 'true' || el.disabled || el.readOnly) return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        });
+        if (emailInput) {
             const errEl = document.querySelector('#usernameError, .error');
             return { type: 'NEED_EMAIL', hasEmailInput: true, error: errEl?.innerText?.trim() || '', heading };
         }
@@ -688,6 +746,56 @@ async function detectAuthState(sess) {
     return { needsAuth: true, url, ...info };
 }
 
+async function fillVisibleInputAndSubmit(page, selectorList, textValue) {
+    if (!page || page.isClosed() || !textValue) return false;
+    await flushMicrosoftLoginAnimations(page);
+    const focused = await page.evaluate((sels) => {
+        for (const sel of sels) {
+            const candidates = Array.from(document.querySelectorAll(sel));
+            const el = candidates.find(c => {
+                if (c.offsetParent === null || c.getAttribute('aria-hidden') === 'true' || c.disabled || c.readOnly) return false;
+                const r = c.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+            });
+            if (el) {
+                el.focus();
+                el.value = '';
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                return true;
+            }
+        }
+        return false;
+    }, selectorList).catch(() => false);
+
+    if (!focused) return false;
+    await sleep(100);
+    await page.keyboard.down('Control').catch(() => {});
+    await page.keyboard.press('KeyA').catch(() => {});
+    await page.keyboard.up('Control').catch(() => {});
+    await page.keyboard.press('Backspace').catch(() => {});
+    await page.keyboard.type(String(textValue), { delay: 25 });
+    await sleep(250);
+
+    const clicked = await page.evaluate(() => {
+        const btns = Array.from(document.querySelectorAll('#idSIButton9, button[type="submit"], input[type="submit"]'));
+        const btn = btns.find(b => {
+            if (b.offsetParent === null || b.disabled) return false;
+            const r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        });
+        if (btn) {
+            btn.click();
+            return true;
+        }
+        return false;
+    }).catch(() => false);
+
+    if (!clicked) {
+        await page.keyboard.press('Enter').catch(() => {});
+    }
+    return true;
+}
+
 async function advanceMicrosoftAuthSteps(sess, auth) {
     const page = sess.page;
     if (!page || page.isClosed() || !auth?.needsAuth) return false;
@@ -696,6 +804,70 @@ async function advanceMicrosoftAuthSteps(sess, auth) {
         addSessionLog(sess, 'Aceptando "¿Mantener la sesión iniciada?"...');
         await page.click('#idSIButton9, input[type="submit"], button[type="submit"]').catch(() => {});
         await sleep(1800);
+        await flushMicrosoftLoginAnimations(page);
+        return true;
+    }
+
+    if (auth.type === 'PICK_ACCOUNT') {
+        if (auth.hasAccountTile && (!sess.userEmail || auth.hasAccountTile)) {
+            addSessionLog(sess, `Seleccionando cuenta institucional ${sess.userEmail || '@sena.edu.co'}...`);
+            await page.evaluate((targetEmail) => {
+                const lowerEmail = String(targetEmail || '').toLowerCase().trim();
+                const tile =
+                    (lowerEmail ? (document.querySelector(`[data-test-id="${lowerEmail}"] .table`) || document.querySelector(`[data-test-id="${lowerEmail}"]`)) : null) ||
+                    document.querySelector('#tilesHolder [data-test-id*="sena.edu.co"] .table') ||
+                    document.querySelector('#tilesHolder [data-test-id*="sena.edu.co"]') ||
+                    Array.from(document.querySelectorAll('#tilesHolder .table, #tilesHolder [role="listitem"], #tilesHolder [role="button"]')).find(
+                        el => el.offsetParent !== null && el.id !== 'otherTile' && (el.innerText || '').toLowerCase().includes('sena.edu.co')
+                    );
+                if (tile) tile.click();
+            }, sess.userEmail).catch(() => {});
+            await sleep(2000);
+            await flushMicrosoftLoginAnimations(page);
+            return true;
+        } else if (auth.hasOtherTile) {
+            addSessionLog(sess, 'Seleccionando "Usar otra cuenta"...');
+            await page.click('#otherTile').catch(() => {});
+            await sleep(1800);
+            await flushMicrosoftLoginAnimations(page);
+            return true;
+        }
+    }
+
+    if (auth.type === 'NEED_EMAIL' && sess.userEmail && !sess._triedAutoEmail && !auth.error) {
+        sess._triedAutoEmail = true;
+        addSessionLog(sess, `Ingresando correo institucional: ${sess.userEmail}...`);
+        const ok = await fillVisibleInputAndSubmit(page, ['input[type="email"][name="loginfmt"]', 'input#i0116', 'input[type="email"]'], sess.userEmail);
+        if (ok) {
+            await sleep(2500);
+            await flushMicrosoftLoginAnimations(page);
+            return true;
+        }
+        sess._triedAutoEmail = false;
+    }
+
+    if (auth.type === 'NEED_PASSWORD') {
+        if (auth.error) {
+            addSessionLog(sess, `⚠️ Microsoft reportó error en contraseña: ${auth.error}`);
+            return false;
+        }
+        if (sess.userPassword && !sess._triedAutoPass) {
+            sess._triedAutoPass = true;
+            addSessionLog(sess, `Enviando contraseña guardada para ${sess.userEmail || 'cuenta M365'}...`);
+            const ok = await fillVisibleInputAndSubmit(page, ['input[type="password"][name="passwd"]', 'input#i0118', 'input[type="password"]'], sess.userPassword);
+            if (ok) {
+                await sleep(2800);
+                await flushMicrosoftLoginAnimations(page);
+                return true;
+            }
+            sess._triedAutoPass = false;
+        }
+    }
+
+    if (auth.type === 'FIDO_BRIDGE') {
+        addSessionLog(sess, 'Omitiendo solicitud de PIN / Windows Hello...');
+        await sleep(1200);
+        await flushMicrosoftLoginAnimations(page);
         return true;
     }
 
@@ -707,6 +879,7 @@ async function advanceMicrosoftAuthSteps(sess, auth) {
             if (btn) btn.click();
         }).catch(() => {});
         await sleep(1800);
+        await flushMicrosoftLoginAnimations(page);
         return true;
     }
 
@@ -722,6 +895,7 @@ async function advanceMicrosoftAuthSteps(sess, auth) {
             if (usePwd) usePwd.click();
         }).catch(() => {});
         await sleep(1800);
+        await flushMicrosoftLoginAnimations(page);
         return true;
     }
 
@@ -737,6 +911,7 @@ async function advanceMicrosoftAuthSteps(sess, auth) {
             if (authPush) authPush.click();
         }).catch(() => {});
         await sleep(2200);
+        await flushMicrosoftLoginAnimations(page);
         return true;
     }
 
@@ -745,6 +920,7 @@ async function advanceMicrosoftAuthSteps(sess, auth) {
         addSessionLog(sess, 'Solicitud anterior expiró; reenviando número a Microsoft Authenticator...');
         await page.click('#idA_SAOTCAS_Resend').catch(() => {});
         await sleep(2200);
+        await flushMicrosoftLoginAnimations(page);
         return true;
     }
 
@@ -1719,10 +1895,39 @@ exports.authStart = async (req, res) => {
         }
 
         const { sess, page } = await ensureBrowserPage(id);
-        addSessionLog(sess, `Abriendo SharePoint: ${target.library_url || target.site_url}`);
+        const saved = await loadSavedTargetCreds(id);
+        if (saved.email) sess.userEmail = saved.email;
+        if (saved.password) {
+            sess.userPassword = saved.password;
+            sess.hasSavedPassword = true;
+        }
+        sess._triedAutoEmail = false;
+        sess._triedAutoPass = false;
+        sess._clickedAuthPushCount = 0;
+        sess._clickedUsePassCount = 0;
+        sess._clickedVerifyCount = 0;
+        sess._autoResendCount = 0;
+
+        addSessionLog(sess, `Abriendo SharePoint: ${target.library_url || target.site_url}${saved.password ? ' (credenciales guardadas cargadas)' : ''}`);
         await page.goto(target.library_url || target.site_url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-        await sleep(3000);
-        const auth = await detectAuthState(sess);
+        await sleep(2800);
+
+        let auth = await detectAuthState(sess);
+        // Si ya existen credenciales guardadas, avanzar automáticamente hasta MFA o SharePoint (máx. 3 pasos)
+        if (auth.needsAuth && (sess.userEmail || sess.userPassword)) {
+            sess._loopBusy = true;
+            try {
+                for (let step = 0; step < 3; step++) {
+                    if (!auth.needsAuth || auth.type === 'MFA_NUMBER' || auth.type === 'MFA_OTP' || ((auth.type === 'NEED_PASSWORD' || auth.type === 'NEED_EMAIL') && auth.error)) break;
+                    const acted = await advanceMicrosoftAuthSteps(sess, auth);
+                    if (!acted) break;
+                    auth = await detectAuthState(sess);
+                }
+            } finally {
+                sess._loopBusy = false;
+            }
+        }
+
         await captureFrame(sess, true);
         if (auth.needsAuth) {
             ensureFrameCaptureLoop(sess);
@@ -1750,33 +1955,65 @@ exports.authFrame = (req, res) => {
 exports.authCredentials = async (req, res) => {
     const id = Number(req.params.id);
     const { email, password } = req.body || {};
-    if (!email && !password) return res.status(400).json({ error: 'Ingrese correo o contraseña.' });
+    const cleanEmail = String(email || '').trim();
+    const cleanPass = String(password || '');
+
     try {
-        const { sess, page } = await ensureBrowserPage(id);
-        if (email) {
-            sess.userEmail = String(email).trim();
-            const emailInput = await page.$('input[type="email"][name="loginfmt"], input#i0116');
-            if (emailInput) {
-                await emailInput.click({ clickCount: 3 });
-                await emailInput.type(String(email).trim(), { delay: 30 });
-                await Promise.all([page.click('#idSIButton9').catch(() => {}), sleep(2200)]);
+        const { sess } = await ensureBrowserPage(id);
+        const saved = await loadSavedTargetCreds(id);
+        const effectiveEmail = cleanEmail || sess.userEmail || saved.email || '';
+        const effectivePass = cleanPass || sess.userPassword || saved.password || '';
+
+        if (!effectiveEmail && !effectivePass) {
+            return res.status(400).json({ error: 'Ingrese correo o contraseña.' });
+        }
+
+        sess.userEmail = effectiveEmail;
+        sess.userPassword = effectivePass;
+        sess.hasSavedPassword = Boolean(effectivePass);
+        await saveTargetCreds(id, cleanEmail || undefined, cleanPass || undefined);
+
+        // Reiniciar banderas de intento para que aplique de inmediato las credenciales enviadas
+        sess._triedAutoEmail = false;
+        sess._triedAutoPass = false;
+        sess._clickedAuthPushCount = 0;
+        sess._clickedUsePassCount = 0;
+        sess._clickedVerifyCount = 0;
+        sess._autoResendCount = 0;
+
+        addSessionLog(sess, `Credenciales ${cleanPass ? 'guardadas y ' : ''}aplicadas para ${effectiveEmail || 'M365'}. Avanzando login...`);
+
+        let postAuth = { needsAuth: true, type: 'LOADING' };
+        sess._loopBusy = true;
+        try {
+            let waitedOnce = false;
+            for (let step = 0; step < 6; step++) {
+                postAuth = await detectAuthState(sess);
+                if (!postAuth.needsAuth) break;
+                if (
+                    postAuth.type === 'MFA_NUMBER' ||
+                    postAuth.type === 'MFA_OTP' ||
+                    (postAuth.type === 'NEED_PASSWORD' && postAuth.error) ||
+                    (postAuth.type === 'NEED_EMAIL' && postAuth.error)
+                ) {
+                    break;
+                }
+                const acted = await advanceMicrosoftAuthSteps(sess, postAuth);
+                if (acted) {
+                    waitedOnce = false;
+                    continue;
+                }
+                if (!waitedOnce) {
+                    waitedOnce = true;
+                    await sleep(1000);
+                    continue;
+                }
+                break;
             }
+        } finally {
+            sess._loopBusy = false;
         }
-        if (password) {
-            await page.waitForSelector('input[type="password"][name="passwd"], input#i0118', { timeout: 8000 }).catch(() => {});
-            const passInput = await page.$('input[type="password"][name="passwd"], input#i0118');
-            if (passInput) {
-                await passInput.click({ clickCount: 3 });
-                await passInput.type(String(password), { delay: 25 });
-                await Promise.all([page.click('#idSIButton9').catch(() => {}), sleep(3200)]);
-            }
-        }
-        const auth = await detectAuthState(sess);
-        if (auth.hasStayBtn) {
-            await page.click('#idSIButton9').catch(() => {});
-            await sleep(2500);
-        }
-        const postAuth = await detectAuthState(sess);
+
         if (!postAuth.needsAuth) {
             sess.status = 'ready';
             await resolveSharingLinkViaPage(id).catch(() => {});

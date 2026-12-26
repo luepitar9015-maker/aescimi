@@ -12,23 +12,33 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
     const [email, setEmail] = useState(target.session?.userEmail || '');
     const [password, setPassword] = useState('');
     const [otpCode, setOtpCode] = useState('');
+    const [manualText, setManualText] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const pollRef = useRef(null);
+    const emailSyncedRef = useRef(false);
 
     const authHeaders = () => {
         const token = localStorage.getItem('token');
         return token ? { Authorization: `Bearer ${token}` } : {};
     };
 
+    const syncSessionEmail = useCallback((sess) => {
+        if (!emailSyncedRef.current && sess?.userEmail) {
+            setEmail((prev) => prev || sess.userEmail);
+            emailSyncedRef.current = true;
+        }
+    }, []);
+
     const fetchFrame = useCallback(async () => {
         try {
             const res = await axios.get(`/api/sharepoint-custody/targets/${target.id}/auth/frame`, { headers: authHeaders() });
             setFrame(res.data.frame || null);
             setSession(res.data.session || { status: 'idle' });
+            syncSessionEmail(res.data.session);
             onSessionUpdate?.(target.id, res.data.session);
         } catch (_) {}
-    }, [target.id, onSessionUpdate]);
+    }, [target.id, onSessionUpdate, syncSessionEmail]);
 
     useEffect(() => {
         let mounted = true;
@@ -39,6 +49,7 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
                 const res = await axios.post(`/api/sharepoint-custody/targets/${target.id}/auth/start`, {}, { headers: authHeaders() });
                 if (!mounted) return;
                 setSession(res.data.session || { status: 'idle' });
+                syncSessionEmail(res.data.session);
                 onSessionUpdate?.(target.id, res.data.session);
                 await fetchFrame();
             } catch (err) {
@@ -53,7 +64,7 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
             mounted = false;
             if (pollRef.current) clearInterval(pollRef.current);
         };
-    }, [target.id, fetchFrame, onSessionUpdate]);
+    }, [target.id, fetchFrame, onSessionUpdate, syncSessionEmail]);
 
     const handleSubmitCreds = async (e) => {
         e.preventDefault();
@@ -135,6 +146,27 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
         }
     };
 
+    const handleDirectType = async (e) => {
+        e.preventDefault();
+        if (!manualText) return;
+        setBusy(true);
+        setError('');
+        try {
+            const res = await axios.post(
+                `/api/sharepoint-custody/targets/${target.id}/auth/type`,
+                { text: manualText, pressEnter: true },
+                { headers: authHeaders() }
+            );
+            setSession(res.data.session || {});
+            setManualText('');
+            await fetchFrame();
+        } catch (err) {
+            setError(err.response?.data?.error || err.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
     return (
         <div className="hierarchy-builder-overlay" style={{ zIndex: 1100 }}>
             <div className="hierarchy-modal" style={{ maxWidth: '920px', padding: '20px' }}>
@@ -165,8 +197,13 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
                 )}
 
                 {session.authPrompt && session.status !== 'ready' && !session.mfaNumber && (
-                    <div style={{ background: '#F1F5F9', border: '1px solid #CBD5E1', color: '#334155', padding: '8px 12px', borderRadius: '8px', marginBottom: '10px', fontSize: '13px' }}>
-                        {session.authPrompt}
+                    <div style={{ background: '#F1F5F9', border: '1px solid #CBD5E1', color: '#334155', padding: '8px 12px', borderRadius: '8px', marginBottom: '10px', fontSize: '13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span>{session.authPrompt}</span>
+                        {session.authStateType && (
+                            <span style={{ fontSize: '10px', fontWeight: 800, background: '#E2E8F0', color: '#0C2146', padding: '2px 7px', borderRadius: '999px' }}>
+                                Estado: {session.authStateType}
+                            </span>
+                        )}
                     </div>
                 )}
 
@@ -176,7 +213,7 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
                     </div>
                 )}
 
-                <form onSubmit={handleSubmitCreds} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                <form onSubmit={handleSubmitCreds} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
                     <input
                         type="email"
                         value={email}
@@ -188,13 +225,19 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
                         type="password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Contraseña Microsoft 365"
+                        placeholder={session.hasSavedPassword ? 'Contraseña guardada (escriba para cambiarla)' : 'Contraseña Microsoft 365'}
                         style={{ flex: 1, minWidth: '180px', padding: '8px 10px', borderRadius: '6px', border: '1px solid #CBD5E1' }}
                     />
                     <button type="submit" className="btn btn-primary" disabled={busy} style={{ width: 'auto', padding: '8px 16px' }}>
-                        {busy ? 'Enviando...' : 'Enviar credenciales'}
+                        {busy ? 'Enviando...' : 'Guardar y entrar'}
                     </button>
                 </form>
+
+                {session.hasSavedPassword && (
+                    <div style={{ fontSize: '11.5px', color: '#065F46', fontWeight: 700, marginBottom: '8px' }}>
+                        ✓ Contraseña guardada en el servidor — deje el campo vacío para reutilizarla o escriba una nueva para actualizarla.
+                    </div>
+                )}
 
                 {session.needsOtp && (
                     <form onSubmit={handleSubmitOtp} style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '10px', background: '#EFF6FF', border: '1px solid #93C5FD', padding: '8px 12px', borderRadius: '8px' }}>
@@ -214,13 +257,25 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
                     </form>
                 )}
 
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px', alignItems: 'center' }}>
                     <button type="button" className="btn-config" disabled={busy} onClick={handleResendMfa}>
                         <RefreshCw size={13} /> Reenviar número al celular / Cambiar método MFA
                     </button>
                     <button type="button" className="btn-config" disabled={busy} onClick={handleResetSession} style={{ borderColor: '#B91C1C', color: '#B91C1C' }}>
                         <Square size={12} /> Reiniciar sesión M365 limpia
                     </button>
+                    <form onSubmit={handleDirectType} style={{ display: 'flex', gap: '6px', marginLeft: 'auto', flexWrap: 'wrap' }}>
+                        <input
+                            type="text"
+                            value={manualText}
+                            onChange={(e) => setManualText(e.target.value)}
+                            placeholder="Texto directo al visor..."
+                            style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', width: '170px' }}
+                        />
+                        <button type="submit" className="btn-config" disabled={busy || !manualText}>
+                            Escribir texto directo en pantalla
+                        </button>
+                    </form>
                 </div>
 
                 <div style={{ border: '1px solid #CBD5E1', borderRadius: '8px', overflow: 'hidden', background: '#0F172A', minHeight: '300px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

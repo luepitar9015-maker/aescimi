@@ -1,0 +1,1 @@
+import{j as e}from"./index-DPfyfj3u.js";import{Q as i}from"./QuickExpedientePermissionsModal-CWl8w3B8.js";import"./vendor-react-1S3DLvm8.js";import"./vendor-icons-BKrv5pYc.js";function o(){return e.jsx("div",{className:"w-full min-w-0",children:e.jsx(i,{isOpen:!0,embedded:!0})})}export{o as default};
