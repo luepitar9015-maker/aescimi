@@ -1,8 +1,12 @@
 /**
  * Controlador Multi-SharePoint de Custodia y Copia de Seguridad.
+ * - Soporta tanto URLs directas de bibliotecas/carpetas SharePoint como enlaces compartidos (/:f:/t/..., /:f:/s/..., /:f:/p/...).
+ * - Resuelve automáticamente los enlaces compartidos a (site_url, library_server_rel) tras autenticar Microsoft 365.
  * - Aísla estrictamente los archivos por (regional_code, center_code).
- *   Ej.: 68/9224 (CIMI) solo copia documentos de dependencias del CIMI + respaldo opcional de BD PostgreSQL.
- *        68/1010 (Regional Santander) queda preparado para su propio SharePoint independiente.
+ *   Ej.: 68/9224 (CIMI) copia todas las carpetas del CIMI (incluidos registros heredados con org_id huérfano bajo /9224/ o /689224/)
+ *        + respaldo comprimido opcional de BD PostgreSQL.
+ * - Motor de copia masiva optimizado (concurrencia controlada, reintentos con Retry-After ante HTTP 429/503,
+ *   renovación atómica de FormDigestValue y salto rápido de archivos ya copiados).
  * - Usa modo 'copy' (copia de custodia): nunca borra los archivos locales del servidor.
  */
 
@@ -17,9 +21,13 @@ const { spawn } = require('child_process');
 const { pipeline } = require('stream/promises');
 const { pool } = require('../database_pg');
 
-const CIMI_DEFAULT_URL = 'https://sena4.sharepoint.com/teams/CENTROINDUSTRIALDEMATENIMIENTOINTEGRAL/Gestin%20Documental/Forms/AllItems.aspx';
+const OLD_CIMI_DEFAULT_URL = 'https://sena4.sharepoint.com/teams/CENTROINDUSTRIALDEMATENIMIENTOINTEGRAL/Gestin%20Documental/Forms/AllItems.aspx';
+const CIMI_DEFAULT_URL = 'https://sena4.sharepoint.com/:f:/t/CENTROINDUSTRIALDEMATENIMIENTOINTEGRAL/IgBpYiHLyLfHSqt7hbNZ4mUwASoOcD462jo9TCYFx5fFpNY?e=WMZd8T';
+
 const CHUNK_SIZE = 8 * 1024 * 1024; // 8 MB chunks para archivos > 15 MB
 const SIMPLE_UPLOAD_LIMIT = 15 * 1024 * 1024; // 15 MB
+const UPLOAD_CONCURRENCY = 4; // Workers paralelos para carga masiva (71k+ archivos)
+const MAX_HTTP_RETRIES = 5;
 
 const sessionsByTarget = new Map(); // targetId -> session object
 const jobsByTarget = new Map(); // targetId -> job object
@@ -49,25 +57,55 @@ function isAllowedSharePointUrl(rawUrl) {
     }
 }
 
+function isSharePointSharingLink(rawUrl) {
+    try {
+        const u = new URL(String(rawUrl || '').trim());
+        return /^\/:[a-z]:\/[a-z]\//i.test(u.pathname);
+    } catch (_) {
+        return false;
+    }
+}
+
 function parseSharePointLibraryUrl(rawUrl) {
     const trimmed = String(rawUrl || '').trim();
-    if (!trimmed) return { site_url: '', library_server_rel: '' };
+    if (!trimmed) return { site_url: '', library_server_rel: '', is_sharing_link: false };
     if (!isAllowedSharePointUrl(trimmed)) {
         throw new Error('La URL debe ser HTTPS y pertenecer a un dominio *.sharepoint.com o *.sharepoint.us');
     }
     const u = new URL(trimmed);
     const decodedPath = safeDecode(u.pathname).replace(/\/+$/, '');
-    const siteMatch = decodedPath.match(/^(\/(?:teams|sites)\/[^/]+)(?:\/(.*))?$/i);
-    if (!siteMatch) {
-        const siteUrl = `${u.origin}`;
-        const cleaned = decodedPath.replace(/\/Forms\/.*$/i, '').replace(/\/+$/, '');
-        return { site_url: siteUrl, library_server_rel: cleaned };
+
+    // Enlace compartido tipo /:f:/t/CENTROINDUSTRIAL.../token?e=...
+    const sharingMatch = decodedPath.match(/^\/:[a-z]:\/([tspg])\/([^/]+)/i);
+    if (sharingMatch) {
+        const kind = sharingMatch[1].toLowerCase();
+        const seg = sharingMatch[2];
+        let siteUrl = u.origin;
+        if (kind === 't') siteUrl = `${u.origin}/teams/${seg}`;
+        else if (kind === 's') siteUrl = `${u.origin}/sites/${seg}`;
+        else if (kind === 'p') siteUrl = `${u.origin}/personal/${seg}`;
+        // library_server_rel se resolverá automáticamente tras iniciar sesión en M365
+        return { site_url: siteUrl, library_server_rel: '', is_sharing_link: true };
     }
-    const sitePath = siteMatch[1];
-    let rest = String(siteMatch[2] || '').replace(/\/Forms\/.*$/i, '').replace(/\/+$/, '');
-    const siteUrl = `${u.origin}${sitePath}`;
-    const libraryServerRel = rest ? `${sitePath}/${rest}` : `${sitePath}/Documentos compartidos`;
-    return { site_url: siteUrl, library_server_rel: libraryServerRel };
+
+    // URL directa con ?id= o ?RootFolder= (ej. AllItems.aspx?id=%2Fteams%2F...%2FGESTION%20DOCUMENTAL%20CIMI%202026)
+    const idParam = u.searchParams.get('id') || u.searchParams.get('RootFolder') || '';
+    const siteMatch = decodedPath.match(/^(\/(?:teams|sites|personal)\/[^/]+)(?:\/(.*))?$/i);
+    if (siteMatch) {
+        const sitePath = siteMatch[1];
+        const siteUrl = `${u.origin}${sitePath}`;
+        if (idParam && idParam.startsWith('/')) {
+            return { site_url: siteUrl, library_server_rel: idParam.replace(/\/+$/, ''), is_sharing_link: false };
+        }
+        const rest = String(siteMatch[2] || '').replace(/\/Forms\/.*$/i, '').replace(/\/+$/, '');
+        const libraryServerRel = rest ? `${sitePath}/${rest}` : `${sitePath}/Documentos compartidos`;
+        return { site_url: siteUrl, library_server_rel: libraryServerRel, is_sharing_link: false };
+    }
+
+    const cleaned = idParam && idParam.startsWith('/')
+        ? idParam.replace(/\/+$/, '')
+        : decodedPath.replace(/\/Forms\/.*$/i, '').replace(/\/+$/, '');
+    return { site_url: u.origin, library_server_rel: cleaned, is_sharing_link: false };
 }
 
 function isMicrosoftLoginUrl(url = '') {
@@ -101,6 +139,7 @@ function getSession(targetId) {
             authPrompt: null,
             currentUrl: '',
             userEmail: '',
+            resolvedFolder: '',
             lastFrame: null,
             lastFrameAt: 0,
             logs: [],
@@ -133,6 +172,7 @@ function getPublicSession(targetId) {
         authPrompt: s.authPrompt,
         currentUrl: s.currentUrl,
         userEmail: s.userEmail,
+        resolvedFolder: s.resolvedFolder,
         hasFrame: Boolean(s.lastFrame),
         logs: s.logs.slice(-30)
     };
@@ -141,6 +181,14 @@ function getPublicSession(targetId) {
 function getPublicJob(targetId) {
     const j = jobsByTarget.get(Number(targetId));
     if (!j) return null;
+    const elapsedSec = Math.max(1, (Date.now() - new Date(j.startedAt).getTime()) / 1000);
+    const completedNow = j.transferred + j.errors;
+    const filesPerSec = completedNow > 0 ? Number((completedNow / elapsedSec).toFixed(2)) : 0;
+    const bytesPerSec = j.bytesTransferred > 0 ? Math.round(j.bytesTransferred / elapsedSec) : 0;
+    const remaining = Math.max(0, j.total - j.processed);
+    const etaSeconds = (j.status === 'running' && filesPerSec > 0 && remaining > 0)
+        ? Math.round(remaining / filesPerSec)
+        : 0;
     return {
         id: j.id,
         targetId: j.targetId,
@@ -152,11 +200,15 @@ function getPublicJob(targetId) {
         transferred: j.transferred,
         skipped: j.skipped,
         errors: j.errors,
+        bytesTransferred: j.bytesTransferred,
+        filesPerSec,
+        bytesPerSec,
+        etaSeconds,
         currentItem: j.currentItem,
         error: j.error,
         startedAt: j.startedAt,
         finishedAt: j.finishedAt,
-        logs: j.logs.slice(-50)
+        logs: j.logs.slice(-60)
     };
 }
 
@@ -221,17 +273,35 @@ async function ensureCustodySchema(targetPool = pool) {
         [
             '68',
             '9224',
-            'SharePoint CIMI · Centro Industrial de Mantenimiento Integral',
+            'SharePoint CIMI · GESTION DOCUMENTAL CIMI 2026',
             CIMI_DEFAULT_URL,
             cimiParsed.site_url,
             cimiParsed.library_server_rel,
-            'Custodia_CIMI',
+            '',
             'copy',
             1,
             1,
             'configurado',
-            'Listo para conectar Microsoft 365 e iniciar copias de custodia y respaldos BD.'
+            'Enlace compartido GESTION DOCUMENTAL CIMI 2026 listo. Conecte Microsoft 365 para resolver la carpeta e iniciar la copia masiva.'
         ]
+    );
+
+    // Migración idempotente: si el target 68/9224 aún tiene la URL antigua placeholder, actualizarlo al nuevo enlace compartido
+    await targetPool.query(
+        `UPDATE sharepoint_targets
+         SET name = 'SharePoint CIMI · GESTION DOCUMENTAL CIMI 2026',
+             library_url = $1,
+             site_url = $2,
+             library_server_rel = '',
+             base_folder = '',
+             enabled = 1,
+             include_db_backup = 1,
+             last_status = 'configurado',
+             last_message = 'Enlace compartido GESTION DOCUMENTAL CIMI 2026 listo. Conecte Microsoft 365 para resolver la carpeta e iniciar la copia masiva.',
+             updated_at = CURRENT_TIMESTAMP
+         WHERE regional_code = '68' AND center_code = '9224'
+           AND (library_url = $3 OR library_url = '' OR library_url IS NULL)`,
+        [CIMI_DEFAULT_URL, cimiParsed.site_url, OLD_CIMI_DEFAULT_URL]
     );
 
     await targetPool.query(
@@ -309,6 +379,77 @@ async function captureFrame(sess, force = false) {
     }
 }
 
+/**
+ * Resuelve automáticamente la carpeta real (site_url + library_server_rel) desde la página
+ * abierta en Puppeteer después de iniciar sesión en SharePoint (incluye enlaces /:f:/t/...).
+ */
+async function resolveSharingLinkViaPage(targetId) {
+    const id = Number(targetId);
+    const sess = getSession(id);
+    if (!sess.page || sess.page.isClosed()) return null;
+
+    const tRes = await pool.query('SELECT * FROM sharepoint_targets WHERE id = $1 LIMIT 1', [id]);
+    const target = tRes.rows[0];
+    if (!target) return null;
+
+    // Esperar a que la SPA de SharePoint cargue _spPageContextInfo o el query param ?id=
+    for (let i = 0; i < 8; i++) {
+        const cur = sess.page.url() || '';
+        if (isMicrosoftLoginUrl(cur)) return null;
+        const ready = await sess.page.evaluate(() => {
+            const href = window.location.href || '';
+            const hasId = /[?&](?:id|RootFolder)=/i.test(href);
+            const hasCtx = Boolean(window._spPageContextInfo && window._spPageContextInfo.webAbsoluteUrl);
+            return hasId || hasCtx;
+        }).catch(() => false);
+        if (ready) break;
+        await sleep(1000);
+    }
+
+    const urlInfo = await sess.page.evaluate(() => {
+        const href = window.location.href;
+        const u = new URL(href);
+        const ctx = window._spPageContextInfo || {};
+        let webUrl = ctx.webAbsoluteUrl || '';
+        if (!webUrl) {
+            const m = href.match(/^(https:\/\/[^/]+\/(?:teams|sites|personal)\/[^/?#]+)/i);
+            webUrl = m ? m[1] : u.origin;
+        }
+        const idParam = u.searchParams.get('id') || u.searchParams.get('RootFolder') || '';
+        let rootFolder = idParam;
+        if (!rootFolder && ctx.listUrl) rootFolder = ctx.listUrl;
+        if (!rootFolder) {
+            const decodedPath = decodeURIComponent(u.pathname).replace(/\/Forms\/.*$/i, '').replace(/\/+$/, '');
+            if (!/^\/:[a-z]:\//i.test(decodedPath)) {
+                rootFolder = decodedPath;
+            }
+        }
+        return { href, webUrl: webUrl.replace(/\/+$/, ''), rootFolder: String(rootFolder || '').replace(/\/+$/, ''), title: document.title || '' };
+    }).catch(() => null);
+
+    if (!urlInfo || !urlInfo.webUrl || !urlInfo.rootFolder || /^\/:[a-z]:\//i.test(urlInfo.rootFolder)) {
+        return null;
+    }
+
+    // Guardar carpeta real resuelta en PostgreSQL si es enlace compartido o aún estaba vacía
+    const shouldUpdate = isSharePointSharingLink(target.library_url) || !target.library_server_rel;
+    if (shouldUpdate && (target.site_url !== urlInfo.webUrl || target.library_server_rel !== urlInfo.rootFolder)) {
+        await pool.query(
+            `UPDATE sharepoint_targets
+             SET site_url = $1,
+                 library_server_rel = $2,
+                 last_status = CASE WHEN last_status = 'pendiente_enlace' THEN 'configurado' ELSE last_status END,
+                 last_message = $3,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = $4`,
+            [urlInfo.webUrl, urlInfo.rootFolder, `Carpeta SharePoint resuelta: ${urlInfo.rootFolder}`, id]
+        );
+        addSessionLog(sess, `Carpeta SharePoint resuelta y guardada: ${urlInfo.webUrl} → ${urlInfo.rootFolder}`);
+    }
+    sess.resolvedFolder = urlInfo.rootFolder;
+    return urlInfo;
+}
+
 async function detectAuthState(sess) {
     const page = sess.page;
     if (!page || page.isClosed()) return { needsAuth: false };
@@ -368,6 +509,10 @@ function ensureFrameCaptureLoop(sess) {
                 sess.mfaNumber = null;
                 sess.authPrompt = null;
                 addSessionLog(sess, 'Sesión Microsoft 365 / SharePoint autenticada correctamente.');
+                await resolveSharingLinkViaPage(sess.targetId).catch((e) => {
+                    addSessionLog(sess, `Aviso resolviendo carpeta compartida: ${e.message}`);
+                });
+                await captureFrame(sess, true);
             }
         } catch (_) {}
     }, 1500);
@@ -435,7 +580,7 @@ async function ensureBrowserPage(targetId) {
 }
 
 // ============================================================================
-// MOTOR DE SUBIDA SHAREPOINT REST API
+// MOTOR DE SUBIDA SHAREPOINT REST API (CON RETRY 429/503 Y REFRESH ATÓMICO)
 // ============================================================================
 function escOdata(str) {
     return encodeURIComponent(String(str || '').replace(/'/g, "''"));
@@ -472,14 +617,69 @@ async function getSharePointContext(targetId, siteUrl) {
     return { cookieHeader, digest, fetchedAt: Date.now(), cleanSiteUrl };
 }
 
-async function refreshContextIfNeeded(targetId, ctx) {
-    if (!ctx || Date.now() - ctx.fetchedAt > 15 * 60 * 1000) {
-        return getSharePointContext(targetId, ctx.cleanSiteUrl);
-    }
-    return ctx;
+function createContextManager(targetId, initialSiteUrl) {
+    let currentCtx = null;
+    let refreshPromise = null;
+    return {
+        async get(force = false) {
+            if (!force && currentCtx && Date.now() - currentCtx.fetchedAt < 12 * 60 * 1000) {
+                return currentCtx;
+            }
+            if (!refreshPromise) {
+                refreshPromise = getSharePointContext(targetId, initialSiteUrl)
+                    .then((ctx) => {
+                        currentCtx = ctx;
+                        return ctx;
+                    })
+                    .finally(() => {
+                        refreshPromise = null;
+                    });
+            }
+            return refreshPromise;
+        }
+    };
 }
 
-async function ensureSharePointFolder(ctx, serverRelFolder, folderCache) {
+function isRetryableNetworkError(err) {
+    const code = String(err?.code || '').toUpperCase();
+    return ['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ECONNABORTED', 'ENETUNREACH'].includes(code)
+        || /socket hang up|timeout/i.test(String(err?.message || ''));
+}
+
+async function withSpRetry(ctxMgr, fn) {
+    let lastErr = null;
+    for (let attempt = 1; attempt <= MAX_HTTP_RETRIES; attempt++) {
+        const ctx = await ctxMgr.get(false);
+        try {
+            return await fn(ctx);
+        } catch (err) {
+            lastErr = err;
+            const status = err.response?.status;
+            const msg = String(err.response?.data?.error?.message?.value || err.message || '');
+
+            // Si expiró el FormDigestValue (403 security validation), renovar una vez y reintentar
+            if (status === 403 && /security validation|digest|validación de seguridad/i.test(msg) && attempt < MAX_HTTP_RETRIES) {
+                await ctxMgr.get(true);
+                continue;
+            }
+
+            // Throttling SharePoint Online (429 / 503) o error transitorio de red
+            if ((status === 429 || status === 503 || status === 502 || status === 504 || isRetryableNetworkError(err)) && attempt < MAX_HTTP_RETRIES) {
+                const retryAfterHdr = Number(err.response?.headers?.['retry-after'] || 0);
+                const waitMs = retryAfterHdr > 0
+                    ? Math.min(retryAfterHdr * 1000, 60000)
+                    : Math.min(1500 * Math.pow(2, attempt - 1), 30000);
+                await sleep(waitMs);
+                continue;
+            }
+
+            throw err;
+        }
+    }
+    throw lastErr;
+}
+
+async function ensureSharePointFolder(ctxMgr, serverRelFolder, baseLibraryServerRel, folderCache, folderPromises) {
     const normalized = '/' + String(serverRelFolder || '')
         .split('/')
         .map((s) => s.trim())
@@ -487,81 +687,102 @@ async function ensureSharePointFolder(ctx, serverRelFolder, folderCache) {
         .join('/');
     if (folderCache.has(normalized)) return normalized;
 
+    const baseSegCount = String(baseLibraryServerRel || '')
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .length;
+    const minExistingSegments = Math.max(3, baseSegCount);
+
     const parts = normalized.split('/').filter(Boolean);
-    // Los primeros segmentos (/teams/<sitio>/<biblioteca> o /sites/<sitio>/<biblioteca>) ya existen
     let current = '';
     for (let i = 0; i < parts.length; i++) {
         current += '/' + parts[i];
-        if (i < 3 || folderCache.has(current)) {
+        if (i < minExistingSegments || folderCache.has(current)) {
             folderCache.add(current);
             continue;
         }
-        try {
-            await axios.post(
-                `${ctx.cleanSiteUrl}/_api/web/folders`,
-                {
-                    __metadata: { type: 'SP.Folder' },
-                    ServerRelativeUrl: current
-                },
-                {
-                    headers: {
-                        Accept: 'application/json;odata=verbose',
-                        'Content-Type': 'application/json;odata=verbose',
-                        'X-RequestDigest': ctx.digest,
-                        Cookie: ctx.cookieHeader
-                    },
-                    timeout: 30000
+        const folderPath = current;
+        if (!folderPromises.has(folderPath)) {
+            const p = (async () => {
+                try {
+                    await withSpRetry(ctxMgr, async (ctx) => {
+                        await axios.post(
+                            `${ctx.cleanSiteUrl}/_api/web/folders`,
+                            {
+                                __metadata: { type: 'SP.Folder' },
+                                ServerRelativeUrl: folderPath
+                            },
+                            {
+                                headers: {
+                                    Accept: 'application/json;odata=verbose',
+                                    'Content-Type': 'application/json;odata=verbose',
+                                    'X-RequestDigest': ctx.digest,
+                                    Cookie: ctx.cookieHeader
+                                },
+                                timeout: 30000
+                            }
+                        );
+                    });
+                } catch (err) {
+                    const code = err.response?.status;
+                    const msg = String(err.response?.data?.error?.message?.value || err.message || '');
+                    if (code !== 409 && !/already exists|ya existe/i.test(msg)) {
+                        throw new Error(`Error creando carpeta "${folderPath}" en SharePoint: ${msg || code}`);
+                    }
                 }
-            );
-        } catch (err) {
-            const code = err.response?.status;
-            const msg = String(err.response?.data?.error?.message?.value || err.message || '');
-            // Ignorar si ya existe
-            if (code !== 409 && !/already exists|ya existe/i.test(msg)) {
-                throw new Error(`Error creando carpeta "${current}" en SharePoint: ${msg || code}`);
-            }
+                folderCache.add(folderPath);
+            })().finally(() => {
+                folderPromises.delete(folderPath);
+            });
+            folderPromises.set(folderPath, p);
         }
-        folderCache.add(current);
+        await folderPromises.get(folderPath);
     }
     return normalized;
 }
 
-async function uploadFileToSharePoint(ctx, folderServerRel, fileName, localFilePath) {
+async function uploadFileToSharePoint(ctxMgr, folderServerRel, fileName, localFilePath) {
     const safeFileName = sanitizeSharePointSegment(fileName);
     const stat = fs.statSync(localFilePath);
     const escFolder = escOdata(folderServerRel);
     const escFile = escOdata(safeFileName);
-    const commonHeaders = {
-        Accept: 'application/json;odata=verbose',
-        'X-RequestDigest': ctx.digest,
-        Cookie: ctx.cookieHeader
-    };
 
     if (stat.size <= SIMPLE_UPLOAD_LIMIT) {
         const buf = fs.readFileSync(localFilePath);
-        await axios.post(
-            `${ctx.cleanSiteUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${escFolder}')/Files/add(url='${escFile}',overwrite=true)`,
-            buf,
-            {
-                headers: {
-                    ...commonHeaders,
-                    'Content-Type': 'application/octet-stream'
-                },
-                maxBodyLength: Infinity,
-                maxContentLength: Infinity,
-                timeout: 180000
-            }
-        );
+        await withSpRetry(ctxMgr, async (ctx) => {
+            await axios.post(
+                `${ctx.cleanSiteUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${escFolder}')/Files/add(url='${escFile}',overwrite=true)`,
+                buf,
+                {
+                    headers: {
+                        Accept: 'application/json;odata=verbose',
+                        'X-RequestDigest': ctx.digest,
+                        Cookie: ctx.cookieHeader,
+                        'Content-Type': 'application/octet-stream'
+                    },
+                    maxBodyLength: Infinity,
+                    maxContentLength: Infinity,
+                    timeout: 180000
+                }
+            );
+        });
     } else {
-        // Subida por bloques (StartUpload / ContinueUpload / FinishUpload) para archivos grandes
-        await axios.post(
-            `${ctx.cleanSiteUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${escFolder}')/Files/add(url='${escFile}',overwrite=true)`,
-            Buffer.alloc(0),
-            {
-                headers: { ...commonHeaders, 'Content-Type': 'application/octet-stream' },
-                timeout: 60000
-            }
-        );
+        await withSpRetry(ctxMgr, async (ctx) => {
+            await axios.post(
+                `${ctx.cleanSiteUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${escFolder}')/Files/add(url='${escFile}',overwrite=true)`,
+                Buffer.alloc(0),
+                {
+                    headers: {
+                        Accept: 'application/json;odata=verbose',
+                        'X-RequestDigest': ctx.digest,
+                        Cookie: ctx.cookieHeader,
+                        'Content-Type': 'application/octet-stream'
+                    },
+                    timeout: 60000
+                }
+            );
+        });
         const fileRelUrl = `${folderServerRel}/${safeFileName}`;
         const escFileRel = escOdata(fileRelUrl);
         const uploadId = crypto.randomUUID();
@@ -571,29 +792,31 @@ async function uploadFileToSharePoint(ctx, folderServerRel, fileName, localFileP
             const buffer = Buffer.allocUnsafe(CHUNK_SIZE);
             while (offset < stat.size) {
                 const bytesRead = fs.readSync(fd, buffer, 0, Math.min(CHUNK_SIZE, stat.size - offset), offset);
-                const chunk = buffer.subarray(0, bytesRead);
+                const chunk = Buffer.from(buffer.subarray(0, bytesRead));
                 const isFirst = offset === 0;
                 const isLast = offset + bytesRead >= stat.size;
-                let endpoint;
-                if (isFirst && isLast) {
-                    endpoint = `StartUpload(uploadId=guid'${uploadId}')`;
-                } else if (isFirst) {
-                    endpoint = `StartUpload(uploadId=guid'${uploadId}')`;
-                } else if (isLast) {
-                    endpoint = `FinishUpload(uploadId=guid'${uploadId}',fileOffset=${offset})`;
-                } else {
-                    endpoint = `ContinueUpload(uploadId=guid'${uploadId}',fileOffset=${offset})`;
-                }
-                await axios.post(
-                    `${ctx.cleanSiteUrl}/_api/web/GetFileByServerRelativePath(decodedurl='${escFileRel}')/${endpoint}`,
-                    chunk,
-                    {
-                        headers: { ...commonHeaders, 'Content-Type': 'application/octet-stream' },
-                        maxBodyLength: Infinity,
-                        maxContentLength: Infinity,
-                        timeout: 180000
-                    }
-                );
+                const endpoint = isFirst
+                    ? `StartUpload(uploadId=guid'${uploadId}')`
+                    : (isLast
+                        ? `FinishUpload(uploadId=guid'${uploadId}',fileOffset=${offset})`
+                        : `ContinueUpload(uploadId=guid'${uploadId}',fileOffset=${offset})`);
+                await withSpRetry(ctxMgr, async (ctx) => {
+                    await axios.post(
+                        `${ctx.cleanSiteUrl}/_api/web/GetFileByServerRelativePath(decodedurl='${escFileRel}')/${endpoint}`,
+                        chunk,
+                        {
+                            headers: {
+                                Accept: 'application/json;odata=verbose',
+                                'X-RequestDigest': ctx.digest,
+                                Cookie: ctx.cookieHeader,
+                                'Content-Type': 'application/octet-stream'
+                            },
+                            maxBodyLength: Infinity,
+                            maxContentLength: Infinity,
+                            timeout: 180000
+                        }
+                    );
+                });
                 offset += bytesRead;
                 if (isFirst && isLast) break;
             }
@@ -698,6 +921,18 @@ async function generateCompressedDbBackup(outGzPath) {
     return outGzPath;
 }
 
+async function runPool(items, concurrency, worker) {
+    let idx = 0;
+    const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+        while (true) {
+            const cur = idx++;
+            if (cur >= items.length) break;
+            await worker(items[cur], cur);
+        }
+    });
+    await Promise.all(runners);
+}
+
 // ============================================================================
 // EJECUCIÓN DE JOBS (ARCHIVOS AISLADOS POR CENTRO + RESPALDO BD)
 // ============================================================================
@@ -709,9 +944,9 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
     }
 
     const tRes = await pool.query('SELECT * FROM sharepoint_targets WHERE id = $1 LIMIT 1', [id]);
-    const target = tRes.rows[0];
+    let target = tRes.rows[0];
     if (!target) throw new Error('Destino SharePoint no encontrado.');
-    if (!target.site_url || !target.library_server_rel) {
+    if (!target.library_url && !target.site_url) {
         throw new Error('Este destino aún no tiene un enlace de SharePoint configurado.');
     }
     if (!Number(target.enabled)) {
@@ -721,6 +956,16 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
     const sess = getSession(id);
     if (sess.status !== 'ready') {
         throw new Error('Primero conecte e inicie sesión en Microsoft 365 para este SharePoint.');
+    }
+
+    // Si es enlace compartido y aún no se había resuelto library_server_rel, resolverlo ahora
+    if (!target.library_server_rel) {
+        await resolveSharingLinkViaPage(id);
+        const refreshed = await pool.query('SELECT * FROM sharepoint_targets WHERE id = $1 LIMIT 1', [id]);
+        target = refreshed.rows[0];
+    }
+    if (!target.site_url || !target.library_server_rel) {
+        throw new Error('No se pudo determinar la ruta real de la carpeta en SharePoint. Abra "Revisar sesión M365" para cargar la carpeta compartida e intente nuevamente.');
     }
 
     const job = {
@@ -734,6 +979,7 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
         transferred: 0,
         skipped: 0,
         errors: 0,
+        bytesTransferred: 0,
         currentItem: 'Preparando conexión con SharePoint...',
         error: null,
         startedAt: new Date().toISOString(),
@@ -744,63 +990,82 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
 
     (async () => {
         const folderCache = new Set();
+        const folderPromises = new Map();
         try {
-            let ctx = await getSharePointContext(id, target.site_url);
+            const ctxMgr = createContextManager(id, target.site_url);
+            await ctxMgr.get(true);
+
+            const hasBaseFolder = Boolean(String(target.base_folder || '').trim());
             const rootBase = [target.library_server_rel, target.base_folder]
                 .map((p) => String(p || '').replace(/^\/+|\/+$/g, ''))
                 .filter(Boolean)
                 .join('/');
             const rootFolder = '/' + rootBase;
-            addJobLog(job, `Conectado a ${target.site_url} → Carpeta custodia: ${rootFolder}`);
+            const docsRootFolder = hasBaseFolder ? `${rootFolder}/Archivos_TRD` : rootFolder;
+            addJobLog(job, `Conectado a ${target.site_url} → Destino: ${docsRootFolder} (${UPLOAD_CONCURRENCY} hilos paralelos)`);
 
             const storageRes = await pool.query(`SELECT value FROM system_settings WHERE key = 'storage_path' LIMIT 1`).catch(() => ({ rows: [] }));
             const storageSetting = storageRes.rows?.[0]?.value || '';
 
             // 1. Copia de archivos estrictamente filtrados por regional_code + center_code
+            //    (para CIMI 68/9224 incluye también los 702 registros con org_id huérfano bajo /9224/ o /689224/)
             if (kind === 'files' || kind === 'all') {
                 const docsRes = await pool.query(
                     `SELECT d.id, d.expediente_id, d.filename,
                             COALESCE(d.path, d.storage_path) AS local_path,
-                            d.file_sha256, d.sharepoint_target_id,
+                            d.file_size, d.file_sha256, d.sharepoint_target_id,
                             o.regional_code, o.center_code, o.section_code, o.subsection_code,
                             e.expediente_code
                      FROM documents d
-                     JOIN organization_structure o ON o.id = d.organization_id
+                     LEFT JOIN organization_structure o ON o.id = d.organization_id
                      LEFT JOIN expedientes e ON e.id = d.expediente_id
-                     WHERE o.regional_code = $1 AND o.center_code = $2
+                     WHERE (o.regional_code = $1 AND o.center_code = $2)
+                        OR (o.id IS NULL AND $2 = '9224' AND (
+                               COALESCE(d.path, d.storage_path) LIKE '%/9224/%'
+                            OR COALESCE(d.path, d.storage_path) LIKE '%/689224/%'
+                        ))
                      ORDER BY d.id ASC`,
                     [target.regional_code, target.center_code]
                 );
                 const docs = docsRes.rows || [];
                 job.total += docs.length;
-                addJobLog(job, `Documentos encontrados SOLO para ${target.regional_code}/${target.center_code}: ${docs.length}`);
+                addJobLog(job, `Documentos encontrados para ${target.regional_code}/${target.center_code}: ${docs.length}`);
 
-                for (const doc of docs) {
-                    if (job.cancelled) break;
-                    job.currentItem = `Copiando doc #${doc.id}: ${doc.filename || 'archivo'}`;
+                await runPool(docs, UPLOAD_CONCURRENCY, async (doc) => {
+                    if (job.cancelled) return;
                     try {
                         const physicalPath = resolveLocalFile(doc.local_path, storageSetting);
                         if (!physicalPath) {
                             throw new Error(`Archivo local no encontrado en disco: ${doc.local_path || '(vacío)'}`);
                         }
                         const stat = fs.statSync(physicalPath);
-                        const sha256 = await computeFileSha256(physicalPath);
 
+                        // Salto rápido sin re-leer 41 GB del disco en reanudaciones
+                        if (!force && Number(doc.sharepoint_target_id) === id && doc.file_sha256
+                            && (!doc.file_size || Number(doc.file_size) === stat.size)) {
+                            job.skipped++;
+                            job.processed++;
+                            return;
+                        }
+
+                        const sha256 = await computeFileSha256(physicalPath);
                         if (!force && Number(doc.sharepoint_target_id) === id && doc.file_sha256 === sha256) {
                             job.skipped++;
                             job.processed++;
-                            continue;
+                            return;
                         }
 
-                        ctx = await refreshContextIfNeeded(id, ctx);
+                        job.currentItem = `Copiando (${job.processed + 1}/${job.total}): ${doc.filename || 'archivo'}`;
                         const relSegments = buildRelativeTrdPath(doc, storageSetting);
                         const remoteFolder = await ensureSharePointFolder(
-                            ctx,
-                            `${rootFolder}/Archivos_TRD/${relSegments.join('/')}`,
-                            folderCache
+                            ctxMgr,
+                            `${docsRootFolder}/${relSegments.join('/')}`,
+                            target.library_server_rel,
+                            folderCache,
+                            folderPromises
                         );
                         const fileName = doc.filename || path.basename(physicalPath);
-                        const remotePath = await uploadFileToSharePoint(ctx, remoteFolder, fileName, physicalPath);
+                        const remotePath = await uploadFileToSharePoint(ctxMgr, remoteFolder, fileName, physicalPath);
 
                         await pool.query(
                             `UPDATE documents
@@ -819,9 +1084,10 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
                             [id, doc.id, doc.expediente_id || null, physicalPath, remotePath, sha256, stat.size, userId]
                         );
                         job.transferred++;
+                        job.bytesTransferred += stat.size;
                     } catch (err) {
                         job.errors++;
-                        const msg = String(err.message || err);
+                        const msg = String(err.response?.data?.error?.message?.value || err.message || err);
                         addJobLog(job, `ERROR doc #${doc.id} (${doc.filename}): ${msg}`);
                         await pool.query(
                             `INSERT INTO sharepoint_transfer_logs (
@@ -832,7 +1098,11 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
                         ).catch(() => {});
                     }
                     job.processed++;
-                }
+                    if (job.processed % 250 === 0) {
+                        const mb = (job.bytesTransferred / (1024 * 1024)).toFixed(1);
+                        addJobLog(job, `Progreso: ${job.processed}/${job.total} · Copiados: ${job.transferred} (${mb} MB) · Omitidos: ${job.skipped} · Errores: ${job.errors}`);
+                    }
+                });
 
                 await pool.query(
                     `UPDATE sharepoint_targets
@@ -842,7 +1112,7 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
                 );
             }
 
-            // 2. Respaldo comprimido de Base de Datos PostgreSQL (si se solicitó o en 'all' con include_db_backup=1)
+            // 2. Respaldo comprimido de Base de Datos PostgreSQL
             const shouldBackupDb = !job.cancelled && (kind === 'db' || (kind === 'all' && Number(target.include_db_backup) === 1));
             if (shouldBackupDb) {
                 job.total += 1;
@@ -858,9 +1128,14 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
                     job.currentItem = `Subiendo respaldo de BD (${(stat.size / (1024 * 1024)).toFixed(2)} MB)...`;
                     addJobLog(job, job.currentItem);
 
-                    ctx = await refreshContextIfNeeded(id, ctx);
-                    const backupFolder = await ensureSharePointFolder(ctx, `${rootFolder}/Respaldos_BD`, folderCache);
-                    const remotePath = await uploadFileToSharePoint(ctx, backupFolder, backupName, tmpGz);
+                    const backupFolder = await ensureSharePointFolder(
+                        ctxMgr,
+                        `${rootFolder}/Respaldos_BD`,
+                        target.library_server_rel,
+                        folderCache,
+                        folderPromises
+                    );
+                    const remotePath = await uploadFileToSharePoint(ctxMgr, backupFolder, backupName, tmpGz);
 
                     await pool.query(
                         `INSERT INTO sharepoint_transfer_logs (
@@ -875,10 +1150,11 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
                         [id]
                     );
                     job.transferred++;
+                    job.bytesTransferred += stat.size;
                     addJobLog(job, `✅ Respaldo BD copiado en SharePoint: ${remotePath}`);
                 } catch (err) {
                     job.errors++;
-                    const msg = String(err.message || err);
+                    const msg = String(err.response?.data?.error?.message?.value || err.message || err);
                     addJobLog(job, `ERROR respaldo BD: ${msg}`);
                     await pool.query(
                         `INSERT INTO sharepoint_transfer_logs (
@@ -895,7 +1171,7 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
             job.status = job.cancelled ? 'cancelled' : (job.errors > 0 && job.transferred === 0 ? 'error' : 'completed');
             job.finishedAt = new Date().toISOString();
             job.currentItem = job.cancelled
-                ? 'Copia cancelada por el usuario.'
+                ? 'Copia cancelada por el usuario (puede reanudar cuando desee).'
                 : `Finalizado: ${job.transferred} copiado(s), ${job.skipped} sin cambios, ${job.errors} error(es).`;
             addJobLog(job, job.currentItem);
 
@@ -931,13 +1207,21 @@ exports.listTargets = async (_req, res) => {
             SELECT t.*,
                 COALESCE((
                     SELECT COUNT(*)::int FROM documents d
-                    JOIN organization_structure o ON o.id = d.organization_id
-                    WHERE o.regional_code = t.regional_code AND o.center_code = t.center_code
+                    LEFT JOIN organization_structure o ON o.id = d.organization_id
+                    WHERE (o.regional_code = t.regional_code AND o.center_code = t.center_code)
+                       OR (o.id IS NULL AND t.center_code = '9224' AND (
+                              COALESCE(d.path, d.storage_path) LIKE '%/9224/%'
+                           OR COALESCE(d.path, d.storage_path) LIKE '%/689224/%'
+                       ))
                 ), 0) AS total_docs,
                 COALESCE((
                     SELECT COUNT(*)::int FROM documents d
-                    JOIN organization_structure o ON o.id = d.organization_id
-                    WHERE o.regional_code = t.regional_code AND o.center_code = t.center_code
+                    LEFT JOIN organization_structure o ON o.id = d.organization_id
+                    WHERE ((o.regional_code = t.regional_code AND o.center_code = t.center_code)
+                       OR (o.id IS NULL AND t.center_code = '9224' AND (
+                              COALESCE(d.path, d.storage_path) LIKE '%/9224/%'
+                           OR COALESCE(d.path, d.storage_path) LIKE '%/689224/%'
+                       )))
                       AND d.sharepoint_target_id = t.id
                 ), 0) AS synced_docs,
                 COALESCE((
@@ -950,6 +1234,7 @@ exports.listTargets = async (_req, res) => {
 
         const data = rowsRes.rows.map((t) => ({
             ...t,
+            is_sharing_link: isSharePointSharingLink(t.library_url),
             pending_docs: Math.max(0, Number(t.total_docs) - Number(t.synced_docs)),
             session: getPublicSession(t.id),
             job: getPublicJob(t.id)
@@ -979,7 +1264,7 @@ exports.createTarget = async (req, res) => {
     try {
         await ensureCustodySchema(pool);
         const parsed = parseSharePointLibraryUrl(library_url);
-        const hasUrl = Boolean(parsed.site_url);
+        const hasUrl = Boolean(String(library_url || '').trim());
         const r = await pool.query(
             `INSERT INTO sharepoint_targets (
                 regional_code, center_code, name, library_url, site_url, library_server_rel,
@@ -992,7 +1277,7 @@ exports.createTarget = async (req, res) => {
                 String(library_url).trim(),
                 parsed.site_url,
                 parsed.library_server_rel,
-                sanitizeSharePointSegment(base_folder || `Custodia_${center_code}`),
+                base_folder ? sanitizeSharePointSegment(base_folder) : '',
                 transfer_mode === 'move' ? 'move' : 'copy',
                 Number(include_db_backup) === 1 ? 1 : 0,
                 hasUrl && Number(enabled) === 1 ? 1 : 0,
@@ -1016,9 +1301,15 @@ exports.updateTarget = async (req, res) => {
         const cur = curRes.rows[0];
 
         const nextUrl = library_url !== undefined ? String(library_url || '').trim() : cur.library_url;
+        const urlChanged = nextUrl !== String(cur.library_url || '').trim();
         const parsed = parseSharePointLibraryUrl(nextUrl);
-        const hasUrl = Boolean(parsed.site_url);
+        const hasUrl = Boolean(nextUrl);
+        const nextSiteUrl = urlChanged ? parsed.site_url : (cur.site_url || parsed.site_url);
+        const nextServerRel = urlChanged ? parsed.library_server_rel : (cur.library_server_rel || parsed.library_server_rel);
         const nextEnabled = enabled !== undefined ? (hasUrl && (enabled === 1 || enabled === true || enabled === '1') ? 1 : 0) : cur.enabled;
+        const nextBaseFolder = base_folder !== undefined
+            ? (String(base_folder || '').trim() ? sanitizeSharePointSegment(base_folder) : '')
+            : cur.base_folder;
 
         const upd = await pool.query(
             `UPDATE sharepoint_targets
@@ -1037,9 +1328,9 @@ exports.updateTarget = async (req, res) => {
             [
                 name !== undefined ? String(name).trim() : cur.name,
                 nextUrl,
-                parsed.site_url,
-                parsed.library_server_rel,
-                base_folder !== undefined ? sanitizeSharePointSegment(base_folder) : cur.base_folder,
+                nextSiteUrl,
+                nextServerRel,
+                nextBaseFolder,
                 transfer_mode === 'move' ? 'move' : 'copy',
                 include_db_backup !== undefined ? (Number(include_db_backup) === 1 || include_db_backup === true ? 1 : 0) : cur.include_db_backup,
                 nextEnabled,
@@ -1060,13 +1351,13 @@ exports.authStart = async (req, res) => {
         const target = tRes.rows[0];
         if (!target) return res.status(404).json({ error: 'Destino no encontrado.' });
         if (!target.library_url && !target.site_url) {
-            return res.status(400).json({ error: 'Configure primero la URL de la biblioteca SharePoint.' });
+            return res.status(400).json({ error: 'Configure primero el enlace de SharePoint.' });
         }
 
         const { sess, page } = await ensureBrowserPage(id);
         addSessionLog(sess, `Abriendo SharePoint: ${target.library_url || target.site_url}`);
         await page.goto(target.library_url || target.site_url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-        await sleep(2500);
+        await sleep(3000);
         const auth = await detectAuthState(sess);
         await captureFrame(sess, true);
         if (auth.needsAuth) {
@@ -1074,6 +1365,8 @@ exports.authStart = async (req, res) => {
         } else {
             sess.status = 'ready';
             addSessionLog(sess, 'Sesión activa y lista para copiar archivos.');
+            await resolveSharingLinkViaPage(id).catch(() => {});
+            await captureFrame(sess, true);
         }
         res.json({ success: true, needsAuth: auth.needsAuth, session: getPublicSession(id) });
     } catch (err) {
@@ -1117,11 +1410,16 @@ exports.authCredentials = async (req, res) => {
         const auth = await detectAuthState(sess);
         if (auth.hasStayBtn) {
             await page.click('#idSIButton9').catch(() => {});
-            await sleep(2000);
+            await sleep(2500);
         }
         const postAuth = await detectAuthState(sess);
+        if (!postAuth.needsAuth) {
+            sess.status = 'ready';
+            await resolveSharingLinkViaPage(id).catch(() => {});
+        } else {
+            ensureFrameCaptureLoop(sess);
+        }
         await captureFrame(sess, true);
-        if (postAuth.needsAuth) ensureFrameCaptureLoop(sess);
         res.json({ success: true, needsAuth: postAuth.needsAuth, session: getPublicSession(id) });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -1137,6 +1435,10 @@ exports.authClick = async (req, res) => {
         await sess.page.mouse.click(Number(x), Number(y));
         await sleep(1200);
         const auth = await detectAuthState(sess);
+        if (!auth.needsAuth) {
+            sess.status = 'ready';
+            await resolveSharingLinkViaPage(id).catch(() => {});
+        }
         await captureFrame(sess, true);
         res.json({ success: true, needsAuth: auth.needsAuth, session: getPublicSession(id) });
     } catch (err) {
@@ -1153,7 +1455,11 @@ exports.authType = async (req, res) => {
         if (text) await sess.page.keyboard.type(String(text), { delay: 25 });
         if (pressEnter) await sess.page.keyboard.press('Enter');
         await sleep(1200);
-        await detectAuthState(sess);
+        const auth = await detectAuthState(sess);
+        if (!auth.needsAuth) {
+            sess.status = 'ready';
+            await resolveSharingLinkViaPage(id).catch(() => {});
+        }
         await captureFrame(sess, true);
         res.json({ success: true, session: getPublicSession(id) });
     } catch (err) {
@@ -1169,7 +1475,11 @@ exports.authPressKey = async (req, res) => {
     try {
         await sess.page.keyboard.press(String(key || 'Enter'));
         await sleep(1000);
-        await detectAuthState(sess);
+        const auth = await detectAuthState(sess);
+        if (!auth.needsAuth) {
+            sess.status = 'ready';
+            await resolveSharingLinkViaPage(id).catch(() => {});
+        }
         await captureFrame(sess, true);
         res.json({ success: true, session: getPublicSession(id) });
     } catch (err) {
@@ -1276,3 +1586,4 @@ exports.getLogs = async (req, res) => {
 
 exports.ensureCustodySchema = ensureCustodySchema;
 exports.parseSharePointLibraryUrl = parseSharePointLibraryUrl;
+exports.isSharePointSharingLink = isSharePointSharingLink;

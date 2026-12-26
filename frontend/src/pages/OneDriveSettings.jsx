@@ -105,7 +105,11 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
 
                 {session.status === 'ready' && (
                     <div style={{ background: '#EFF6FF', border: '1px solid #93C5FD', color: '#0C2146', padding: '10px 14px', borderRadius: '8px', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700 }}>
-                        <CheckCircle2 size={18} color="#003893" /> Sesión lista y conectada a SharePoint. Ya puede cerrar esta ventana e iniciar la copia.
+                        <CheckCircle2 size={18} color="#003893" />
+                        <span>
+                            Sesión lista y conectada a SharePoint.
+                            {session.resolvedFolder ? ` Carpeta detectada: ${session.resolvedFolder}.` : ''} Ya puede cerrar esta ventana e iniciar la copia.
+                        </span>
                     </div>
                 )}
 
@@ -433,6 +437,16 @@ function OneDriveSettings() {
         return d.toLocaleString('es-CO', { timeZone: 'America/Bogota' });
     };
 
+    const fmtEta = (sec) => {
+        if (!sec || sec <= 0) return '';
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = Math.floor(sec % 60);
+        if (h > 0) return `${h}h ${m}m`;
+        if (m > 0) return `${m}m ${s}s`;
+        return `${s}s`;
+    };
+
     if (loading) return <div className="p-4">Cargando configuración de almacenamiento y SharePoint...</div>;
 
     return (
@@ -529,7 +543,8 @@ function OneDriveSettings() {
             <div className="sp-grid">
                 {targets.map((target) => {
                     const draft = targetDrafts[target.id] || {};
-                    const hasUrl = Boolean(target.site_url);
+                    const hasUrl = Boolean(target.site_url || target.library_url);
+                    const isResolved = Boolean(target.library_server_rel);
                     const isReady = target.session?.status === 'ready';
                     const isRunning = target.job?.status === 'running';
                     const pct = target.job && target.job.total > 0
@@ -596,14 +611,20 @@ function OneDriveSettings() {
                                         placeholder="https://sena4.sharepoint.com/teams/.../Forms/AllItems.aspx"
                                         style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', marginTop: '3px', boxSizing: 'border-box' }}
                                     />
+                                    <div style={{ fontSize: '11px', color: isResolved ? '#065F46' : '#92400E', marginTop: '3px', fontWeight: 600 }}>
+                                        {isResolved
+                                            ? `✓ Carpeta destino resuelta: ${target.library_server_rel}${draft.base_folder ? `/${draft.base_folder}/Archivos_TRD` : ''}`
+                                            : (hasUrl ? '⏳ Enlace compartido detectado — se resolverá automáticamente al conectar Microsoft 365.' : '')}
+                                    </div>
                                 </div>
                                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
                                     <div style={{ flex: 1, minWidth: '160px' }}>
-                                        <label style={{ fontSize: '11.5px', fontWeight: 700, color: '#334155' }}>Carpeta base en SharePoint</label>
+                                        <label style={{ fontSize: '11.5px', fontWeight: 700, color: '#334155' }}>Subcarpeta opcional (vacío = directo en el enlace)</label>
                                         <input
                                             type="text"
                                             value={draft.base_folder ?? ''}
                                             onChange={(e) => handleDraftChange(target.id, { base_folder: e.target.value })}
+                                            placeholder="Vacío = copiar carpetas directo en el enlace"
                                             style={{ width: '100%', padding: '6px 10px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', marginTop: '3px', boxSizing: 'border-box' }}
                                         />
                                     </div>
@@ -712,8 +733,22 @@ function OneDriveSettings() {
                                         <div style={{ width: `${pct}%`, height: '100%', background: target.job.status === 'error' ? '#CE1126' : '#003893', transition: 'width 0.3s ease' }} />
                                     </div>
                                     <div style={{ fontSize: '11px', color: '#475569' }}>
-                                        Procesados: {target.job.processed}/{target.job.total} · Copiados: {target.job.transferred} · Sin cambios: {target.job.skipped} · Errores: {target.job.errors}
+                                        Procesados: {target.job.processed}/{target.job.total} · Copiados: {target.job.transferred}
+                                        {target.job.bytesTransferred > 0 && (
+                                            <> ({(target.job.bytesTransferred / (1024 * 1024)).toFixed(1)} MB)</>
+                                        )}
+                                        {' '}· Sin cambios: {target.job.skipped} · Errores: {target.job.errors}
+                                        {target.job.status === 'running' && target.job.filesPerSec > 0 && (
+                                            <> · Vel: <strong>{target.job.filesPerSec} arch/s</strong>{target.job.etaSeconds > 0 ? ` · ETA: ${fmtEta(target.job.etaSeconds)}` : ''}</>
+                                        )}
                                     </div>
+                                    {Array.isArray(target.job.logs) && target.job.logs.length > 0 && (
+                                        <div style={{ marginTop: '6px', maxHeight: '110px', overflowY: 'auto', background: '#0F172A', color: '#E2E8F0', fontSize: '10.5px', fontFamily: 'monospace', padding: '6px 8px', borderRadius: '6px' }}>
+                                            {target.job.logs.slice(-12).map((line, i) => (
+                                                <div key={i}>{line}</div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
                             )}
                         </div>
