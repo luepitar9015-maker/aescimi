@@ -11,6 +11,7 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
     const [frame, setFrame] = useState(null);
     const [email, setEmail] = useState(target.session?.userEmail || '');
     const [password, setPassword] = useState('');
+    const [otpCode, setOtpCode] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const pollRef = useRef(null);
@@ -90,6 +91,50 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
         } catch (_) {}
     };
 
+    const handleResendMfa = async () => {
+        setBusy(true);
+        setError('');
+        try {
+            const res = await axios.post(`/api/sharepoint-custody/targets/${target.id}/auth/resend-mfa`, {}, { headers: authHeaders() });
+            setSession(res.data.session || {});
+            await fetchFrame();
+        } catch (err) {
+            setError(err.response?.data?.error || err.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleSubmitOtp = async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError('');
+        try {
+            const res = await axios.post(`/api/sharepoint-custody/targets/${target.id}/auth/otp`, { code: otpCode }, { headers: authHeaders() });
+            setSession(res.data.session || {});
+            setOtpCode('');
+            await fetchFrame();
+        } catch (err) {
+            setError(err.response?.data?.error || err.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleResetSession = async () => {
+        setBusy(true);
+        setError('');
+        try {
+            const res = await axios.post(`/api/sharepoint-custody/targets/${target.id}/auth/reset`, {}, { headers: authHeaders() });
+            setSession(res.data.session || {});
+            await fetchFrame();
+        } catch (err) {
+            setError(err.response?.data?.error || err.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
     return (
         <div className="hierarchy-builder-overlay" style={{ zIndex: 1100 }}>
             <div className="hierarchy-modal" style={{ maxWidth: '920px', padding: '20px' }}>
@@ -131,7 +176,7 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
                     </div>
                 )}
 
-                <form onSubmit={handleSubmitCreds} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+                <form onSubmit={handleSubmitCreds} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
                     <input
                         type="email"
                         value={email}
@@ -151,6 +196,33 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
                     </button>
                 </form>
 
+                {session.needsOtp && (
+                    <form onSubmit={handleSubmitOtp} style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '10px', background: '#EFF6FF', border: '1px solid #93C5FD', padding: '8px 12px', borderRadius: '8px' }}>
+                        <strong style={{ fontSize: '12px', color: '#0C2146' }}>Código 6 dígitos Authenticator:</strong>
+                        <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={8}
+                            value={otpCode}
+                            onChange={(e) => setOtpCode(e.target.value)}
+                            placeholder="123456"
+                            style={{ width: '130px', padding: '6px 10px', borderRadius: '6px', border: '1px solid #3B82F6', fontWeight: 700, letterSpacing: '2px' }}
+                        />
+                        <button type="submit" className="btn btn-primary" disabled={busy} style={{ width: 'auto', padding: '6px 14px', fontSize: '12px' }}>
+                            Validar código
+                        </button>
+                    </form>
+                )}
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                    <button type="button" className="btn-config" disabled={busy} onClick={handleResendMfa}>
+                        <RefreshCw size={13} /> Reenviar número al celular / Cambiar método MFA
+                    </button>
+                    <button type="button" className="btn-config" disabled={busy} onClick={handleResetSession} style={{ borderColor: '#B91C1C', color: '#B91C1C' }}>
+                        <Square size={12} /> Reiniciar sesión M365 limpia
+                    </button>
+                </div>
+
                 <div style={{ border: '1px solid #CBD5E1', borderRadius: '8px', overflow: 'hidden', background: '#0F172A', minHeight: '300px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     {frame ? (
                         <img
@@ -166,6 +238,14 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
                         </span>
                     )}
                 </div>
+
+                {Array.isArray(session.logs) && session.logs.length > 0 && (
+                    <div style={{ marginTop: '10px', maxHeight: '110px', overflowY: 'auto', background: '#0F172A', color: '#E2E8F0', fontSize: '10.5px', fontFamily: 'monospace', padding: '6px 10px', borderRadius: '6px' }}>
+                        {session.logs.slice(-10).map((line, idx) => (
+                            <div key={idx}>{line}</div>
+                        ))}
+                    </div>
+                )}
             </div>
         </div>
     );

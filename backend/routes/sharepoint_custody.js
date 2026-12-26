@@ -16,6 +16,9 @@ router.post('/targets/:id/auth/credentials', ctrl.authCredentials);
 router.post('/targets/:id/auth/click', ctrl.authClick);
 router.post('/targets/:id/auth/type', ctrl.authType);
 router.post('/targets/:id/auth/press-key', ctrl.authPressKey);
+router.post('/targets/:id/auth/resend-mfa', ctrl.authResendMfa);
+router.post('/targets/:id/auth/otp', ctrl.authSubmitOtp);
+router.post('/targets/:id/auth/reset', ctrl.authReset);
 router.post('/targets/:id/auth/close', ctrl.authClose);
 
 router.post('/targets/:id/sync-files', ctrl.startSyncFiles);
