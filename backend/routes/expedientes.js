@@ -187,72 +187,72 @@ async function ensureAssignedTrdPermissions(client, userIds, expedienteIds) {
 }
 
 // GET expedientes for FUID document inventory
+const inventarioFuidCache = new Map();
+const INVENTARIO_FUID_CACHE_TTL_MS = 20000;
+
+function invalidateInventarioFuidCache() {
+    inventarioFuidCache.clear();
+}
+
+// GET /inventario-fuid - List expedientes that have documents (optimizado sin joins TRD innecesarios + caché 20s)
 router.get('/inventario-fuid', (req, res) => {
-    const baseQuery = `
-        SELECT 
-            e.id, 
-            e.expediente_code, 
-            e.title, 
-            e.box_id, 
-            e.storage_type,
-            e.subserie,
-            TO_CHAR(MIN(COALESCE(d.document_date, d.created_at)), 'YYYY-MM-DD') as fecha_inicio,
-            TO_CHAR(MAX(COALESCE(d.document_date, d.created_at)), 'YYYY-MM-DD') as fecha_fin,
-            COUNT(d.id) as doc_count
-        FROM expedientes e
-        INNER JOIN documents d ON d.expediente_id = e.id
-        LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-        LEFT JOIN trd_series s ON (e.subserie = s.series_code OR e.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
-    `;
+    const isAdmin = !req.user || req.user.role === 'admin' || req.user.role === 'superadmin';
+    const cacheKey = isAdmin ? 'admin' : `user:${req.user.id}`;
+    if (req.query.refresh !== '1') {
+        const hit = inventarioFuidCache.get(cacheKey);
+        if (hit && (Date.now() - hit.ts) < INVENTARIO_FUID_CACHE_TTL_MS) {
+            return res.json(hit.payload);
+        }
+    }
 
-    const groupOrder = `
-        GROUP BY e.id, sub.id, s.id
-        ORDER BY e.created_at DESC
-    `;
-
-    if (req.user && req.user.role !== 'admin' && req.user.role !== 'superadmin') {
-        const userFilteredQuery = `
-            SELECT 
-                e.id, 
-                e.expediente_code, 
-                e.title, 
-                e.box_id, 
+    const baseQuery = isAdmin
+        ? `
+            SELECT
+                e.id,
+                e.expediente_code,
+                e.title,
+                e.box_id,
                 e.storage_type,
                 e.subserie,
                 TO_CHAR(MIN(COALESCE(d.document_date, d.created_at)), 'YYYY-MM-DD') as fecha_inicio,
                 TO_CHAR(MAX(COALESCE(d.document_date, d.created_at)), 'YYYY-MM-DD') as fecha_fin,
-                COUNT(d.id) as doc_count
+                COUNT(d.id)::int as doc_count
+            FROM expedientes e
+            INNER JOIN documents d ON d.expediente_id = e.id
+            GROUP BY e.id
+            ORDER BY e.created_at DESC
+        `
+        : `
+            SELECT
+                e.id,
+                e.expediente_code,
+                e.title,
+                e.box_id,
+                e.storage_type,
+                e.subserie,
+                TO_CHAR(MIN(COALESCE(d.document_date, d.created_at)), 'YYYY-MM-DD') as fecha_inicio,
+                TO_CHAR(MAX(COALESCE(d.document_date, d.created_at)), 'YYYY-MM-DD') as fecha_fin,
+                COUNT(d.id)::int as doc_count
             FROM expedientes e
             INNER JOIN documents d ON d.expediente_id = e.id AND d.user_id = $1
-            LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-            LEFT JOIN trd_series s ON (e.subserie = s.series_code OR e.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
-            ${groupOrder}
+            GROUP BY e.id
+            ORDER BY e.created_at DESC
         `;
-        db.all(userFilteredQuery, [req.user.id], (err, rows) => {
-            if (err) {
-                console.error("FUID query error (user strict):", err);
-                return res.status(500).json({ error: 'Error al obtener inventario.' });
-            }
-            res.json({ data: rows || [] });
-        });
-        return;
-    }
 
-    const finalQuery = `
-        ${baseQuery}
-        ${groupOrder}
-    `;
-
-    db.all(finalQuery, [], (err, rows) => {
+    const params = isAdmin ? [] : [req.user.id];
+    db.all(baseQuery, params, (err, rows) => {
         if (err) {
             console.error("FUID query error:", err);
             return res.status(500).json({ error: 'Error al obtener inventario.' });
         }
-        res.json({ data: rows });
+        const payload = { data: rows || [] };
+        if (inventarioFuidCache.size > 100) inventarioFuidCache.clear();
+        inventarioFuidCache.set(cacheKey, { payload, ts: Date.now() });
+        res.json(payload);
     });
 });
 
-// GET search expedientes
+// GET search expedientes (CTE matched_exps para aplicar LIMIT antes de contar documentos)
 router.get('/search', (req, res) => {
     const term = (req.query.term || '').trim();
     const docFilter = (req.query.doc_filter || 'todos').trim();
@@ -273,39 +273,49 @@ router.get('/search', (req, res) => {
         assignFilterClause = `AND e.id IN (SELECT expediente_id FROM expediente_assignments WHERE user_id = ${Number(req.user.id)})`;
     }
 
-    const adminLimitClause = (term === '' && docFilter === 'todos' && !assignFilterClause) ? 'LIMIT 500' : '';
+    const adminLimitVal = (term === '' && docFilter === 'todos' && !assignFilterClause) ? 500 : 1000;
+    const searchPattern = `%${term}%`;
 
     const query = `
-        SELECT e.*,
-               (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = e.id) as doc_count,
+        WITH matched_exps AS (
+            SELECT e.*
+            FROM expedientes e
+            LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
+            LEFT JOIN trd_series s ON (e.subserie = s.series_code OR e.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
+            WHERE ($1 = '%%'
+               OR COALESCE(e.expediente_code, '') ILIKE $1
+               OR COALESCE(e.title, '') ILIKE $1
+               OR COALESCE(e.subserie, '') ILIKE $1
+               OR COALESCE(e.box_id, '') ILIKE $1
+               OR COALESCE(e.metadata_values, '') ILIKE $1
+               OR COALESCE(sub.subseries_name, '') ILIKE $1
+               OR COALESCE(s.series_name, '') ILIKE $1)
+            ${docFilterClause}
+            ${assignFilterClause}
+            GROUP BY e.id
+            ORDER BY e.created_at DESC
+            LIMIT ${adminLimitVal}
+        )
+        SELECT me.*,
+               (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = me.id) as doc_count,
                MAX(sub.metadata_labels) as sub_labels,
                MAX(s.metadata_labels) as series_labels,
                MAX(sub.subseries_name) as subseries_name,
                MAX(s.series_name) as series_name
-        FROM expedientes e
-        LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-        LEFT JOIN trd_series s ON (e.subserie = s.series_code OR e.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
-        WHERE ($1 = '%%'
-           OR COALESCE(e.expediente_code, '') ILIKE $1 
-           OR COALESCE(e.title, '') ILIKE $2 
-           OR COALESCE(e.subserie, '') ILIKE $3 
-           OR COALESCE(e.box_id, '') ILIKE $4
-           OR COALESCE(e.metadata_values, '') ILIKE $5
-           OR COALESCE(sub.subseries_name, '') ILIKE $1
-           OR COALESCE(s.series_name, '') ILIKE $1)
-        ${docFilterClause}
-        ${assignFilterClause}
-        GROUP BY e.id
-        ORDER BY e.created_at DESC
-        ${adminLimitClause}
+        FROM matched_exps me
+        LEFT JOIN trd_subseries sub ON (me.subserie = sub.subseries_code OR me.subserie LIKE '%-' || sub.subseries_code)
+        LEFT JOIN trd_series s ON (me.subserie = s.series_code OR me.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
+        GROUP BY me.id, me.expediente_code, me.box_id, me.opening_date, me.subserie, me.regional, me.centro,
+                 me.dependencia, me.storage_type, me.title, me.metadata_values, me.created_at, me.box_position,
+                 me.info_classification, me.transfer_nut, me.transfer_year, me.max_folios_per_folder, me.custom_folders_json
+        ORDER BY me.created_at DESC
     `;
-    const searchPattern = `%${term}%`;
-    
-    let finalParams = [searchPattern, searchPattern, searchPattern, searchPattern, searchPattern];
+
+    const finalParams = [searchPattern];
 
     if (req.user && req.user.role !== 'admin' && req.user.role !== 'superadmin') {
         const allowedQ = `
-            SELECT series_id, subseries_id FROM user_trd_permissions 
+            SELECT series_id, subseries_id FROM user_trd_permissions
             WHERE user_id = $1 AND can_view = 1
         `;
         db.all(allowedQ, [req.user.id], (err, perms) => {
@@ -316,48 +326,58 @@ router.get('/search', (req, res) => {
 
             const paramSeriesIds = seriesIds.length > 0 ? seriesIds : [-1];
             const paramSubseriesIds = subseriesIds.length > 0 ? subseriesIds : [-1];
-            const limitClause = (term === '' && docFilter === 'todos' && !assignedOnly) ? 'LIMIT 500' : '';
+            const userLimitClause = (term === '' && docFilter === 'todos' && !assignedOnly) ? 'LIMIT 500' : 'LIMIT 1000';
 
             const filteredQuery = `
-                SELECT e.*,
-                       (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = e.id) as doc_count,
+                WITH matched_exps AS (
+                    SELECT e.*,
+                           CASE WHEN EXISTS (
+                               SELECT 1 FROM expediente_assignments ea_ord
+                               WHERE ea_ord.expediente_id = e.id AND ea_ord.user_id = $4
+                           ) THEN 1 ELSE 0 END as is_assigned
+                    FROM expedientes e
+                    LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
+                    LEFT JOIN trd_series s ON (e.subserie = s.series_code OR e.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
+                    WHERE ($3 = '%%'
+                       OR COALESCE(e.expediente_code, '') ILIKE $3
+                       OR COALESCE(e.title, '') ILIKE $3
+                       OR COALESCE(e.subserie, '') ILIKE $3
+                       OR COALESCE(e.box_id, '') ILIKE $3
+                       OR COALESCE(e.metadata_values, '') ILIKE $3
+                       OR COALESCE(sub.subseries_name, '') ILIKE $3
+                       OR COALESCE(s.series_name, '') ILIKE $3)
+                    ${docFilterClause}
+                    ${assignFilterClause}
+                    AND (
+                        e.id IN (SELECT expediente_id FROM expediente_assignments WHERE user_id = $4)
+                        OR s.id = ANY($1::int[])
+                        OR sub.id = ANY($2::int[])
+                        OR (s.series_name IS NOT NULL AND s.series_name IN (
+                            SELECT ps.series_name FROM trd_series ps WHERE ps.id = ANY($1::int[]) AND ps.series_name IS NOT NULL
+                        ))
+                        OR (sub.subseries_name IS NOT NULL AND sub.subseries_name IN (
+                            SELECT pss.subseries_name FROM trd_subseries pss WHERE pss.id = ANY($2::int[]) AND pss.subseries_name IS NOT NULL
+                        ))
+                    )
+                    GROUP BY e.id
+                    ORDER BY is_assigned DESC, e.created_at DESC
+                    ${userLimitClause}
+                )
+                SELECT me.*,
+                       (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = me.id) as doc_count,
                        MAX(sub.metadata_labels) as sub_labels,
                        MAX(s.metadata_labels) as series_labels,
                        MAX(sub.subseries_name) as subseries_name,
-                       MAX(s.series_name) as series_name,
-                       CASE WHEN EXISTS (
-                           SELECT 1 FROM expediente_assignments ea_ord
-                           WHERE ea_ord.expediente_id = e.id AND ea_ord.user_id = $4
-                       ) THEN 1 ELSE 0 END as is_assigned
-                FROM expedientes e
-                LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-                LEFT JOIN trd_series s ON (e.subserie = s.series_code OR e.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
-                WHERE ($3 = '%%'
-                   OR COALESCE(e.expediente_code, '') ILIKE $3
-                   OR COALESCE(e.title, '') ILIKE $3
-                   OR COALESCE(e.subserie, '') ILIKE $3
-                   OR COALESCE(e.box_id, '') ILIKE $3
-                   OR COALESCE(e.metadata_values, '') ILIKE $3
-                   OR COALESCE(sub.subseries_name, '') ILIKE $3
-                   OR COALESCE(s.series_name, '') ILIKE $3)
-                ${docFilterClause}
-                ${assignFilterClause}
-                AND (
-                    e.id IN (SELECT expediente_id FROM expediente_assignments WHERE user_id = $4)
-                    OR s.id = ANY($1::int[])
-                    OR sub.id = ANY($2::int[])
-                    OR (s.series_name IS NOT NULL AND s.series_name IN (
-                        SELECT ps.series_name FROM trd_series ps WHERE ps.id = ANY($1::int[]) AND ps.series_name IS NOT NULL
-                    ))
-                    OR (sub.subseries_name IS NOT NULL AND sub.subseries_name IN (
-                        SELECT pss.subseries_name FROM trd_subseries pss WHERE pss.id = ANY($2::int[]) AND pss.subseries_name IS NOT NULL
-                    ))
-                )
-                GROUP BY e.id
-                ORDER BY is_assigned DESC, e.created_at DESC
-                ${limitClause}
+                       MAX(s.series_name) as series_name
+                FROM matched_exps me
+                LEFT JOIN trd_subseries sub ON (me.subserie = sub.subseries_code OR me.subserie LIKE '%-' || sub.subseries_code)
+                LEFT JOIN trd_series s ON (me.subserie = s.series_code OR me.subserie LIKE '%-' || s.series_code OR sub.series_id = s.id)
+                GROUP BY me.id, me.expediente_code, me.box_id, me.opening_date, me.subserie, me.regional, me.centro,
+                         me.dependencia, me.storage_type, me.title, me.metadata_values, me.created_at, me.box_position,
+                         me.info_classification, me.transfer_nut, me.transfer_year, me.max_folios_per_folder, me.custom_folders_json, me.is_assigned
+                ORDER BY me.is_assigned DESC, me.created_at DESC
             `;
-            db.all(filteredQuery, [paramSeriesIds, paramSubseriesIds, `%${term}%`, req.user.id], (err, rows) => {
+            db.all(filteredQuery, [paramSeriesIds, paramSubseriesIds, searchPattern, req.user.id], (err, rows) => {
                 if (err) return res.status(500).json({ error: 'Error al buscar expedientes.' });
                 const processed = rows.map(row => ({
                     ...row,

@@ -5,11 +5,11 @@ const { getJwtSecret, getLegacyJwtSecrets } = require('../utils/securityConfig')
 const { logActivity } = require('./auditMiddleware');
 
 const SESSION_COOKIE_NAME = 'sena_session';
-const USER_ACTIVE_TTL_MS = 5000;
+const USER_ACTIVE_TTL_MS = 30000;
 const userActiveCache = new Map(); // userId -> { active: boolean, tokenVersion: number, reason: string, ts: number }
 
 let globalMinIatCache = { value: 0, ts: 0 };
-const GLOBAL_MIN_IAT_TTL_MS = 10000;
+const GLOBAL_MIN_IAT_TTL_MS = 30000;
 
 const parseCookies = (cookieHeader) => {
     const out = {};

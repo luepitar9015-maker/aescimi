@@ -158,6 +158,7 @@ export default function HistoriasAcademicasCorreo() {
       return;
     }
     const poll = async () => {
+      if (document.hidden) return;
       try {
         const res = await axios.get('/api/historias-academicas/outlook/status');
         setOutlookStatus(res.data || {});

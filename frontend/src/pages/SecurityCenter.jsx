@@ -61,7 +61,9 @@ function SecurityCenter() {
 
     useEffect(() => {
         fetchAll();
-        const timer = setInterval(fetchAll, 15000);
+        const timer = setInterval(() => {
+            if (!document.hidden) fetchAll();
+        }, 15000);
         return () => clearInterval(timer);
     }, [fetchAll]);
 

@@ -59,7 +59,9 @@ function SharePointAuthModal({ target, onClose, onSessionUpdate }) {
             }
         };
         start();
-        pollRef.current = setInterval(fetchFrame, 2000);
+        pollRef.current = setInterval(() => {
+            if (!document.hidden) fetchFrame();
+        }, 2000);
         return () => {
             mounted = false;
             if (pollRef.current) clearInterval(pollRef.current);
@@ -429,7 +431,9 @@ function OneDriveSettings() {
     useEffect(() => {
         const anyRunning = targets.some((t) => t.job?.status === 'running');
         if (!anyRunning) return;
-        const timer = setInterval(fetchTargets, 2500);
+        const timer = setInterval(() => {
+            if (!document.hidden) fetchTargets();
+        }, 2500);
         return () => clearInterval(timer);
     }, [targets, fetchTargets]);
 

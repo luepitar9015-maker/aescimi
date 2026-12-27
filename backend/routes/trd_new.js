@@ -17,8 +17,32 @@ const ADMIN_WRITE_PATHS = [
     '/upload', '/update-upload', '/series', '/subseries', '/typology',
     '/hierarchy', '/metadata-labels',
 ];
+
+const trdResponseCache = new Map();
+const TRD_CACHE_TTL_MS = 120000; // 2 min
+
+function getTrdCache(key) {
+    const hit = trdResponseCache.get(key);
+    if (hit && (Date.now() - hit.ts) < TRD_CACHE_TTL_MS) return hit.payload;
+    return null;
+}
+
+function setTrdCache(key, payload) {
+    if (trdResponseCache.size > 200) trdResponseCache.clear();
+    trdResponseCache.set(key, { payload, ts: Date.now() });
+}
+
+function invalidateTrdCache() {
+    trdResponseCache.clear();
+}
+
 router.use((req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') return next();
+    res.on('finish', () => {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+            invalidateTrdCache();
+        }
+    });
     return requireAdmin(req, res, next);
 });
 
@@ -322,6 +346,12 @@ router.get('/by-subseries', (req, res) => {
 
 // GET all subseries (flat list) for selectors - now including Simple Series (series without subseries)
 router.get('/subseries/all', (req, res) => {
+    const isAdmin = !req.user || req.user.role === 'admin' || req.user.role === 'superadmin';
+    const subCacheKey = isAdmin ? 'subseries:all:admin' : `subseries:all:user:${req.user.id}`;
+    if (req.query.refresh !== '1') {
+        const cached = getTrdCache(subCacheKey);
+        if (cached) return res.json(cached);
+    }
     const query = `
         SELECT 
             'subseries' as type,
@@ -458,7 +488,9 @@ router.get('/subseries/all', (req, res) => {
                     available_stages
                 };
             });
-            res.json({ data: processed });
+            const payload = { data: processed };
+            setTrdCache(subCacheKey, payload);
+            res.json(payload);
         });
     };
 
@@ -571,6 +603,11 @@ router.get('/typologies-for-expediente', (req, res) => {
 
 // GET all typologies (fallback for unmatched expedientes)
 router.get('/all-typologies', (req, res) => {
+    const cacheKey = 'all-typologies';
+    if (req.query.refresh !== '1') {
+        const cached = getTrdCache(cacheKey);
+        if (cached) return res.json(cached);
+    }
     db.all(`
         SELECT t.id, t.typology_name as name, t.stage, t.onbase_name, t.series_id, t.subseries_id,
                sr.series_code, sr.series_name, sub.subseries_code, sub.subseries_name
@@ -586,7 +623,9 @@ router.get('/all-typologies', (req, res) => {
             groupCounters[key] = (groupCounters[key] || 0) + 1;
             item.trd_order = groupCounters[key];
         });
-        res.json({ data: rows });
+        const payload = { data: rows };
+        setTrdCache(cacheKey, payload);
+        res.json(payload);
     });
 });
 
@@ -594,6 +633,11 @@ router.get('/all-typologies', (req, res) => {
 
 router.get('/:dependencyId', (req, res) => {
     const { dependencyId } = req.params;
+    const treeCacheKey = `tree:${dependencyId}`;
+    if (req.query.refresh !== '1') {
+        const cached = getTrdCache(treeCacheKey);
+        if (cached) return res.json(cached);
+    }
 
     // Complex query to fetch Series -> Subseries -> Typologies
     // This is a simplified fetch; in production/complex apps, separate queries or a good JOIN is needed.
@@ -676,6 +720,7 @@ router.get('/:dependencyId', (req, res) => {
             }))
         }));
 
+        setTrdCache(treeCacheKey, result);
         res.json(result);
     });
 });
@@ -858,6 +903,11 @@ router.post('/metadata-labels', (req, res) => {
 
 // GET all series (flat list of series with dependency info — sin exponer onbase_pass)
 router.get('/series/all', (req, res) => {
+    const cacheKey = 'series:all';
+    if (req.query.refresh !== '1') {
+        const cached = getTrdCache(cacheKey);
+        if (cached) return res.json(cached);
+    }
     const query = `
         SELECT s.id, s.series_code, s.series_name, s.onbase_user, s.onbase_pass,
                d.section_name, d.subsection_name, d.section_code, d.subsection_code
@@ -871,7 +921,9 @@ router.get('/series/all', (req, res) => {
             ...rest,
             has_onbase_pass: Boolean(onbase_pass && String(onbase_pass).trim()),
         }));
-        res.json({ data: safe });
+        const payload = { data: safe };
+        setTrdCache(cacheKey, payload);
+        res.json(payload);
     });
 });
 

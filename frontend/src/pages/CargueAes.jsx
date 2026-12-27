@@ -506,7 +506,7 @@ function CargueAes() {
                 }
                 return;
             }
-            if (isStatusPollInFlightRef.current) return;
+            if (isStatusPollInFlightRef.current || document.hidden) return;
             if (pollSkipTicksRef.current > 0) {
                 pollSkipTicksRef.current -= 1;
                 return;

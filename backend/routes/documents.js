@@ -24,6 +24,31 @@ const {
 // Exigir autenticación en todo el módulo documental (acepta Bearer, cookie HttpOnly sena_session o ?token=)
 router.use(requireAuth);
 
+const dashboardStatsCache = new Map();
+const DASHBOARD_STATS_CACHE_TTL_MS = 30000;
+let inventoryUsersCache = { rows: null, ts: 0 };
+const INVENTORY_USERS_CACHE_TTL_MS = 30000;
+
+function invalidateDocumentsCaches() {
+    dashboardStatsCache.clear();
+    inventoryUsersCache = { rows: null, ts: 0 };
+}
+
+router.use((req, res, next) => {
+    if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') {
+        const cleanPath = String(req.path || '').toLowerCase();
+        const isReadOnlyPost = cleanPath === '/preview-staged' || cleanPath === '/preview-tiff' || cleanPath === '/inventory-pdf';
+        if (!isReadOnlyPost) {
+            res.on('finish', () => {
+                if (res.statusCode >= 200 && res.statusCode < 300) {
+                    invalidateDocumentsCaches();
+                }
+            });
+        }
+    }
+    next();
+});
+
 // Bloqueo estricto de acceso a archivos y manipulación documental para el rol 'instructor_fuid' (solo descarga de FUID GD-F-004)
 const ALLOWED_FUID_ONLY_DOC_PATHS = new Set(['/stats/dashboard', '/inventory-users', '/inventory-preview', '/inventory-pdf']);
 router.use((req, res, next) => {
@@ -752,61 +777,47 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
 });
 
 // GET / - List all saved documents (most recent first)
-// GET list all saved documents (with expediente info)
+// GET list all saved documents (with expediente info — optimizado sin GROUP BY redundante y búsqueda parametrizada)
 router.get('/', (req, res) => {
     const statusFilter = (req.query.status || '').trim();
     const dateFilter = (req.query.filter || '').trim();
     const assignedOnly = req.query.assigned_only === '1' || req.query.assigned_only === 'true';
     const searchQ = (req.query.q || '').trim();
 
-    const extraConditions = [];
-    if (statusFilter === 'Pendiente') {
-        extraConditions.push(`(d.status IS NULL OR d.status != 'Cargado')`);
-    } else if (statusFilter === 'Cargado') {
-        extraConditions.push(`d.status = 'Cargado'`);
-    }
-    if (dateFilter === 'hoy') {
-        extraConditions.push(`(DATE(d.load_date) = CURRENT_DATE OR DATE(d.created_at) = CURRENT_DATE)`);
-    }
-    if (assignedOnly && req.user && req.user.id) {
-        const uid = Number(req.user.id);
-        extraConditions.push(`(d.expediente_id IN (SELECT expediente_id FROM expediente_assignments WHERE user_id = ${uid}) OR d.user_id = ${uid})`);
-    }
-    if (searchQ) {
-        const safeLike = `%${searchQ.replace(/'/g, "''")}%`;
-        extraConditions.push(`(
-            d.filename ILIKE '${safeLike}'
-            OR COALESCE(d.typology_name, '') ILIKE '${safeLike}'
-            OR COALESCE(e.title, '') ILIKE '${safeLike}'
-            OR COALESCE(e.expediente_code, '') ILIKE '${safeLike}'
-            OR COALESCE(e.subserie, '') ILIKE '${safeLike}'
-            OR COALESCE(CAST(e.metadata_values AS TEXT), '') ILIKE '${safeLike}'
-        )`);
-    }
+    const adminParams = [];
+    const userParams = [];
+    const buildExtraConditions = (paramsArr) => {
+        const conds = [];
+        if (statusFilter === 'Pendiente') {
+            conds.push(`(d.status IS NULL OR d.status != 'Cargado')`);
+        } else if (statusFilter === 'Cargado') {
+            conds.push(`d.status = 'Cargado'`);
+        }
+        if (dateFilter === 'hoy') {
+            conds.push(`((d.load_date >= CURRENT_DATE AND d.load_date < CURRENT_DATE + INTERVAL '1 day') OR (d.created_at >= CURRENT_DATE AND d.created_at < CURRENT_DATE + INTERVAL '1 day'))`);
+        }
+        if (assignedOnly && req.user && req.user.id) {
+            paramsArr.push(Number(req.user.id));
+            const pIdx = paramsArr.length;
+            conds.push(`(d.expediente_id IN (SELECT expediente_id FROM expediente_assignments WHERE user_id = $${pIdx}) OR d.user_id = $${pIdx})`);
+        }
+        if (searchQ) {
+            paramsArr.push(`%${searchQ}%`);
+            const pIdx = paramsArr.length;
+            conds.push(`(
+                d.filename ILIKE $${pIdx}
+                OR COALESCE(d.typology_name, '') ILIKE $${pIdx}
+                OR COALESCE(e.title, '') ILIKE $${pIdx}
+                OR COALESCE(e.expediente_code, '') ILIKE $${pIdx}
+                OR COALESCE(e.subserie, '') ILIKE $${pIdx}
+                OR COALESCE(CAST(e.metadata_values AS TEXT), '') ILIKE $${pIdx}
+            )`);
+        }
+        return conds;
+    };
 
-    const adminWhere = extraConditions.length > 0 ? `WHERE ${extraConditions.join(' AND ')}` : '';
-    const userExtraAnd = extraConditions.length > 0 ? `AND ${extraConditions.join(' AND ')}` : '';
     const limitClause = (statusFilter || dateFilter || assignedOnly || searchQ) ? 'LIMIT 500' : 'LIMIT 200';
 
-    const query = `
-        SELECT 
-            d.id, d.filename, d.path, d.typology_name, d.document_date, d.status, d.load_date, d.created_at, d.origen, d.metadata_values,
-            d.expediente_id, d.shared_group_id, d.source_document_id,
-            CASE WHEN d.shared_group_id IS NOT NULL THEN (SELECT COUNT(*)::int FROM documents ds WHERE ds.shared_group_id = d.shared_group_id) ELSE 1 END AS shared_count,
-            e.title as expediente_title, e.expediente_code, e.subserie, e.metadata_values as expediente_metadata,
-            sub.subseries_name, ser.series_name,
-            org.section_name, org.subsection_name
-        FROM documents d
-        LEFT JOIN expedientes e ON d.expediente_id = e.id
-        LEFT JOIN trd_subseries sub ON d.trd_subseries_id = sub.id
-        LEFT JOIN trd_series ser ON d.trd_series_id = ser.id
-        LEFT JOIN organization_structure org ON d.organization_id = org.id
-        ${adminWhere}
-        GROUP BY d.id, e.id, sub.id, ser.id, org.id
-        ORDER BY d.created_at DESC
-        ${limitClause}
-    `;
-    
     if (req.user && req.user.role !== 'admin' && req.user.role !== 'superadmin') {
         const allowedQ = `
             SELECT series_id, subseries_id FROM user_trd_permissions 
@@ -820,6 +831,10 @@ router.get('/', (req, res) => {
             
             const paramSeriesIds = seriesIds.length > 0 ? seriesIds : [-1];
             const paramSubseriesIds = subseriesIds.length > 0 ? subseriesIds : [-1];
+
+            userParams.push(paramSeriesIds, paramSubseriesIds, req.user.id);
+            const extraConditions = buildExtraConditions(userParams);
+            const userExtraAnd = extraConditions.length > 0 ? `AND ${extraConditions.join(' AND ')}` : '';
             
             const filteredQuery = `
                 SELECT 
@@ -841,11 +856,10 @@ router.get('/', (req, res) => {
                     OR d.user_id = $3
                 )
                 ${userExtraAnd}
-                GROUP BY d.id, e.id, sub.id, ser.id, org.id
                 ORDER BY d.created_at DESC
                 ${limitClause}
             `;
-            db.all(filteredQuery, [paramSeriesIds, paramSubseriesIds, req.user.id], (err, rows) => {
+            db.all(filteredQuery, userParams, (err, rows) => {
                 if (err) return res.status(500).json({ error: 'Error al obtener documentos.' });
                 res.json({ data: rows });
             });
@@ -853,7 +867,27 @@ router.get('/', (req, res) => {
         return;
     }
 
-    db.all(query, [], (err, rows) => {
+    const extraConditions = buildExtraConditions(adminParams);
+    const adminWhere = extraConditions.length > 0 ? `WHERE ${extraConditions.join(' AND ')}` : '';
+    const query = `
+        SELECT 
+            d.id, d.filename, d.path, d.typology_name, d.document_date, d.status, d.load_date, d.created_at, d.origen, d.metadata_values,
+            d.expediente_id, d.shared_group_id, d.source_document_id,
+            CASE WHEN d.shared_group_id IS NOT NULL THEN (SELECT COUNT(*)::int FROM documents ds WHERE ds.shared_group_id = d.shared_group_id) ELSE 1 END AS shared_count,
+            e.title as expediente_title, e.expediente_code, e.subserie, e.metadata_values as expediente_metadata,
+            sub.subseries_name, ser.series_name,
+            org.section_name, org.subsection_name
+        FROM documents d
+        LEFT JOIN expedientes e ON d.expediente_id = e.id
+        LEFT JOIN trd_subseries sub ON d.trd_subseries_id = sub.id
+        LEFT JOIN trd_series ser ON d.trd_series_id = ser.id
+        LEFT JOIN organization_structure org ON d.organization_id = org.id
+        ${adminWhere}
+        ORDER BY d.created_at DESC
+        ${limitClause}
+    `;
+
+    db.all(query, adminParams, (err, rows) => {
         if (err) return res.status(500).json({ error: 'Error al obtener documentos.' });
         res.json({ data: rows });
     });
@@ -1882,42 +1916,62 @@ router.get('/stats/dashboard', requireAuth, async (req, res) => {
     };
 
     try {
+        const dashCacheKey = `${user.id}:${isSuperOrAdmin ? 'global' : 'user'}`;
+        if (req.query.refresh !== '1') {
+            const cachedDash = dashboardStatsCache.get(dashCacheKey);
+            if (cachedDash && (Date.now() - cachedDash.ts) < DASHBOARD_STATS_CACHE_TTL_MS) {
+                return res.json(cachedDash.payload);
+            }
+        }
+
         const extra = await getUserMetaAndBreakdown(user.id);
         if (isSuperOrAdmin) {
             const globalQuery = `
+                WITH doc_stats AS (
+                    SELECT
+                        COUNT(*)::int AS total_docs,
+                        COUNT(*) FILTER (WHERE status = 'Pendiente')::int AS docs_pendientes,
+                        COUNT(*) FILTER (WHERE status = 'Cargado')::int AS docs_cargados_total,
+                        COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE AND created_at < CURRENT_DATE + INTERVAL '1 day')::int AS docs_cargados_hoy,
+                        COUNT(DISTINCT expediente_id) FILTER (WHERE expediente_id IS NOT NULL)::int AS expedientes_con_docs
+                    FROM documents
+                ),
+                exp_stats AS (
+                    SELECT COUNT(*)::int AS total_expedientes FROM expedientes
+                )
                 SELECT
-                    (SELECT COUNT(*) FROM expedientes) AS total_expedientes,
-                    (SELECT COUNT(DISTINCT e.id) 
-                     FROM expedientes e 
-                     INNER JOIN documents d ON d.expediente_id = e.id
-                    ) AS expedientes_con_docs,
-                    (SELECT COUNT(DISTINCT e.id) 
-                     FROM expedientes e 
-                     LEFT JOIN documents d ON d.expediente_id = e.id
-                     WHERE d.id IS NULL
-                    ) AS expedientes_sin_docs,
-                    (SELECT COUNT(*) FROM documents WHERE status = 'Pendiente') AS docs_pendientes,
-                    (SELECT COUNT(*) FROM documents WHERE DATE(created_at) = CURRENT_DATE) AS docs_cargados_hoy,
-                    (SELECT COUNT(*) FROM documents WHERE status = 'Cargado') AS docs_cargados_total,
-                    (SELECT COUNT(*) FROM documents) AS total_docs
+                    es.total_expedientes,
+                    ds.expedientes_con_docs,
+                    GREATEST(es.total_expedientes - ds.expedientes_con_docs, 0)::int AS expedientes_sin_docs,
+                    ds.docs_pendientes,
+                    ds.docs_cargados_hoy,
+                    ds.docs_cargados_total,
+                    ds.total_docs
+                FROM exp_stats es
+                CROSS JOIN doc_stats ds
             `;
-            const globalRes = await pgPool.query(globalQuery);
-            const assignedRow = await getAssignedStats(user.id);
-            return res.json({
+            const [globalRes, assignedRow] = await Promise.all([
+                pgPool.query(globalQuery),
+                getAssignedStats(user.id)
+            ]);
+            const payload = {
                 data: globalRes.rows[0] || {},
                 assigned: assignedRow,
                 user_meta: extra.userMeta,
                 ficha_breakdown: extra.fichaBreakdown,
                 supervised_team: extra.supervisedTeam,
                 scope: 'global'
-            });
+            };
+            if (dashboardStatsCache.size > 200) dashboardStatsCache.clear();
+            dashboardStatsCache.set(dashCacheKey, { payload, ts: Date.now() });
+            return res.json(payload);
         } else {
             const [assignedRow, trdInfo] = await Promise.all([
                 getAssignedStats(user.id),
                 getTrdAuthorizedStats(user.id)
             ]);
             const useTrdByDefault = Boolean(trdInfo.hasSeriesWideTrd && trdInfo.stats);
-            return res.json({
+            const payload = {
                 data: useTrdByDefault ? trdInfo.stats : assignedRow,
                 assigned: assignedRow,
                 trd_authorized: trdInfo.stats || assignedRow,
@@ -1928,7 +1982,10 @@ router.get('/stats/dashboard', requireAuth, async (req, res) => {
                 ficha_breakdown: (useTrdByDefault && trdInfo.seriesBreakdown.length > 0) ? trdInfo.seriesBreakdown : extra.fichaBreakdown,
                 supervised_team: extra.supervisedTeam,
                 scope: useTrdByDefault ? 'trd_series' : 'assigned'
-            });
+            };
+            if (dashboardStatsCache.size > 200) dashboardStatsCache.clear();
+            dashboardStatsCache.set(dashCacheKey, { payload, ts: Date.now() });
+            return res.json(payload);
         }
     } catch (err) {
         console.error('[GET /stats/dashboard] Error:', err);
@@ -4500,95 +4557,102 @@ router.get('/inventory-users', requireAuth, async (req, res) => {
         const { pool: pgPool } = require('../database_pg');
         const isAdmin = req.user && (req.user.role === 'admin' || req.user.role === 'superadmin');
 
-        const allRes = await pgPool.query(`
-            WITH doc_agg AS (
-                SELECT
-                    d.user_id AS uid,
-                    COUNT(d.id)::int AS docs_uploaded,
-                    COUNT(DISTINCT d.expediente_id)::int AS expedientes_uploaded
-                FROM documents d
-                WHERE d.expediente_id IS NOT NULL AND d.user_id IS NOT NULL
-                GROUP BY d.user_id
-            ),
-            user_uploaded_exps AS (
-                SELECT DISTINCT user_id AS uid, expediente_id
-                FROM documents
-                WHERE expediente_id IS NOT NULL AND user_id IS NOT NULL
-            ),
-            assign_agg AS (
-                SELECT
-                    ea.user_id AS uid,
-                    COUNT(DISTINCT ea.expediente_id)::int AS assigned_expedientes,
-                    COUNT(DISTINCT CASE WHEN uue.expediente_id IS NULL THEN ea.expediente_id END)::int AS assigned_sin_docs
-                FROM expediente_assignments ea
-                JOIN expedientes e_valid ON e_valid.id = ea.expediente_id
-                LEFT JOIN user_uploaded_exps uue ON uue.expediente_id = ea.expediente_id AND uue.uid = ea.user_id
-                GROUP BY ea.user_id
-            ),
-            assigned_docs_agg AS (
-                SELECT
-                    ea.user_id AS uid,
-                    COUNT(d.id)::int AS docs_in_assigned,
-                    COUNT(DISTINCT d.expediente_id)::int AS exps_with_docs_assigned
-                FROM expediente_assignments ea
-                JOIN documents d ON d.expediente_id = ea.expediente_id
-                GROUP BY ea.user_id
-            ),
-            combined_user_docs AS (
-                SELECT
-                    u2.id AS uid,
-                    COUNT(DISTINCT d.id)::int AS docs_total,
-                    COUNT(DISTINCT d.expediente_id)::int AS exps_total
-                FROM users u2
-                JOIN documents d ON d.expediente_id IS NOT NULL
-                    AND (
-                        d.user_id = u2.id
-                        OR EXISTS (
-                            SELECT 1 FROM expediente_assignments ea
-                            WHERE ea.expediente_id = d.expediente_id AND ea.user_id = u2.id
-                        )
-                    )
-                WHERE u2.role NOT IN ('admin', 'superadmin', 'instructor_fuid')
-                GROUP BY u2.id
-            )
-            SELECT
-                u.id,
-                u.full_name,
-                u.document_no,
-                u.area,
-                u.position,
-                u.role,
-                u.is_active,
-                u.supervisor_id,
-                COALESCE(u.is_supervisor, 0) AS is_supervisor,
-                u.contract_number,
-                sup.full_name AS supervisor_name,
-                sup.position AS supervisor_position,
-                CASE
-                    WHEN u.role = 'instructor_fuid' THEN COALESCE(ada.docs_in_assigned, 0)
-                    WHEN u.role IN ('admin', 'superadmin') THEN COALESCE(da.docs_uploaded, 0)
-                    ELSE COALESCE(cud.docs_total, da.docs_uploaded, 0)
-                END AS docs_uploaded,
-                CASE
-                    WHEN u.role = 'instructor_fuid' THEN COALESCE(ada.exps_with_docs_assigned, 0)
-                    WHEN u.role IN ('admin', 'superadmin') THEN COALESCE(da.expedientes_uploaded, 0)
-                    ELSE COALESCE(cud.exps_total, da.expedientes_uploaded, 0)
-                END AS expedientes_uploaded,
-                COALESCE(aa.assigned_expedientes, 0) AS assigned_expedientes,
-                CASE
-                    WHEN u.role NOT IN ('admin', 'superadmin') THEN GREATEST(COALESCE(aa.assigned_expedientes, 0) - COALESCE(ada.exps_with_docs_assigned, 0), 0)
-                    ELSE COALESCE(aa.assigned_sin_docs, 0)
-                END AS assigned_sin_docs
-            FROM users u
-            LEFT JOIN users sup ON sup.id = u.supervisor_id
-            LEFT JOIN doc_agg da ON da.uid = u.id
-            LEFT JOIN assign_agg aa ON aa.uid = u.id
-            LEFT JOIN assigned_docs_agg ada ON ada.uid = u.id
-            LEFT JOIN combined_user_docs cud ON cud.uid = u.id
-            ORDER BY docs_uploaded DESC, u.full_name ASC
-        `);
+        let rows = (req.query.refresh !== '1' && inventoryUsersCache.rows && (Date.now() - inventoryUsersCache.ts) < INVENTORY_USERS_CACHE_TTL_MS)
+            ? inventoryUsersCache.rows
+            : null;
 
-        const rows = allRes.rows || [];
+        if (!rows) {
+            const allRes = await pgPool.query(`
+                WITH doc_agg AS (
+                    SELECT
+                        d.user_id AS uid,
+                        COUNT(d.id)::int AS docs_uploaded,
+                        COUNT(DISTINCT d.expediente_id)::int AS expedientes_uploaded
+                    FROM documents d
+                    WHERE d.expediente_id IS NOT NULL AND d.user_id IS NOT NULL
+                    GROUP BY d.user_id
+                ),
+                user_uploaded_exps AS (
+                    SELECT DISTINCT user_id AS uid, expediente_id
+                    FROM documents
+                    WHERE expediente_id IS NOT NULL AND user_id IS NOT NULL
+                ),
+                assign_agg AS (
+                    SELECT
+                        ea.user_id AS uid,
+                        COUNT(DISTINCT ea.expediente_id)::int AS assigned_expedientes,
+                        COUNT(DISTINCT CASE WHEN uue.expediente_id IS NULL THEN ea.expediente_id END)::int AS assigned_sin_docs
+                    FROM expediente_assignments ea
+                    JOIN expedientes e_valid ON e_valid.id = ea.expediente_id
+                    LEFT JOIN user_uploaded_exps uue ON uue.expediente_id = ea.expediente_id AND uue.uid = ea.user_id
+                    GROUP BY ea.user_id
+                ),
+                assigned_docs_agg AS (
+                    SELECT
+                        ea.user_id AS uid,
+                        COUNT(d.id)::int AS docs_in_assigned,
+                        COUNT(DISTINCT d.expediente_id)::int AS exps_with_docs_assigned
+                    FROM expediente_assignments ea
+                    JOIN documents d ON d.expediente_id = ea.expediente_id
+                    GROUP BY ea.user_id
+                ),
+                user_doc_pairs AS (
+                    SELECT d.user_id AS uid, d.id AS doc_id, d.expediente_id
+                    FROM documents d
+                    WHERE d.expediente_id IS NOT NULL AND d.user_id IS NOT NULL
+                    UNION
+                    SELECT ea.user_id AS uid, d.id AS doc_id, d.expediente_id
+                    FROM expediente_assignments ea
+                    JOIN documents d ON d.expediente_id = ea.expediente_id
+                ),
+                combined_user_docs AS (
+                    SELECT
+                        udp.uid,
+                        COUNT(udp.doc_id)::int AS docs_total,
+                        COUNT(DISTINCT udp.expediente_id)::int AS exps_total
+                    FROM user_doc_pairs udp
+                    JOIN users u2 ON u2.id = udp.uid AND u2.role NOT IN ('admin', 'superadmin', 'instructor_fuid')
+                    GROUP BY udp.uid
+                )
+                SELECT
+                    u.id,
+                    u.full_name,
+                    u.document_no,
+                    u.area,
+                    u.position,
+                    u.role,
+                    u.is_active,
+                    u.supervisor_id,
+                    COALESCE(u.is_supervisor, 0) AS is_supervisor,
+                    u.contract_number,
+                    sup.full_name AS supervisor_name,
+                    sup.position AS supervisor_position,
+                    CASE
+                        WHEN u.role = 'instructor_fuid' THEN COALESCE(ada.docs_in_assigned, 0)
+                        WHEN u.role IN ('admin', 'superadmin') THEN COALESCE(da.docs_uploaded, 0)
+                        ELSE COALESCE(cud.docs_total, da.docs_uploaded, 0)
+                    END AS docs_uploaded,
+                    CASE
+                        WHEN u.role = 'instructor_fuid' THEN COALESCE(ada.exps_with_docs_assigned, 0)
+                        WHEN u.role IN ('admin', 'superadmin') THEN COALESCE(da.expedientes_uploaded, 0)
+                        ELSE COALESCE(cud.exps_total, da.expedientes_uploaded, 0)
+                    END AS expedientes_uploaded,
+                    COALESCE(aa.assigned_expedientes, 0) AS assigned_expedientes,
+                    CASE
+                        WHEN u.role NOT IN ('admin', 'superadmin') THEN GREATEST(COALESCE(aa.assigned_expedientes, 0) - COALESCE(ada.exps_with_docs_assigned, 0), 0)
+                        ELSE COALESCE(aa.assigned_sin_docs, 0)
+                    END AS assigned_sin_docs
+                FROM users u
+                LEFT JOIN users sup ON sup.id = u.supervisor_id
+                LEFT JOIN doc_agg da ON da.uid = u.id
+                LEFT JOIN assign_agg aa ON aa.uid = u.id
+                LEFT JOIN assigned_docs_agg ada ON ada.uid = u.id
+                LEFT JOIN combined_user_docs cud ON cud.uid = u.id
+                ORDER BY docs_uploaded DESC, u.full_name ASC
+            `);
+            rows = allRes.rows || [];
+            inventoryUsersCache = { rows, ts: Date.now() };
+        }
         if (isAdmin) {
             return res.json({ isAdmin: true, isSupervisor: false, data: rows });
         }

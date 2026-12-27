@@ -560,6 +560,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
     let interval = null;
     if (automationLoading || botHasBrowserOpen) {
       interval = setInterval(async () => {
+        if (document.hidden) return;
         try {
           const token = localStorage.getItem('token');
           const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
@@ -1352,6 +1353,7 @@ Elaboró: Mónica Gómez Rey, Contratista Coordinación Académica`;
     let timer = null;
     if (showEmailSyncModal || emailSyncRunning) {
       const pollEmailSync = async () => {
+        if (document.hidden) return;
         try {
           const authHeaders = getAuthHeaders();
           const stRes = await axios.get('/api/deserciones/email-sync/status', { headers: authHeaders });
