@@ -64,7 +64,7 @@ jobs:
           else
             echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" >> .env
           fi
-          grep -q "^JWT_SECRET=" .env || echo 'JWT_SECRET=Aut0m4t1z4d0r2026%*SecretKeySuperSeguraSena2026!#' >> .env
+          grep -q "^JWT_SECRET=" .env || echo "JWT_SECRET=$(openssl rand -hex 48)" >> .env
           grep -q "^DB_HOST=" .env || echo 'DB_HOST=192.168.8.164' >> .env
           grep -q "^DB_NAME=" .env || echo 'DB_NAME=sena_db' >> .env
           grep -q "^DB_USER=" .env || echo 'DB_USER=cimi' >> .env
@@ -89,6 +89,11 @@ jobs:
           echo "Aut0m4t1z4d0r2026%*" | sudo -S cp -rf /home/cimi/aescimi/frontend/dist/* /usr/share/nginx/html/ 2>/dev/null || true
           echo "Aut0m4t1z4d0r2026%*" | sudo -S cp -rf /home/cimi/aescimi/frontend/dist/* /var/www/aescimi/ 2>/dev/null || true
           echo "Aut0m4t1z4d0r2026%*" | sudo -S chmod -R 755 /var/www/html /usr/share/nginx/html /var/www/aescimi 2>/dev/null || true
+
+          # 5.8 Aplicar endurecimiento de servidor Fase 5 (idempotente, sin tocar UFW ni HOST)
+          echo "=== Aplicando endurecimiento Fase 5 (.env, permisos 600, Nginx snippet, Fail2Ban) ==="
+          chmod +x /home/cimi/aescimi/scripts/harden_server_linux.sh || true
+          echo "Aut0m4t1z4d0r2026%*" | sudo -S env APP_DIR=/home/cimi/aescimi APP_USER=cimi WHITELIST_CIDR="192.168.8.0/24,10.2.0.0/24,10.89.0.0/24" bash /home/cimi/aescimi/scripts/harden_server_linux.sh || echo "⚠ Revisar salida de harden_server_linux.sh"
 
           # 6. Reiniciar backend sin ventana de 502 Bad Gateway
           echo "=== Recargando servicios en PM2 ==="

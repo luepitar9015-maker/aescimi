@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 
 const KEYS_FILE_PATH = path.join(__dirname, '..', '.security_keys.json');
-const DEFAULT_WHITELIST = ['127.0.0.1', '::1', '192.168.8.0/24'];
+const DEFAULT_WHITELIST = ['127.0.0.1', '::1', '192.168.8.0/24', '10.2.0.0/24', '10.89.0.0/24'];
 
 let cachedKeys = null;
 
