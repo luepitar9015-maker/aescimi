@@ -123,6 +123,7 @@ const SeguimientoExpedientes = lazyWithRetry(() => import('./pages/SeguimientoEx
 const InteractivePresentation = lazyWithRetry(() => import('./pages/InteractivePresentation'));
 const HistoriasAcademicasCorreo = lazyWithRetry(() => import('./pages/HistoriasAcademicasCorreo'));
 const AsignacionExpedientes = lazyWithRetry(() => import('./pages/AsignacionExpedientes'));
+const SecurityCenter = lazyWithRetry(() => import('./pages/SecurityCenter'));
 
 // --- Global Axios Interceptors ---
 axios.interceptors.request.use(
@@ -648,6 +649,7 @@ const MOBILE_ROUTE_TITLES = {
   '/automation': 'Automatización',
   '/users': 'Gestión de Usuarios',
   '/permissions': 'Permisos',
+  '/seguridad': 'Centro de Seguridad',
   '/superuser': 'Monitoreo Servidor',
   '/explorador': 'Explorador de Archivos',
   '/ponencia': 'Ponencia e IA',
@@ -671,6 +673,7 @@ const ROUTE_GROUPS = {
   '/trd-query': 'Control y TRD',
   '/users': 'Administración',
   '/permissions': 'Administración',
+  '/seguridad': 'Administración',
   '/config-aes': 'Administración',
   '/config-onedrive': 'Administración',
   '/automation': 'Administración',
@@ -774,6 +777,7 @@ function Layout({ children }) {
   };
 
   const logout = () => {
+    axios.post('/api/auth/logout').catch(() => {});
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     navigate('/login');
@@ -934,6 +938,7 @@ function Layout({ children }) {
                   {showGroup4 && <div className="sidebar-section-label">Administración</div>}
                   {isAdminOrSuper && canView('users') && <Link to="/users" className={navCls('/users')} title="Usuarios"><User size={17} /><span className="nav-label">Usuarios</span></Link>}
                   {isAdminOrSuper && canView('permissions') && <Link to="/permissions" className={navCls('/permissions')} title="Permisos"><Shield size={17} /><span className="nav-label">Permisos</span></Link>}
+                  {isAdminOrSuper && <Link to="/seguridad" className={navCls('/seguridad')} title="Centro de Seguridad"><Shield size={17} /><span className="nav-label">Ciberseguridad</span></Link>}
                   {canView('config-aes') && <Link to="/config-aes" className={navCls('/config-aes')} title="Configuración AES"><Globe size={17} /><span className="nav-label">Config. AES</span></Link>}
                   {canView('onedrive') && <Link to="/config-onedrive" className={navCls('/config-onedrive')} title="Configuración OneDrive"><Cloud size={17} /><span className="nav-label">Config. OneDrive</span></Link>}
                   {canView('automation') && <Link to="/automation" className={navCls('/automation')} title="Automatización"><Zap size={17} /><span className="nav-label">Automatización</span></Link>}
@@ -1143,6 +1148,7 @@ function Layout({ children }) {
           { path: '/trd-query', label: 'Consulta TRD', group: ROUTE_GROUPS['/trd-query'], icon: Database, show: canView('trd_query') },
           { path: '/users', label: 'Usuarios', group: ROUTE_GROUPS['/users'], icon: User, show: canView('users') },
           { path: '/permissions', label: 'Permisos', group: ROUTE_GROUPS['/permissions'], icon: Shield, show: isAdminOrSuper },
+          { path: '/seguridad', label: 'Centro de Ciberseguridad', group: ROUTE_GROUPS['/seguridad'], icon: Shield, show: isAdminOrSuper },
           { path: '/config-aes', label: 'Config. AES / OnBase', group: ROUTE_GROUPS['/config-aes'], icon: SettingsIcon, show: canView('config-aes') },
           { path: '/config-onedrive', label: 'Config. OneDrive', group: ROUTE_GROUPS['/config-onedrive'], icon: Cloud, show: canView('onedrive') },
           { path: '/automation', label: 'Automatización', group: ROUTE_GROUPS['/automation'], icon: Zap, show: canView('automation') },
@@ -1204,6 +1210,9 @@ function App() {
         } />
         <Route path="/permissions" element={
           <ProtectedRoute><Layout><PermissionsManagement /></Layout></ProtectedRoute>
+        } />
+        <Route path="/seguridad" element={
+          <ProtectedRoute><Layout><SecurityCenter /></Layout></ProtectedRoute>
         } />
         <Route path="/trd-query" element={
           <ProtectedRoute><Layout><TRDQuery /></Layout></ProtectedRoute>

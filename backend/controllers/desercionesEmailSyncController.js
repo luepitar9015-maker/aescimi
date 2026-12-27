@@ -2,6 +2,7 @@ const puppeteer = require('puppeteer');
 const path = require('path');
 const fs = require('fs');
 const { pool } = require('../database_pg');
+const { encryptSecret, decryptSecret } = require('../utils/cryptoVault');
 
 // Correos internos/institucionales de CC que NO deben confundirse con el destinatario (Para:) del aprendiz
 const INTERNAL_CC_EMAILS = new Set([
@@ -903,7 +904,7 @@ const executeEmailSyncBot = async (req, res) => {
             await pool.query(
                 `INSERT INTO system_settings (key, value) VALUES ('deserciones_email_pass', $1)
                  ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = CURRENT_TIMESTAMP`,
-                [String(email_password).trim()]
+                [encryptSecret(String(email_password).trim())]
             );
         }
     } catch (_) {}
@@ -913,7 +914,7 @@ const executeEmailSyncBot = async (req, res) => {
     if (!effectivePass) {
         try {
             const pRes = await pool.query("SELECT value FROM system_settings WHERE key = 'deserciones_email_pass' LIMIT 1");
-            if (pRes.rows?.[0]?.value) effectivePass = String(pRes.rows[0].value).trim();
+            if (pRes.rows?.[0]?.value) effectivePass = decryptSecret(String(pRes.rows[0].value).trim());
         } catch (_) {}
     }
 
@@ -1733,7 +1734,7 @@ const sendTextEmailSyncPage = async (req, res) => {
             await pool.query(
                 `INSERT INTO system_settings (key, value) VALUES ('deserciones_email_pass', $1)
                  ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = CURRENT_TIMESTAMP`,
-                [String(text).trim()]
+                [encryptSecret(String(text).trim())]
             ).catch(() => {});
         }
         // Enfocar automáticamente el campo visible de contraseña o código OTP si existe

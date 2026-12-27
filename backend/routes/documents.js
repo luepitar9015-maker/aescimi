@@ -21,6 +21,9 @@ const {
     countNativeUnits
 } = require('../utils/multiformatService');
 
+// Exigir autenticación en todo el módulo documental (acepta Bearer, cookie HttpOnly sena_session o ?token=)
+router.use(requireAuth);
+
 // Bloqueo estricto de acceso a archivos y manipulación documental para el rol 'instructor_fuid' (solo descarga de FUID GD-F-004)
 const ALLOWED_FUID_ONLY_DOC_PATHS = new Set(['/stats/dashboard', '/inventory-users', '/inventory-preview', '/inventory-pdf']);
 router.use((req, res, next) => {

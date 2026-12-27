@@ -2,6 +2,10 @@ const express = require('express');
 const router = express.Router();
 const db = require('../database');
 const xlsx = require('xlsx');
+const { requireAuth } = require('../middleware/authMiddleware');
+
+// Exigir autenticación en todo el módulo de expedientes
+router.use(requireAuth);
 
 // Bloquear acceso al módulo de expedientes para perfiles exclusivos de descarga FUID
 router.use((req, res, next) => {

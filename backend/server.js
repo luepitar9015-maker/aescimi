@@ -79,12 +79,27 @@ const path = require('path');
 const jwt = require('jsonwebtoken');
 const db = require('./database');
 const pool = db.pool; // pool de Postgres directo
-const { requireAuth, invalidateUserActiveCache } = require('./middleware/authMiddleware');
+const { requireAuth, invalidateUserActiveCache, extractTokenFromRequest, verifyJwtToken } = require('./middleware/authMiddleware');
 const { ensureUsersLifecycleSchema, enforceExpiredContractors } = require('./utils/userLifecycle');
 const { ensureCustodySchema } = require('./controllers/sharepointCustodyController');
 const { logActivity } = require('./middleware/auditMiddleware');
+const { migratePlaintextSecretsToVault } = require('./utils/cryptoVault');
+const {
+    bindSecurityPool,
+    ensureSecuritySchema,
+    securityHeadersMiddleware,
+    buildCorsOptions,
+    wafAndIpBlockMiddleware,
+} = require('./middleware/securityShield');
 
-const SECRET_KEY = process.env.JWT_SECRET || 'Aut0m4t1z4d0r2026%*SecretKeySuperSeguraSena2026!#';
+bindSecurityPool(pool);
+
+const escapeHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 // New Routes
 const authRoutes = require('./routes/auth');
@@ -95,34 +110,46 @@ const automationRoutes = require('./routes/automation');
 const permissionsRoutes = require('./routes/permissions');
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1); // Confiar en el proxy Nginx (X-Forwarded-For para express-rate-limit)
 // Puerto: 3000 internamente (Nginx maneja el 443 con SSL)
 const port = process.env.PORT || 3000;
 
-// CORS: restrict to known trusted origins only
-const allowedOrigins = [
-    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
-    /^https?:\/\/10\.\d+\.\d+\.\d+(:\d+)?$/,
-    /^https?:\/\/192\.168\.\d+\.\d+(:\d+)?$/,
-    /^https?:\/\/172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+(:\d+)?$/,
-    process.env.FRONTEND_URL ? new RegExp(`^${process.env.FRONTEND_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) : null,
-].filter(Boolean);
+// Cabeceras HTTP de seguridad estrictas + CORS restringido
+app.use(securityHeadersMiddleware);
+app.use(cors(buildCorsOptions()));
 
-app.use(cors({
-    origin: true,
-    credentials: true
-}));
-
-// Rate limiting for auth endpoints (brute-force protection)
+// Rate limiting escalonado
 const authLimiter = rateLimit({
-    windowMs: 60 * 1000, // 1 minute
-    max: 15,             // Max 15 login attempts per minute per IP
+    windowMs: 15 * 60 * 1000, // 15 minutos
+    max: 15,                  // Máx 15 intentos por IP cada 15 minutos (además del lockout por cuenta+IP)
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Demasiados intentos de inicio de sesión. Por favor, espere un momento.' }
 });
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+const globalApiLimiter = rateLimit({
+    windowMs: 60 * 1000, // 1 minuto
+    max: 500,            // Amplio para operación normal y polling de bots
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: (req) => req.path === '/license/status' || /\/frame$/.test(req.path) || /\/status$/.test(req.path),
+    message: { error: 'Límite de solicitudes excedido. Espere un momento.' }
+});
+
+const heavyEndpointLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Límite de solicitudes para operaciones pesadas alcanzado. Intente en un minuto.' }
+});
+
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ limit: '10mb', extended: true }));
+
+// Escudo WAF activo + Auto-Ban de IPs maliciosas
+app.use(wafAndIpBlockMiddleware);
 
 // Compresión GZIP asíncrona para respuestas JSON grandes (sin bloquear el Event Loop)
 const zlib = require('zlib');
@@ -163,10 +190,10 @@ app.use(auditMiddleware);
 const lastActivityCache = new Map();
 
 app.use((req, res, next) => {
-    const token = req.headers['authorization']?.split(' ')[1];
+    const { token } = extractTokenFromRequest(req);
     if (token) {
         try {
-            const decoded = jwt.verify(token, SECRET_KEY);
+            const decoded = verifyJwtToken(token);
             req.user = decoded;
 
             // Actualizar last_activity en segundo plano con throttling (máximo una vez cada 60 segundos por usuario)
@@ -179,7 +206,7 @@ app.use((req, res, next) => {
                 });
             }
         } catch (err) {
-            // Token invalid - ignore but continue
+            // Token inválido - será rechazado en requireAuth si la ruta está protegida
         }
     }
     next();
@@ -196,6 +223,12 @@ const ensureSchema = async () => {
         await pool.query('CREATE INDEX IF NOT EXISTS idx_users_supervisor_id ON users (supervisor_id)').catch(() => {});
         await ensureUsersLifecycleSchema(pool);
         await ensureCustodySchema(pool);
+        await ensureSecuritySchema(pool);
+        await migratePlaintextSecretsToVault(pool).then((s) => {
+            if (s.system_settings_encrypted || s.organization_encrypted || s.trd_series_encrypted) {
+                console.log('[CRYPTO-VAULT] Secretos migrados a AES-256-GCM:', JSON.stringify(s));
+            }
+        }).catch(() => {});
         await enforceExpiredContractors(pool, invalidateUserActiveCache, logActivity).catch(() => {});
         await pool.query('ALTER TABLE trd_typologies ADD COLUMN IF NOT EXISTS stage TEXT');
         await pool.query('ALTER TABLE user_trd_permissions ADD COLUMN IF NOT EXISTS allowed_stages TEXT');
@@ -365,8 +398,8 @@ app.use(enforceLicense);
 // Setup multer for file upload
 const upload = multer({ dest: 'uploads/' });
 
-// Bloquear acceso directo a archivos estáticos /uploads para usuarios con rol restringido de solo descarga FUID
-app.use(['/uploads', '/mnt/almacen/deserciones_uploads'], (req, res, next) => {
+// Proteger acceso directo a archivos estáticos /uploads exigiendo sesión válida y bloqueando perfil solo FUID
+app.use(['/uploads', '/mnt/almacen/deserciones_uploads'], requireAuth, (req, res, next) => {
     const isCookieFuidOnly = /(?:^|;\s*)sena_fuid_only=1(?:;|$)/.test(String(req.headers.cookie || ''));
     if (req.user?.role === 'instructor_fuid' || (!req.user && isCookieFuidOnly)) {
         return res.status(403).json({
@@ -388,6 +421,20 @@ if (fs.existsSync('/mnt/almacen')) {
     app.use('/uploads/deserciones_pdf', express.static(path.join(almacenDesercionesDir, 'oficios_pdf')));
 }
 
+// Rate limiter global para /api + exigencia de autenticación por defecto (lista blanca mínima pública)
+app.use('/api', globalApiLimiter);
+const PUBLIC_API_PATHS = new Set([
+    '/auth/login',
+    '/auth/logout',
+    '/license/status',
+    '/license/activate',
+]);
+app.use('/api', (req, res, next) => {
+    const cleanPath = String(req.path || '').replace(/\/+$/, '') || '/';
+    if (PUBLIC_API_PATHS.has(cleanPath)) return next();
+    return requireAuth(req, res, next);
+});
+
 // Register API Routes
 app.use('/api/auth/login', authLimiter); // Apply rate limiter to login
 app.use('/api/auth', authRoutes);
@@ -403,59 +450,16 @@ app.use('/api/settings', require('./routes/settings')); // Global Settings
 app.use('/api/permissions', permissionsRoutes);
 app.use('/api/superuser', require('./routes/superuser'));
 app.use('/api/seguimiento', require('./routes/seguimiento'));
-app.use('/api/ai', require('./routes/ai')); // AI Assistant & Classifier Routes
+app.use('/api/ai', heavyEndpointLimiter, require('./routes/ai')); // AI Assistant & Classifier Routes
 app.use('/api/system', require('./routes/system')); // System Routes (Backup, etc)
 app.use('/api/audit', require('./routes/audit')); // Audit Log Routes
+app.use('/api/security', require('./routes/security')); // Centro de Seguridad (WAF, IPs, Sesiones, Bóveda)
 app.use('/api/deserciones', require('./routes/deserciones')); // Módulo de Deserciones (OnBase)
 app.use('/api/aes-confirmations', require('./routes/aes_confirmations')); // Registro Horario de Confirmación Cargue AES
 app.use('/api/historias-academicas', require('./routes/historias_academicas')); // Sincronización Correo y Validación Historias Académicas (68.9224.4-37)
-app.use('/api/sharepoint-import', require('./routes/sharepoint_import')); // Absorción directa desde enlaces SharePoint / OneDrive
+app.use('/api/sharepoint-import', heavyEndpointLimiter, require('./routes/sharepoint_import')); // Absorción directa desde enlaces SharePoint / OneDrive
 app.use('/api/sharepoint-custody', require('./routes/sharepoint_custody')); // Custodia y copia multi-SharePoint (CIMI + Regional + BD)
 app.use('/api/rotulos', requireAuth, require('./routes/rotulos')); // Rótulos Oficiales SENA Carpeta (GD-F-017 v04) y Caja (GD-F-018 v03)
-
-// ── RUTA TEMPORAL: Reproductor de video para análisis (SOLO USO LOCAL) ──
-app.get('/video-player', (req, res) => {
-    res.sendFile(path.join(__dirname, 'video_player.html'));
-});
-app.get('/api/video/fecha', (req, res) => {
-    const candidatePaths = [
-        process.env.VIDEO_TUTORIAL_PATH,
-        path.join(__dirname, 'uploads', 'tutoriales', 'video_fecha.mp4'),
-        'C:\\Users\\Usuario\\Downloads\\GRABACION DE FECHA CREACION DOCUMENTO.mp4'
-    ].filter(Boolean);
-
-    let videoPath = null;
-    for (const cp of candidatePaths) {
-        if (fs.existsSync(cp)) {
-            videoPath = cp;
-            break;
-        }
-    }
-
-    if (!videoPath) {
-        return res.status(404).json({ error: 'Video tutorial no disponible en este entorno' });
-    }
-    const stat = fs.statSync(videoPath);
-    const fileSize = stat.size;
-    const range = req.headers.range;
-    if (range) {
-        const parts = range.replace(/bytes=/, "").split("-");
-        const start = parseInt(parts[0], 10);
-        const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-        const chunksize = (end - start) + 1;
-        const file = fs.createReadStream(videoPath, { start, end });
-        res.writeHead(206, {
-            'Content-Range': `bytes ${start}-${end}/${fileSize}`,
-            'Accept-Ranges': 'bytes',
-            'Content-Length': chunksize,
-            'Content-Type': 'video/mp4',
-        });
-        file.pipe(res);
-    } else {
-        res.writeHead(200, { 'Content-Length': fileSize, 'Content-Type': 'video/mp4' });
-        fs.createReadStream(videoPath).pipe(res);
-    }
-});
 
 
 // Ensure templates directory exists
@@ -463,7 +467,7 @@ const templatesDir = path.join(__dirname, 'templates');
 const templateInitial = path.join(templatesDir, 'letter-template-initial.html');
 const templateFinal = path.join(templatesDir, 'letter-template-final.html');
 
-app.post('/api/generate-letters', requireAuth, upload.fields([{ name: 'file', maxCount: 1 }, { name: 'template', maxCount: 1 }]), async (req, res) => {
+app.post('/api/generate-letters', requireAuth, heavyEndpointLimiter, upload.fields([{ name: 'file', maxCount: 1 }, { name: 'template', maxCount: 1 }]), async (req, res) => {
     if (!req.files || !req.files.file) {
         return res.status(400).send('No excel file uploaded.');
     }
@@ -535,12 +539,21 @@ app.post('/api/generate-letters', requireAuth, upload.fields([{ name: 'file', ma
             return res.status(500).send('Error reading template file.');
         }
 
-        // Initialize Puppeteer
+        // Initialize Puppeteer con bloqueo anti-SSRF (solo permite data:/about:blank)
         const browser = await puppeteer.launch({
             headless: 'new',
             args: ['--no-sandbox', '--disable-setuid-sandbox']
         });
         const page = await browser.newPage();
+        await page.setRequestInterception(true);
+        page.on('request', (interceptedReq) => {
+            const u = interceptedReq.url() || '';
+            if (u.startsWith('data:') || u === 'about:blank') {
+                interceptedReq.continue().catch(() => {});
+            } else {
+                interceptedReq.abort().catch(() => {});
+            }
+        });
 
         // Array to store individual PDF buffers
         const pdfBuffers = [];
@@ -553,27 +566,27 @@ app.post('/api/generate-letters', requireAuth, upload.fields([{ name: 'file', ma
             const formatDate = new Date().toLocaleDateString('es-CO', { year: 'numeric', month: 'long', day: 'numeric' });
             const formatTime = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
 
-            // Common fields for both templates
-            content = content.replace(/{{nombre}}/gi, row['NOMBRE'] || row['Nombre'] || 'N/A');
-            content = content.replace(/{{apellidos}}/gi, row['APELLIDOS'] || row['Apellidos'] || '');
-            content = content.replace(/{{tipo}}/gi, row['TIPO'] || row['Tipo'] || 'CC');
-            content = content.replace(/{{documento}}/gi, row['DOCUMENTO'] || row['Documento'] || row['CC'] || row['Cc'] || 'N/A');
-            content = content.replace(/{{correo}}/gi, row['CORREO ELECTRONICO'] || row['CORREO'] || row['Correo'] || 'N/A');
-            content = content.replace(/{{direccion}}/gi, row['DIRECCION'] || row['Direccion'] || 'N/A');
-            content = content.replace(/{{programa}}/gi, row['PROGRAMA'] || row['Programa'] || 'N/A');
-            content = content.replace(/{{ficha}}/gi, row['FICHA'] || row['Ficha'] || 'N/A');
-            content = content.replace(/{{fecha}}/gi, row['FECHA'] || formatDate);
-            content = content.replace(/{{radicado}}/gi, row['RADICADO'] || row['Radicado'] || 'N/A');
+            // Common fields for both templates (escapando HTML para prevenir XSS/inyección)
+            content = content.replace(/{{nombre}}/gi, escapeHtml(row['NOMBRE'] || row['Nombre'] || 'N/A'));
+            content = content.replace(/{{apellidos}}/gi, escapeHtml(row['APELLIDOS'] || row['Apellidos'] || ''));
+            content = content.replace(/{{tipo}}/gi, escapeHtml(row['TIPO'] || row['Tipo'] || 'CC'));
+            content = content.replace(/{{documento}}/gi, escapeHtml(row['DOCUMENTO'] || row['Documento'] || row['CC'] || row['Cc'] || 'N/A'));
+            content = content.replace(/{{correo}}/gi, escapeHtml(row['CORREO ELECTRONICO'] || row['CORREO'] || row['Correo'] || 'N/A'));
+            content = content.replace(/{{direccion}}/gi, escapeHtml(row['DIRECCION'] || row['Direccion'] || 'N/A'));
+            content = content.replace(/{{programa}}/gi, escapeHtml(row['PROGRAMA'] || row['Programa'] || 'N/A'));
+            content = content.replace(/{{ficha}}/gi, escapeHtml(row['FICHA'] || row['Ficha'] || 'N/A'));
+            content = content.replace(/{{fecha}}/gi, escapeHtml(row['FECHA'] || formatDate));
+            content = content.replace(/{{radicado}}/gi, escapeHtml(row['RADICADO'] || row['Radicado'] || 'N/A'));
 
             // Additional fields for initial notification
-            content = content.replace(/{{nivel}}/gi, row['NIVEL'] || row['Nivel'] || 'N/A');
-            content = content.replace(/{{tipo_formacion}}/gi, row['TIPO FORMACION'] || row['TIPO_FORMACION'] || row['Tipo Formacion'] || 'N/A');
-            content = content.replace(/{{fecha_inicio}}/gi, row['FECHA DE INICIO'] || row['FECHA_INICIO'] || row['Fecha de Inicio'] || 'N/A');
-            content = content.replace(/{{instructor}}/gi, row['INSTRUCTOR'] || row['Instructor'] || 'N/A');
-            content = content.replace(/{{hora_notificacion}}/gi, row['HORA DE NOTIFICACION'] || row['HORA_NOTIFICACION'] || formatTime);
+            content = content.replace(/{{nivel}}/gi, escapeHtml(row['NIVEL'] || row['Nivel'] || 'N/A'));
+            content = content.replace(/{{tipo_formacion}}/gi, escapeHtml(row['TIPO FORMACION'] || row['TIPO_FORMACION'] || row['Tipo Formacion'] || 'N/A'));
+            content = content.replace(/{{fecha_inicio}}/gi, escapeHtml(row['FECHA DE INICIO'] || row['FECHA_INICIO'] || row['Fecha de Inicio'] || 'N/A'));
+            content = content.replace(/{{instructor}}/gi, escapeHtml(row['INSTRUCTOR'] || row['Instructor'] || 'N/A'));
+            content = content.replace(/{{hora_notificacion}}/gi, escapeHtml(row['HORA DE NOTIFICACION'] || row['HORA_NOTIFICACION'] || formatTime));
 
             // Legacy fields for backward compatibility (final notification)
-            content = content.replace(/{{name}}/gi, row['NOMBRE'] || row['Nombre'] || 'N/A');
+            content = content.replace(/{{name}}/gi, escapeHtml(row['NOMBRE'] || row['Nombre'] || 'N/A'));
             // Parse column mapping if provided
             let mapping = {};
             if (req.body.columnMapping) {
@@ -602,14 +615,14 @@ app.post('/api/generate-letters', requireAuth, upload.fields([{ name: 'file', ma
 
             // Standard replacement using normalized row (includes mapped values and original row values)
             Object.keys(normalizedRow).forEach(key => {
-                const value = normalizedRow[key] !== undefined ? normalizedRow[key] : '';
+                const value = escapeHtml(normalizedRow[key] !== undefined ? normalizedRow[key] : '');
                 const escapedKey = escapeRegExp(key);
                 const regex = new RegExp(`{{${escapedKey}}}`, 'gi');
                 content = content.replace(regex, value);
             });
             // Replace extra fields from Excel (direct columns)
             Object.keys(row).forEach(key => {
-                const value = row[key] !== undefined ? row[key] : '';
+                const value = escapeHtml(row[key] !== undefined ? row[key] : '');
                 const escapedKey = escapeRegExp(key);
                 const regex = new RegExp(`{{${escapedKey}}}`, 'gi');
                 content = content.replace(regex, value);
@@ -663,9 +676,10 @@ app.post('/api/generate-letters', requireAuth, upload.fields([{ name: 'file', ma
         try { fs.unlinkSync(excelFile.path); } catch (e) { }
         if (templateFile) { try { fs.unlinkSync(templateFile.path); } catch (e) { } }
 
-        // Send unified PDF
+        // Send unified PDF (nombre sanitizado anti Header Injection)
+        const safeFilename = String(filename || 'Cartas_SENA.pdf').replace(/[^\w.\-]/g, '_');
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
         res.send(Buffer.from(mergedPdfBytes));
 
     } catch (error) {
@@ -784,8 +798,9 @@ function startServer(targetPort, retries = 15) {
         }
     });
 
-    srv.listen(targetPort, '0.0.0.0', () => {
-        console.log(`[SERVER] ✅ HTTP escuchando exitosamente en http://0.0.0.0:${targetPort}`);
+    const bindHost = process.env.HOST || '0.0.0.0';
+    srv.listen(targetPort, bindHost, () => {
+        console.log(`[SERVER] ✅ HTTP escuchando exitosamente en http://${bindHost}:${targetPort}`);
         console.log(`[SERVER] 🔀 Proxy inverso OpenResty/Nginx listo.`);
     });
 }

@@ -206,8 +206,12 @@ const validateExpedienteTypologies = (expedienteId, callback) => {
 
 // Get documents for ADES load — acepta ?status=Pendiente|Cargado|Todos (default: Pendiente)
 router.get('/pending', requireAuth, (req, res) => {
-    const { status } = req.query;
-    const activeStatus = status || 'Pendiente';
+    const ALLOWED_STATUS_VALUES = new Set(['Pendiente', 'Cargado', 'Todos', 'Verificador', 'SinCódigo', 'Sin Código']);
+    const rawStatus = req.query.status ? String(req.query.status).trim() : 'Pendiente';
+    if (!ALLOWED_STATUS_VALUES.has(rawStatus)) {
+        return res.status(400).json({ error: 'Filtro de estado inválido.' });
+    }
+    const activeStatus = rawStatus;
     const reqDepFilterKey = req.query.dependency ? String(req.query.dependency).trim() : 'all';
     const pendingCacheKey = `${req.user?.role || 'anon'}:${req.user?.id || 0}:${activeStatus}:${reqDepFilterKey}`;
     if (req.query?.refresh !== '1') {
@@ -255,7 +259,8 @@ router.get('/pending', requireAuth, (req, res) => {
         ) AND (e.expediente_code IS NOT NULL AND TRIM(e.expediente_code) != '')`;
         params.push(...subParams);
     } else {
-        whereClause = `WHERE d.status = '${activeStatus}' AND (e.expediente_code IS NOT NULL AND TRIM(e.expediente_code) != '')`;
+        whereClause = `WHERE d.status = ? AND (e.expediente_code IS NOT NULL AND TRIM(e.expediente_code) != '')`;
+        params.push(activeStatus);
     }
 
     if (req.user && req.user.role !== 'admin' && req.user.role !== 'superadmin') {
@@ -414,7 +419,7 @@ router.get('/pending', requireAuth, (req, res) => {
         }
 
         // Obtener dependencias para asignación inteligente
-        db.all("SELECT id, section_name, subsection_name, section_code, subsection_code, onbase_user, onbase_pass FROM organization_structure", [], (orgErr, orgRows) => {
+        db.all("SELECT id, section_name, subsection_name, section_code, subsection_code, onbase_user FROM organization_structure", [], (orgErr, orgRows) => {
             const orgList = orgRows || [];
             const processed = [];
             const reqDep = req.query.dependency ? String(req.query.dependency).trim() : null;
@@ -521,10 +526,15 @@ router.get('/pending', requireAuth, (req, res) => {
 
 // Get ALL documents with optional status filter (?status=Pendiente|Cargado|Todos)
 router.get('/all', requireAuth, (req, res) => {
-    const { status } = req.query; // 'Pendiente', 'Cargado', o vacío/Todos
-    let whereClause = status && status !== 'Todos' ? `WHERE d.status = '${status}'` : 'WHERE 1=1';
-
+    const ALLOWED_ALL_STATUS = new Set(['Pendiente', 'Cargado', 'Todos']);
+    const rawStatus = req.query.status ? String(req.query.status).trim() : 'Todos';
+    if (!ALLOWED_ALL_STATUS.has(rawStatus)) {
+        return res.status(400).json({ error: 'Filtro de estado inválido.' });
+    }
+    const status = rawStatus;
     const params = [];
+    let whereClause = status !== 'Todos' ? `WHERE d.status = ?` : 'WHERE 1=1';
+    if (status !== 'Todos') params.push(status);
     if (req.user && req.user.role !== 'admin' && req.user.role !== 'superadmin') {
         whereClause += ` AND d.organization_id = ? 
                          AND (d.trd_series_id IN (SELECT series_id FROM user_trd_permissions WHERE user_id = ?) 
@@ -556,7 +566,7 @@ router.get('/all', requireAuth, (req, res) => {
     `;
     db.all(query, params, (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
-        db.all("SELECT id, section_name, subsection_name, section_code, subsection_code, onbase_user, onbase_pass FROM organization_structure", [], (orgErr, orgRows) => {
+        db.all("SELECT id, section_name, subsection_name, section_code, subsection_code, onbase_user FROM organization_structure", [], (orgErr, orgRows) => {
             const orgList = orgRows || [];
             const processed = rows.map(row => {
                 let docMeta = {};
@@ -586,7 +596,7 @@ router.get('/all', requireAuth, (req, res) => {
 
 
 // Update document status after ADES load
-router.post('/update-status', (req, res) => {
+router.post('/update-status', requireAuth, (req, res) => {
     const { id, status, ades_id } = req.body;
     const isCargado = status === 'Cargado';
     const load_date = isCargado ? new Date().toISOString() : null;
@@ -617,8 +627,8 @@ router.post('/update-status', (req, res) => {
     });
 });
 
-// Serve document file content con auto-resolución de rutas
-router.get('/view/:id', (req, res) => {
+// Serve document file content con auto-resolución de rutas (autenticado)
+router.get('/view/:id', requireAuth, (req, res) => {
     const { id } = req.params;
     db.get("SELECT id, path, filename FROM documents WHERE id = ?", [id], (err, doc) => {
         if (err || !doc) return res.status(404).json({ error: 'Documento no encontrado' });

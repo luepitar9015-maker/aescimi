@@ -4,8 +4,23 @@ const db = require('../database');
 const multer = require('multer');
 const xlsx = require('xlsx');
 const fs = require('fs');
+const { requireAuth, requireAdmin } = require('../middleware/authMiddleware');
+const { encryptSecret } = require('../utils/cryptoVault');
 
 const upload = multer({ dest: 'uploads/temp/' });
+
+// Todas las rutas TRD requieren autenticación
+router.use(requireAuth);
+
+// Solo administradores pueden modificar estructura/TRD
+const ADMIN_WRITE_PATHS = [
+    '/upload', '/update-upload', '/series', '/subseries', '/typology',
+    '/hierarchy', '/metadata-labels',
+];
+router.use((req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return next();
+    return requireAdmin(req, res, next);
+});
 
 // GET Template for Mass Upload
 router.get('/template', (req, res) => {
@@ -841,7 +856,7 @@ router.post('/metadata-labels', (req, res) => {
     });
 });
 
-// GET all series (flat list of series with dependency info and OnBase credentials)
+// GET all series (flat list of series with dependency info — sin exponer onbase_pass)
 router.get('/series/all', (req, res) => {
     const query = `
         SELECT s.id, s.series_code, s.series_name, s.onbase_user, s.onbase_pass,
@@ -852,16 +867,22 @@ router.get('/series/all', (req, res) => {
     `;
     db.all(query, [], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
-        res.json({ data: rows });
+        const safe = (rows || []).map(({ onbase_pass, ...rest }) => ({
+            ...rest,
+            has_onbase_pass: Boolean(onbase_pass && String(onbase_pass).trim()),
+        }));
+        res.json({ data: safe });
     });
 });
 
-// PUT update OnBase credentials for a series
-router.put('/series/:id/onbase', (req, res) => {
-    const { onbase_user, onbase_pass } = req.body;
+// PUT update OnBase credentials for a series (solo admin, cifrado AES-256-GCM)
+router.put('/series/:id/onbase', requireAdmin, (req, res) => {
+    const { onbase_user, onbase_pass } = req.body || {};
+    const rawPass = onbase_pass !== undefined ? String(onbase_pass || '').trim() : '';
+    const encPass = rawPass && rawPass !== '********' ? encryptSecret(rawPass) : null;
     db.run(
-        "UPDATE trd_series SET onbase_user = ?, onbase_pass = ? WHERE id = ?",
-        [onbase_user || null, onbase_pass || null, req.params.id],
+        "UPDATE trd_series SET onbase_user = ?, onbase_pass = COALESCE(?, onbase_pass) WHERE id = ?",
+        [onbase_user || null, encPass, req.params.id],
         function (err) {
             if (err) return res.status(500).json({ error: err.message });
             res.json({ message: 'Credenciales OnBase de la serie actualizadas con éxito' });

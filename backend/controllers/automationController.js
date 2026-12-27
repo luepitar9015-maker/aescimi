@@ -9,6 +9,7 @@ const EventEmitter = require('events');
 const db = require('../database');
 const { pool } = require('../database_pg');
 const { recordAesDocConfirmation, sendAesBatchSummaryEmail } = require('../routes/aes_confirmations');
+const { encryptSecret, decryptSecret } = require('../utils/cryptoVault');
 const {
     CONTRATOS_BIENES_SERVICIOS_AES_MAP,
     isBienesYServiciosContractContext,
@@ -3938,12 +3939,13 @@ ${alertObj.message}`
             const sRes = await pool.query(`SELECT key, value FROM system_settings WHERE key LIKE 'smtp_%'`);
             const smtpMap = {};
             (sRes.rows || []).forEach(r => { smtpMap[r.key] = r.value; });
-            if (nodemailer && smtpMap.smtp_user && smtpMap.smtp_pass) {
+            const smtpPassPlain = decryptSecret(smtpMap.smtp_pass || '');
+            if (nodemailer && smtpMap.smtp_user && smtpPassPlain) {
                 const transporter = nodemailer.createTransport({
                     host: smtpMap.smtp_host || 'smtp.office365.com',
                     port: parseInt(smtpMap.smtp_port || '587', 10),
                     secure: false,
-                    auth: { user: smtpMap.smtp_user, pass: smtpMap.smtp_pass }
+                    auth: { user: smtpMap.smtp_user, pass: smtpPassPlain }
                 });
                 const attachments = [];
                 if (screenshotB64) {
@@ -5396,7 +5398,7 @@ async function runStandaloneVerifierBot({ expedienteCodes = [], url = null, targ
     const orgRelCorp = orgRows.find(o => String(o.section_code || '').trim() === '681040' || String(o.center_code || '').trim() === '681040' || Number(o.id) === 9) || null;
 
     const getU = (o, fb) => String(o?.onbase_user || o?.onbase_username || fb).trim();
-    const getP = (o, fb) => String(o?.onbase_pass || o?.onbase_password || fb).trim();
+    const getP = (o, fb) => decryptSecret(String(o?.onbase_pass || o?.onbase_password || fb).trim());
 
     const accountCatalog = {
         '9224': { depKey: '9224', label: 'Subdirección (9224)', user: getU(orgSub, 'TVILLAMIZARJ'), pass: getP(orgSub, 'Sena2026**onbase') },
@@ -5896,8 +5898,8 @@ exports.saveMyOnBaseCredentials = async (req, res) => {
         if (!curRes.rows?.length) {
             return res.status(404).json({ error: 'Dependencia no encontrada.' });
         }
-        const existingPass = String(curRes.rows[0].onbase_pass || '').trim();
-        const finalPass = cleanPass || existingPass;
+        const existingPass = decryptSecret(String(curRes.rows[0].onbase_pass || '').trim());
+        const finalPass = cleanPass && cleanPass !== '********' ? cleanPass : existingPass;
         if (!finalPass) {
             return res.status(400).json({ error: 'Debe ingresar la Contraseña de OnBase.' });
         }
@@ -5906,7 +5908,7 @@ exports.saveMyOnBaseCredentials = async (req, res) => {
             `UPDATE organization_structure
              SET onbase_user = $1, onbase_pass = $2
              WHERE id = $3`,
-            [cleanUser, finalPass, targetOrgId]
+            [cleanUser, encryptSecret(finalPass), targetOrgId]
         );
 
         const row = curRes.rows[0];
@@ -6901,7 +6903,7 @@ exports.executeAutomation = async (req, res) => {
         const orgRelCorp = orgRows.find(o => String(o.section_code || '').trim() === '681040' || String(o.center_code || '').trim() === '681040' || Number(o.id) === 9) || null;
 
         const getU = (org, fallbackU) => String(org?.onbase_user || org?.onbase_username || fallbackU).trim();
-        const getP = (org, fallbackP) => String(org?.onbase_pass || org?.onbase_password || fallbackP).trim();
+        const getP = (org, fallbackP) => decryptSecret(String(org?.onbase_pass || org?.onbase_password || fallbackP).trim());
 
         botSessions['9224'].onbaseUser = getU(orgSub, 'TVILLAMIZARJ');
         botSessions['9224.4'].onbaseUser = getU(orgForm, 'EDHERNANDEZM');

@@ -31,18 +31,23 @@ const enrichUserRow = (u, todayYmd = getBogotaTodayYmd()) => {
     };
 };
 
-// Change own password (for must_change_password flow)
+// Change own password (for must_change_password flow) — exige política mínima y revoca sesiones previas
 router.post('/change-password', requireAuth, async (req, res) => {
-    const { password } = req.body;
-    if (!password || password.length < 6) {
-        return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
+    const { password } = req.body || {};
+    const pwd = String(password || '');
+    if (pwd.length < 8 || !/[A-Za-z]/.test(pwd) || !/\d/.test(pwd)) {
+        return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres, incluyendo letras y números.' });
     }
 
     try {
         const salt = bcrypt.genSaltSync(10);
-        const hash = bcrypt.hashSync(password, salt);
-        await pool.query('UPDATE users SET password_hash=$1, must_change_password=0 WHERE id=$2', [hash, req.user.id]);
-        res.json({ message: 'Contraseña actualizada exitosamente' });
+        const hash = bcrypt.hashSync(pwd, salt);
+        await pool.query(
+            'UPDATE users SET password_hash=$1, must_change_password=0, token_version=COALESCE(token_version,1)+1 WHERE id=$2',
+            [hash, req.user.id]
+        );
+        invalidateUserActiveCache([Number(req.user.id)]);
+        res.json({ message: 'Contraseña actualizada exitosamente. Inicie sesión nuevamente.' });
     } catch (err) {
         console.error('[USERS] CHANGE PASSWORD error:', err);
         res.status(500).json({ error: 'Error al actualizar contraseña.' });
@@ -426,7 +431,11 @@ router.put('/:id/password', requireAuth, requireAdmin, async (req, res) => {
     try {
         const salt = bcrypt.genSaltSync(10);
         const hash = bcrypt.hashSync(password, salt);
-        const result = await pool.query('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, req.params.id]);
+        const result = await pool.query(
+            'UPDATE users SET password_hash=$1, token_version=COALESCE(token_version,1)+1 WHERE id=$2',
+            [hash, req.params.id]
+        );
+        invalidateUserActiveCache([Number(req.params.id)]);
         res.json({ message: 'Contraseña actualizada', changes: result.rowCount });
     } catch (err) {
         console.error('[USERS] PASSWORD error:', err);
@@ -721,6 +730,7 @@ router.put('/:id/toggle-status', requireAuth, requireAdmin, async (req, res) => 
             await pool.query(
                 `UPDATE users
                  SET is_active = 0,
+                     token_version = COALESCE(token_version, 1) + 1,
                      suspended_at = CURRENT_TIMESTAMP,
                      suspended_reason = 'SUSPENSION_MANUAL',
                      suspended_by = $1

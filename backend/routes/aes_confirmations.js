@@ -5,6 +5,7 @@ const fs = require('fs');
 const xlsx = require('xlsx');
 const { pool } = require('../database_pg');
 const { requireAuth, requireAdmin } = require('../middleware/authMiddleware');
+const { encryptSecret, decryptSecret } = require('../utils/cryptoVault');
 
 let nodemailer = null;
 try { nodemailer = require('nodemailer'); } catch (_) {}
@@ -706,7 +707,7 @@ async function sendAesBatchSummaryEmail({
 
     // 1. Try SMTP (Nodemailer) if configured
     const smtpUser = cfg.smtp_user || process.env.SMTP_USER;
-    const smtpPass = cfg.smtp_pass || process.env.SMTP_PASS;
+    const smtpPass = decryptSecret(cfg.smtp_pass || process.env.SMTP_PASS || '');
     if (nodemailer && smtpUser && smtpPass) {
         try {
             const transporter = nodemailer.createTransport({
@@ -867,8 +868,8 @@ router.post('/settings', requireAuth, requireAdmin, async (req, res) => {
             ['smtp_port', String(smtp_port || '587').trim()],
             ['smtp_user', String(smtp_user || '').trim()]
         ];
-        if (smtp_pass && String(smtp_pass).trim() !== '') {
-            pairs.push(['smtp_pass', String(smtp_pass).trim()]);
+        if (smtp_pass && String(smtp_pass).trim() !== '' && String(smtp_pass).trim() !== '********') {
+            pairs.push(['smtp_pass', encryptSecret(String(smtp_pass).trim())]);
         }
 
         for (const [k, v] of pairs) {

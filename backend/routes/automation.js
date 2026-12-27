@@ -16,7 +16,7 @@ router.post('/unity-execute', requireAuth, requireAdmin, setLongTimeout, automat
 router.get('/stream', requireAuth, requireAesAccess, automationController.streamAutomation);
 router.post('/diagnostic', requireAuth, requireAdmin, automationController.executeDiagnostic);
 router.post('/unity-robot', requireAuth, requireAdmin, automationController.runUnityRobot);
-router.get('/pm2-logs', automationController.getPM2Logs);
+router.get('/pm2-logs', requireAuth, requireAdmin, automationController.getPM2Logs);
 
 // Autogestión segura de credenciales OnBase por dependencia
 router.get('/my-onbase-credentials', requireAuth, requireAesAccess, automationController.getMyOnBaseCredentials);

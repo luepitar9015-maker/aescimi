@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { pipeline } = require('stream/promises');
 const { pool } = require('../database_pg');
+const { encryptSecret, decryptSecret } = require('../utils/cryptoVault');
 
 const OLD_CIMI_URLS = [
     'https://sena4.sharepoint.com/teams/CENTROINDUSTRIALDEMATENIMIENTOINTEGRAL/Gestin%20Documental/Forms/AllItems.aspx',
@@ -196,7 +197,7 @@ async function loadSavedTargetCreds(targetId) {
         for (const r of (res.rows || [])) map[r.key] = String(r.value || '').trim();
         return {
             email: map[emailKey] || '',
-            password: map[passKey] || ''
+            password: decryptSecret(map[passKey] || '')
         };
     } catch (_) {
         return { email: '', password: '' };
@@ -219,7 +220,7 @@ async function saveTargetCreds(targetId, email, password) {
             await pool.query(
                 `INSERT INTO system_settings (key, value) VALUES ($1, $2)
                  ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = CURRENT_TIMESTAMP`,
-                [passKey, String(password)]
+                [passKey, encryptSecret(String(password))]
             );
         }
     } catch (_) {}
