@@ -24,7 +24,8 @@ const ALERT_COOLDOWN_MS = 15 * 60 * 1000;
 // Firmas WAF compiladas
 const PATH_PROBE_PATTERNS = [
     /(?:^|\/)\.(?:env|git|hg|svn|aws|htaccess|htpasswd|ssh|ds_store)(?:\/|$|\?)/i,
-    /\/(?:wp-admin|wp-login\.php|wp-content|xmlrpc\.php|phpmyadmin|pma|adminer|boaform|cgi-bin|actuator|server-status|eval-stdin\.php)(?:\/|$|\?)/i,
+    /\/(?:wp-admin|wp-login\.php|wp-content|xmlrpc\.php|phpmyadmin|pma|adminer|boaform|cgi-bin|eval-stdin\.php)(?:\/|$|\?)/i,
+    /^\/(?:server-status|actuator)(?:\/|$|\?)/i,
     /(?:\.\.\/|\.\.\\|%2e%2e%2f|%2e%2e%5c|%252e%252e)/i,
     /\/etc\/(?:passwd|shadow|hosts)/i,
     /\/proc\/self\//i,
