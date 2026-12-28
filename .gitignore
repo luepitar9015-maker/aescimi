@@ -8,6 +8,7 @@ package-lock.json
 .env.*.local
 backend/.env
 backend/.security_keys.json
+.vault_master_key
 frontend/.env
 
 # Build y carpetas temporales

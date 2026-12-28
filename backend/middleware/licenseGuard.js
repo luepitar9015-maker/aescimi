@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const { pool } = require('../database_pg');
+const { getServerHardwareFingerprint } = require('../utils/hardwareFingerprint');
 
 // ============================================================================
 // SISTEMA DE LICENCIAMIENTO CRIPTOGRÁFICO ASIMÉTRICO (Ed25519) - ESTRATEGIA 180
@@ -233,6 +234,14 @@ async function getCurrentLicenseStatus(forceRefresh = false) {
  * para que pueda entrar al módulo de Superusuario y activarla.
  */
 async function enforceLicense(req, res, next) {
+    if (global.__SENA_TAMPER_LOCKED__ && req.path.startsWith('/api') && !req.path.startsWith('/api/license/status')) {
+        return res.status(423).json({
+            error: 'Sistema bloqueado por alteración no autorizada de archivos. Contacte al autor.',
+            tamper_locked: true,
+            tamper_reason: global.__SENA_TAMPER_REASON__ || 'integrity_mismatch'
+        });
+    }
+
     if (req.path.startsWith('/api/license') || req.path.startsWith('/api/auth')) {
         return next();
     }
@@ -260,7 +269,16 @@ const licenseRouter = express.Router();
 
 licenseRouter.get('/status', async (req, res) => {
     const status = await getCurrentLicenseStatus(true);
-    res.json(status);
+    let hwId = 'HW-UNKNOWN';
+    try { hwId = getServerHardwareFingerprint().hw_id; } catch (_) {}
+    res.json({
+        ...status,
+        hw_id: hwId,
+        protected_runtime: Boolean(global.__SENA_VAULT_ACTIVE__),
+        vault_sealed: Boolean(global.__SENA_VAULT_SEALED__),
+        release_id: global.__SENA_RELEASE_ID__ || 'source-dev',
+        tamper_locked: Boolean(global.__SENA_TAMPER_LOCKED__),
+    });
 });
 
 licenseRouter.post('/activate', async (req, res) => {

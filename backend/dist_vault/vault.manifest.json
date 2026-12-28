@@ -1,0 +1,10 @@
+{
+  "release_id": "REL-20261228140716-49E8B7",
+  "built_at": "2026-12-28T14:07:16.515Z",
+  "module_count": 47,
+  "app_bytes": 518097,
+  "app_sha256": "48d6ddb562ab0380811aab23313521bd8e06bacebfe39da642ea840f60a6d5ba",
+  "index_html_sha256": "52b132a5dd6da1e41680508d258521ce7acd0593bc00d9850e75e310a7ee5c28",
+  "ecosystem_sha256": "d27d573c7fa0fd49b3b563aa66c55349f131398240a409ce0e5ae405cc2393f0",
+  "sealed_mode": "transport"
+}

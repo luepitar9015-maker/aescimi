@@ -1,8 +1,7 @@
-name: Deploy Nodejs App (Frontend & Backend)
+name: Deploy Protected Release (SENA Vault Runtime)
 
 on:
   push:
-    # Trigger run
     branches:
       - main
 
@@ -10,108 +9,239 @@ jobs:
   deploy:
     runs-on: self-hosted
     steps:
-      - name: Actualizar Código y Reiniciar Servicios
+      - name: Checkout superficial del repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Construir, sellar y desplegar paquete protegido (sin código fuente)
         run: |
-          set +e
+          set -euo pipefail
           echo "=== Versiones del entorno ==="
           node -v
           npm -v
           pm2 -v
 
-          # 0. Corregir permisos y configurar safe.directory en git
-          echo "=== Corrigiendo permisos ==="
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S chown -R cimi:cimi /home/cimi/aescimi || true
-          git config --global --add safe.directory /home/cimi/aescimi || true
-          git config --global --add safe.directory $GITHUB_WORKSPACE || true
-          
-          # 1. Bajar cambios del repositorio
-          echo "=== Actualizando código ==="
-          cd /home/cimi/aescimi
-          rm -f .git/index.lock || true
-          git stash || true
-          git clean -fd || true
-          git fetch origin main
-          git reset --hard origin/main
+          PROD_DIR="/home/cimi/aescimi"
+          STAGING_DIR="/home/cimi/aescimi_staging"
+          SRC_DIR="$GITHUB_WORKSPACE"
+          SUDO_PASS="Aut0m4t1z4d0r2026%*"
 
-          # 1.2. Instalar dependencias de sistema solo si aún no existen (evita bloqueos apt/yum en cada push)
-          if ! command -v google-chrome >/dev/null 2>&1 && ! [ -f /usr/lib64/libnss3.so ] && ! [ -f /usr/lib/x86_64-linux-gnu/libnss3.so ]; then
-            echo "=== Instalando dependencias de Puppeteer (primera vez) ==="
-            chmod +x INSTALL_DEPS_LINUX.sh
-            echo "Aut0m4t1z4d0r2026%*" | sudo -S ./INSTALL_DEPS_LINUX.sh || echo "⚠ No se pudieron instalar las dependencias de Linux"
+          echo "=== Verificando artefactos protegidos en el release ==="
+          test -f "$SRC_DIR/backend/dist_vault/app.sena"
+          test -f "$SRC_DIR/backend/dist_vault/seal_on_server.js"
+          test -f "$SRC_DIR/backend/dist_vault/runtime_boot.js"
+          test -f "$SRC_DIR/backend/dist_vault/presentacion_boot.js"
+          test -f "$SRC_DIR/frontend/dist/index.html"
+          test -f "$SRC_DIR/ecosystem.config.js"
+
+          echo "=== Preparando entorno staging aislado (SIN código fuente) ==="
+          echo "$SUDO_PASS" | sudo -S rm -rf "$STAGING_DIR"
+          mkdir -p "$STAGING_DIR/backend" "$STAGING_DIR/frontend" "$STAGING_DIR/scripts"
+
+          cp -a "$SRC_DIR/backend/dist_vault" "$STAGING_DIR/backend/dist_vault"
+          cp -a "$SRC_DIR/backend/package.json" "$STAGING_DIR/backend/package.json"
+          if [ -f "$SRC_DIR/backend/package-lock.json" ]; then
+            cp -a "$SRC_DIR/backend/package-lock.json" "$STAGING_DIR/backend/package-lock.json"
+          fi
+          cp -a "$SRC_DIR/frontend/dist" "$STAGING_DIR/frontend/dist"
+          if [ -d "$SRC_DIR/frontend/public" ]; then
+            cp -a "$SRC_DIR/frontend/public" "$STAGING_DIR/frontend/public"
+          fi
+          cp -a "$SRC_DIR/ecosystem.config.js" "$STAGING_DIR/ecosystem.config.js"
+          if [ -f "$SRC_DIR/scripts/harden_server_linux.sh" ]; then
+            cp -a "$SRC_DIR/scripts/harden_server_linux.sh" "$STAGING_DIR/scripts/harden_server_linux.sh"
           fi
 
-          # 3. Actualizar BACKEND (sin tumbar el servicio mientras instala)
-          echo "=== Actualizando Backend (HTTP puro) ==="
-          cd ~/aescimi/backend
+          # Copiar configuración persistente y enlazar datos de producción al staging
+          if [ -f "$PROD_DIR/backend/.env" ]; then
+            echo "$SUDO_PASS" | sudo -S cp -a "$PROD_DIR/backend/.env" "$STAGING_DIR/backend/.env"
+            echo "$SUDO_PASS" | sudo -S chown cimi:cimi "$STAGING_DIR/backend/.env"
+            chmod 600 "$STAGING_DIR/backend/.env"
+          else
+            touch "$STAGING_DIR/backend/.env"
+            grep -q "^GEMINI_API_KEY=" "$STAGING_DIR/backend/.env" || echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" >> "$STAGING_DIR/backend/.env"
+            grep -q "^JWT_SECRET=" "$STAGING_DIR/backend/.env" || echo "JWT_SECRET=$(openssl rand -hex 48)" >> "$STAGING_DIR/backend/.env"
+            grep -q "^DB_HOST=" "$STAGING_DIR/backend/.env" || echo 'DB_HOST=192.168.8.164' >> "$STAGING_DIR/backend/.env"
+            grep -q "^DB_NAME=" "$STAGING_DIR/backend/.env" || echo 'DB_NAME=sena_db' >> "$STAGING_DIR/backend/.env"
+            grep -q "^DB_USER=" "$STAGING_DIR/backend/.env" || echo 'DB_USER=cimi' >> "$STAGING_DIR/backend/.env"
+            grep -q "^DB_PASSWORD=" "$STAGING_DIR/backend/.env" || echo 'DB_PASSWORD=Aut0m4t1z4d0r2026%*' >> "$STAGING_DIR/backend/.env"
+            grep -q "^DB_PORT=" "$STAGING_DIR/backend/.env" || echo 'DB_PORT=5432' >> "$STAGING_DIR/backend/.env"
+          fi
+
+          if [ -f "$PROD_DIR/backend/.security_keys.json" ]; then
+            echo "$SUDO_PASS" | sudo -S cp -a "$PROD_DIR/backend/.security_keys.json" "$STAGING_DIR/backend/.security_keys.json"
+            echo "$SUDO_PASS" | sudo -S chown cimi:cimi "$STAGING_DIR/backend/.security_keys.json"
+            chmod 600 "$STAGING_DIR/backend/.security_keys.json"
+          fi
+
+          if [ -d "$PROD_DIR/backend/node_modules" ]; then
+            cp -al "$PROD_DIR/backend/node_modules" "$STAGING_DIR/backend/node_modules" 2>/dev/null || cp -a "$PROD_DIR/backend/node_modules" "$STAGING_DIR/backend/node_modules"
+          fi
+          for data_dir in uploads backups_pg templates ssl; do
+            if [ -d "$PROD_DIR/backend/$data_dir" ]; then
+              ln -s "$PROD_DIR/backend/$data_dir" "$STAGING_DIR/backend/$data_dir"
+            fi
+          done
+
+          echo "=== Instalando dependencias de producción (incluye bytenode) ==="
+          cd "$STAGING_DIR/backend"
           npm install --omit=dev --no-audit --no-fund
 
-          # 4. Usar FRONTEND precompilado del repositorio (solo compilar si dist/index.html no existe)
-          cd ~/aescimi/frontend
-          if [ ! -f "dist/index.html" ]; then
-            echo "=== Compilando Frontend (dist ausente) ==="
-            npm install --no-audit --no-fund
-            npm run build
-          else
-            echo "=== Usando Frontend precompilado en frontend/dist (cero consumo extra de CPU) ==="
+          echo "=== Sellando bóveda a huella física de 192.168.8.164 y compilando bytecode V8 (.jsc) ==="
+          echo "$SUDO_PASS" | sudo -S node "$STAGING_DIR/backend/dist_vault/seal_on_server.js"
+          echo "$SUDO_PASS" | sudo -S chown cimi:cimi /etc/sena-vault.key
+          echo "$SUDO_PASS" | sudo -S chmod 600 /etc/sena-vault.key
+          echo "$SUDO_PASS" | sudo -S chown -R cimi:cimi "$STAGING_DIR/backend/dist_vault"
+
+          # Verificar que se eliminaron los cargadores fuente tras compilar a .jsc
+          test ! -f "$STAGING_DIR/backend/dist_vault/runtime_boot.js"
+          test ! -f "$STAGING_DIR/backend/dist_vault/presentacion_boot.js"
+          test ! -f "$STAGING_DIR/backend/dist_vault/seal_on_server.js"
+          test -f "$STAGING_DIR/backend/dist_vault/runtime_boot.jsc"
+          test -f "$STAGING_DIR/backend/dist_vault/presentacion_boot.jsc"
+          test -f "$STAGING_DIR/backend/dist_vault/start.js"
+          test -f "$STAGING_DIR/backend/dist_vault/start_presentacion.js"
+
+          echo "=== SMOKE TEST OBLIGATORIO en puerto aislado 3099 (como usuario cimi) ==="
+          SMOKE_LOG="/tmp/sena_smoke_3099.log"
+          rm -f "$SMOKE_LOG"
+          cd "$STAGING_DIR/backend"
+          PORT=3099 HOST=127.0.0.1 SENA_SMOKE_TEST=1 node dist_vault/start.js >"$SMOKE_LOG" 2>&1 &
+          SMOKE_PID=$!
+          cleanup_smoke() {
+            kill "$SMOKE_PID" 2>/dev/null || true
+            wait "$SMOKE_PID" 2>/dev/null || true
+          }
+          trap cleanup_smoke EXIT
+
+          SMOKE_OK=0
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:3099/api/license/status > /tmp/sena_smoke_lic.json 2>/dev/null; then
+              SMOKE_OK=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$SMOKE_OK" -ne 1 ]; then
+            echo "❌ SMOKE TEST FALLÓ: no respondió /api/license/status en puerto 3099"
+            cat "$SMOKE_LOG" || true
+            exit 1
           fi
 
-          # 5. Configurar Variables de Entorno en el .env del servidor
-          echo "=== Configurando Variables de Entorno ==="
-          cd ~/aescimi/backend
-          touch .env
-          if grep -q "^GEMINI_API_KEY=" .env; then
-            sed -i 's/^GEMINI_API_KEY=.*/GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}/' .env
-          else
-            echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" >> .env
+          LIC_BODY="$(cat /tmp/sena_smoke_lic.json)"
+          echo "Respuesta smoke /api/license/status: $LIC_BODY"
+          echo "$LIC_BODY" | grep -q '"protected_runtime":true'
+          echo "$LIC_BODY" | grep -q '"vault_sealed":true'
+          echo "$LIC_BODY" | grep -q '"valid":true'
+
+          ORG_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3099/api/organization)"
+          echo "HTTP smoke /api/organization (sin auth): $ORG_CODE"
+          test "$ORG_CODE" = "401"
+
+          cleanup_smoke
+          trap - EXIT
+          rm -f "$SMOKE_LOG" /tmp/sena_smoke_lic.json
+          echo "✅ SMOKE TEST APROBADO — Iniciando cutover limpio a $PROD_DIR"
+
+          # Asegurar estructura destino preservando .env, .security_keys.json, uploads, backups_pg, templates, ssl
+          echo "$SUDO_PASS" | sudo -S mkdir -p "$PROD_DIR/backend" "$PROD_DIR/frontend" "$PROD_DIR/scripts"
+
+          # Reemplazar artefactos runtime en producción
+          echo "$SUDO_PASS" | sudo -S rm -rf "$PROD_DIR/backend/dist_vault"
+          echo "$SUDO_PASS" | sudo -S cp -a "$STAGING_DIR/backend/dist_vault" "$PROD_DIR/backend/dist_vault"
+          echo "$SUDO_PASS" | sudo -S cp -a "$STAGING_DIR/backend/package.json" "$PROD_DIR/backend/package.json"
+          if [ -f "$STAGING_DIR/backend/package-lock.json" ]; then
+            echo "$SUDO_PASS" | sudo -S cp -a "$STAGING_DIR/backend/package-lock.json" "$PROD_DIR/backend/package-lock.json"
           fi
-          grep -q "^JWT_SECRET=" .env || echo "JWT_SECRET=$(openssl rand -hex 48)" >> .env
-          grep -q "^DB_HOST=" .env || echo 'DB_HOST=192.168.8.164' >> .env
-          grep -q "^DB_NAME=" .env || echo 'DB_NAME=sena_db' >> .env
-          grep -q "^DB_USER=" .env || echo 'DB_USER=cimi' >> .env
-          grep -q "^DB_PASSWORD=" .env || echo 'DB_PASSWORD=Aut0m4t1z4d0r2026%*' >> .env
-          grep -q "^DB_PORT=" .env || echo 'DB_PORT=5432' >> .env
 
-          # 5.5 Actualizar la clave de Gemini y marcar expedientes completados en la base de datos
-          echo "=== Actualizando clave y estado de expedientes ==="
-          node update_gemini_key.js || echo "⚠ No se pudo actualizar clave Gemini"
-          node check_key.js || echo "⚠ No se pudo comprobar clave"
-          node mark_cargados.js || echo "⚠ No se pudo marcar expedientes cargados"
+          # Actualizar node_modules (asegurar bytenode instalado en PROD_DIR)
+          echo "$SUDO_PASS" | sudo -S rm -rf "$PROD_DIR/backend/node_modules"
+          echo "$SUDO_PASS" | sudo -S mv "$STAGING_DIR/backend/node_modules" "$PROD_DIR/backend/node_modules"
 
-          # 5.6 Asegurar permisos completos de lectura para cimi en frontend/dist
-          echo "=== Corrigiendo permisos de lectura en dist ==="
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S chown -R cimi:cimi /home/cimi/aescimi
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S chmod -R 755 /home/cimi/aescimi/frontend/dist
+          echo "$SUDO_PASS" | sudo -S rm -rf "$PROD_DIR/frontend/dist"
+          echo "$SUDO_PASS" | sudo -S cp -a "$STAGING_DIR/frontend/dist" "$PROD_DIR/frontend/dist"
+          if [ -d "$STAGING_DIR/frontend/public" ]; then
+            echo "$SUDO_PASS" | sudo -S rm -rf "$PROD_DIR/frontend/public"
+            echo "$SUDO_PASS" | sudo -S cp -a "$STAGING_DIR/frontend/public" "$PROD_DIR/frontend/public"
+          fi
+          echo "$SUDO_PASS" | sudo -S cp -a "$STAGING_DIR/ecosystem.config.js" "$PROD_DIR/ecosystem.config.js"
+          if [ -f "$STAGING_DIR/scripts/harden_server_linux.sh" ]; then
+            echo "$SUDO_PASS" | sudo -S cp -a "$STAGING_DIR/scripts/harden_server_linux.sh" "$PROD_DIR/scripts/harden_server_linux.sh"
+          fi
 
-          # 5.7 Copiar frontend dist a todas las rutas estáticas habituales de Nginx como garantía total
-          echo "=== Copiando Frontend a directorios raíz globales de Nginx ==="
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S mkdir -p /var/www/html/assets /usr/share/nginx/html/assets /var/www/aescimi/assets
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S cp -rf /home/cimi/aescimi/frontend/dist/* /var/www/html/ 2>/dev/null || true
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S cp -rf /home/cimi/aescimi/frontend/dist/* /usr/share/nginx/html/ 2>/dev/null || true
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S cp -rf /home/cimi/aescimi/frontend/dist/* /var/www/aescimi/ 2>/dev/null || true
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S chmod -R 755 /var/www/html /usr/share/nginx/html /var/www/aescimi 2>/dev/null || true
+          # Preservar .env si aún no existía en PROD_DIR
+          if [ ! -f "$PROD_DIR/backend/.env" ] && [ -f "$STAGING_DIR/backend/.env" ]; then
+            echo "$SUDO_PASS" | sudo -S cp -a "$STAGING_DIR/backend/.env" "$PROD_DIR/backend/.env"
+          fi
 
-          # 5.8 Aplicar endurecimiento de servidor Fase 5 (idempotente, sin tocar UFW ni HOST)
-          echo "=== Aplicando endurecimiento Fase 5 (.env, permisos 600, Nginx snippet, Fail2Ban) ==="
-          chmod +x /home/cimi/aescimi/scripts/harden_server_linux.sh || true
-          echo "Aut0m4t1z4d0r2026%*" | sudo -S env APP_DIR=/home/cimi/aescimi APP_USER=cimi WHITELIST_CIDR="192.168.8.0/24,10.2.0.0/24,10.89.0.0/24" bash /home/cimi/aescimi/scripts/harden_server_linux.sh || echo "⚠ Revisar salida de harden_server_linux.sh"
+          echo "=== ELIMINANDO TODO CÓDIGO FUENTE Y .git DEL SERVIDOR DE PRODUCCIÓN ==="
+          echo "$SUDO_PASS" | sudo -S rm -rf \
+            "$PROD_DIR/.git" \
+            "$PROD_DIR/frontend/src" \
+            "$PROD_DIR/backend/routes" \
+            "$PROD_DIR/backend/controllers" \
+            "$PROD_DIR/backend/middleware" \
+            "$PROD_DIR/backend/utils" \
+            "$PROD_DIR/backend/data" \
+            "$PROD_DIR/backend/scripts" \
+            "$PROD_DIR/backend/video_frames" \
+            "$PROD_DIR/scripts/build_protected_release.js"
+          # Eliminar scripts sueltos .js y .py en backend/ (preserva package*.json, .env, .security_keys.json)
+          echo "$SUDO_PASS" | sudo -S find "$PROD_DIR/backend" -maxdepth 1 -type f \( -name "*.js" -o -name "*.py" \) -delete
 
-          # 6. Reiniciar backend sin ventana de 502 Bad Gateway
-          echo "=== Recargando servicios en PM2 ==="
-          cd ~/aescimi
-          pm2 reload ecosystem.config.js --update-env || pm2 restart sena-backend --update-env || pm2 start ecosystem.config.js
+          # Permisos estrictos: solo lectura en bóveda compilada y dist
+          echo "$SUDO_PASS" | sudo -S chown -R cimi:cimi "$PROD_DIR"
+          echo "$SUDO_PASS" | sudo -S chmod 555 "$PROD_DIR/backend/dist_vault"
+          echo "$SUDO_PASS" | sudo -S chmod 444 "$PROD_DIR/backend/dist_vault/"*
+          echo "$SUDO_PASS" | sudo -S chmod -R 755 "$PROD_DIR/frontend/dist"
+
+          # Copiar frontend dist a directorios globales de Nginx
+          echo "=== Copiando Frontend compilado a directorios de Nginx ==="
+          echo "$SUDO_PASS" | sudo -S mkdir -p /var/www/html/assets /usr/share/nginx/html/assets /var/www/aescimi/assets
+          echo "$SUDO_PASS" | sudo -S cp -rf "$PROD_DIR/frontend/dist/"* /var/www/html/ 2>/dev/null || true
+          echo "$SUDO_PASS" | sudo -S cp -rf "$PROD_DIR/frontend/dist/"* /usr/share/nginx/html/ 2>/dev/null || true
+          echo "$SUDO_PASS" | sudo -S cp -rf "$PROD_DIR/frontend/dist/"* /var/www/aescimi/ 2>/dev/null || true
+          echo "$SUDO_PASS" | sudo -S chmod -R 755 /var/www/html /usr/share/nginx/html /var/www/aescimi 2>/dev/null || true
+
+          # Aplicar hardening Fase 5 (.env permisos 600, whitelist, snippet Nginx, Fail2Ban)
+          if [ -f "$PROD_DIR/scripts/harden_server_linux.sh" ]; then
+            chmod +x "$PROD_DIR/scripts/harden_server_linux.sh" || true
+            echo "$SUDO_PASS" | sudo -S env APP_DIR="$PROD_DIR" APP_USER=cimi WHITELIST_CIDR="192.168.8.0/24,10.2.0.0/24,10.89.0.0/24" bash "$PROD_DIR/scripts/harden_server_linux.sh" || echo "⚠ Revisar salida de harden_server_linux.sh"
+          fi
+
+          # Reiniciar PM2 apuntando a dist_vault/start.js y dist_vault/start_presentacion.js
+          echo "=== Reiniciando servicios PM2 (SENA Vault Runtime) ==="
+          cd "$PROD_DIR"
+          pm2 delete sena-backend sena-presentacion 2>/dev/null || true
+          pm2 start ecosystem.config.js --update-env
           pm2 save
 
-          # 7. Recargar Nginx para asegurar configuración vigente
-          echo "=== Recargando Nginx ==="
-          sudo nginx -t && sudo systemctl reload nginx || echo "⚠ Revisar configuración de Nginx"
+          # Recargar Nginx si está activo
+          echo "$SUDO_PASS" | sudo -S sh -c 'nginx -t && systemctl reload nginx' 2>/dev/null || true
 
-          # 8. Obtener logs de PM2 para diagnóstico
-          echo "=== Diagnostico de Logs de PM2 ==="
-          echo '--- PM2 ERROR LOGS ---'
-          tail -n 500 /home/cimi/.pm2/logs/sena-backend-error.log 2>/dev/null || true
-          echo '--- PM2 OUT LOGS ---'
-          tail -n 500 /home/cimi/.pm2/logs/sena-backend-out.log 2>/dev/null || true
+          echo "=== Verificando salud en puerto 80 ==="
+          LIVE_OK=0
+          for i in $(seq 1 15); do
+            if curl -sf http://127.0.0.1:80/api/license/status > /tmp/sena_live_lic.json 2>/dev/null; then
+              LIVE_OK=1
+              break
+            fi
+            sleep 1
+          done
+          test "$LIVE_OK" -eq 1
+          cat /tmp/sena_live_lic.json
+          rm -f /tmp/sena_live_lic.json
 
+          echo "=== Diagnóstico breve PM2 ==="
+          tail -n 30 /home/cimi/.pm2/logs/sena-backend-out.log 2>/dev/null || true
+          tail -n 30 /home/cimi/.pm2/logs/sena-backend-error.log 2>/dev/null || true
 
-
-
+      - name: Limpiar staging y workspace de GitHub (cero código fuente en el servidor)
+        if: always()
+        run: |
+          echo "Aut0m4t1z4d0r2026%*" | sudo -S rm -rf /home/cimi/aescimi_staging || true
+          if [ -n "${GITHUB_WORKSPACE:-}" ] && [ "$GITHUB_WORKSPACE" != "/home/cimi/aescimi" ] && [ -d "$GITHUB_WORKSPACE" ]; then
+            echo "Aut0m4t1z4d0r2026%*" | sudo -S rm -rf "$GITHUB_WORKSPACE"/* "$GITHUB_WORKSPACE"/.[!.]* 2>/dev/null || true
+          fi
