@@ -4,6 +4,8 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const os = require('os');
+const { execFileSync } = require('child_process');
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 const db = require('../database');
 const { pool: pgPool } = require('../database_pg');
@@ -561,6 +563,11 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
         };
 
         const sourcePath = req.file.path;
+        const cleanupSource = () => {
+            try {
+                if (sourcePath && fs.existsSync(sourcePath)) fs.unlinkSync(sourcePath);
+            } catch (_) {}
+        };
         const origExt = assertSafeExtension(req.file.originalname);
         const fileKind = classifyExt(origExt);
         const convertToPdfReq = req.body.convert_to_pdf === 'true' || req.body.convert_to_pdf === true;
@@ -570,8 +577,91 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
 
         let pdfDoc = null;
         if (shouldSaveAsPdf && !isDirectPdfCopy) {
-            const converted = await convertFileToPdfBuffer(sourcePath, req.file.originalname);
-            pdfDoc = await PDFDocument.load(converted.buffer, { ignoreEncryption: true });
+            if (fileKind === 'pdf') {
+                const rawPdfBuf = await fs.promises.readFile(sourcePath);
+                pdfDoc = await PDFDocument.load(rawPdfBuf, { ignoreEncryption: true });
+                if (wantSplit && pdfDoc.isEncrypted) {
+                    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sena_pdf_dec_'));
+                    const decryptedPath = path.join(tmpDir, 'decrypted.pdf');
+                    try {
+                        let decryptedOk = false;
+                        try {
+                            execFileSync('qpdf', ['--decrypt', sourcePath, decryptedPath], { timeout: 30000, stdio: 'ignore' });
+                            decryptedOk = fs.existsSync(decryptedPath) && fs.statSync(decryptedPath).size > 0;
+                        } catch (_) {}
+                        if (!decryptedOk) {
+                            try {
+                                execFileSync('gs', [
+                                    '-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=pdfwrite',
+                                    `-sOutputFile=${decryptedPath}`, sourcePath
+                                ], { timeout: 30000, stdio: 'ignore' });
+                                decryptedOk = fs.existsSync(decryptedPath) && fs.statSync(decryptedPath).size > 0;
+                            } catch (_) {}
+                        }
+                        if (decryptedOk) {
+                            const decBuf = await fs.promises.readFile(decryptedPath);
+                            const decDoc = await PDFDocument.load(decBuf, { ignoreEncryption: true });
+                            if (!decDoc.isEncrypted && decDoc.getPageCount() > 0) {
+                                pdfDoc = decDoc;
+                            }
+                        }
+                    } finally {
+                        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+                    }
+                    if (pdfDoc.isEncrypted) {
+                        cleanupSource();
+                        return res.status(400).json({
+                            error: "Este PDF tiene protección o cifrado de edición y dividirlo generaría páginas en blanco. Ábralo en el navegador, elija 'Imprimir → Guardar como PDF' para generar una copia sin restricciones y vuelva a cargarlo."
+                        });
+                    }
+                }
+            } else {
+                const converted = await convertFileToPdfBuffer(sourcePath, req.file.originalname);
+                pdfDoc = await PDFDocument.load(converted.buffer, { ignoreEncryption: true });
+            }
+        }
+
+        // Validación previa estricta de rangos antes de bloquear el expediente o escribir en disco/BD
+        let parsedSplitRanges = [];
+        if (wantSplit) {
+            const numPages = pdfDoc ? pdfDoc.getPageCount() : 0;
+            if (!Number.isInteger(numPages) || numPages <= 0) {
+                cleanupSource();
+                return res.status(400).json({
+                    error: 'El archivo PDF no contiene páginas válidas para dividir.'
+                });
+            }
+            for (let i = 0; i < typologies.length; i++) {
+                const typ = typologies[i] || {};
+                const rawRange = String(typ.range || '').trim();
+                const match = rawRange.match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+                if (!match) {
+                    cleanupSource();
+                    return res.status(400).json({
+                        error: `El rango #${i + 1} ("${rawRange || 'vacío'}") no tiene un formato válido. Use un número o rango como "1-5" (entre 1 y ${numPages}).`
+                    });
+                }
+                const startPage = parseInt(match[1], 10);
+                const endPage = match[2] ? parseInt(match[2], 10) : startPage;
+                if (startPage < 1 || endPage < startPage) {
+                    cleanupSource();
+                    return res.status(400).json({
+                        error: `El rango #${i + 1} (págs. ${startPage}-${endPage}) es inválido. La página inicial debe ser mayor o igual a 1 y no puede ser mayor que la final.`
+                    });
+                }
+                if (startPage > numPages || endPage > numPages) {
+                    cleanupSource();
+                    return res.status(400).json({
+                        error: `El rango #${i + 1} (págs. ${startPage}-${endPage}) excede el total de páginas del archivo cargado (${numPages} página${numPages === 1 ? '' : 's'}). Use los números de página reales del PDF actual (entre 1 y ${numPages}), no la numeración acumulada de otro archivo.`
+                    });
+                }
+                parsedSplitRanges.push({
+                    typ,
+                    startIdx: startPage - 1,
+                    endIdx: endPage - 1,
+                    expectedPages: endPage - startPage + 1
+                });
+            }
         }
 
         const results = [];
@@ -617,22 +707,17 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
 
         await withExpedienteLock(expediente?.id, async () => {
             if (wantSplit) {
-                for (const typ of typologies) {
-                    const rangeParts = typ.range.split('-').map(Number);
-                    const start = rangeParts[0] - 1;
-                    const end = (rangeParts[1] || rangeParts[0]) - 1;
-
+                for (const { typ, startIdx, endIdx, expectedPages } of parsedSplitRanges) {
                     const { expDir, backupExpDir } = await buildPathsForTypology(typ.name);
                     if (!firstExpDir) firstExpDir = expDir;
 
                     const newPdf = await PDFDocument.create();
-                    const numPages = pdfDoc.getPageCount();
-                    const startIdx = Math.max(0, start);
-                    const endIdx = Math.min(numPages - 1, end);
+                    const pageIndices = Array.from({ length: expectedPages }, (_, i) => startIdx + i);
+                    const copiedPages = await newPdf.copyPages(pdfDoc, pageIndices);
+                    copiedPages.forEach(page => newPdf.addPage(page));
 
-                    if (startIdx <= endIdx) {
-                        const copiedPages = await newPdf.copyPages(pdfDoc, Array.from({ length: endIdx - startIdx + 1 }, (_, i) => startIdx + i));
-                        copiedPages.forEach(page => newPdf.addPage(page));
+                    if (copiedPages.length !== expectedPages || newPdf.getPageCount() !== expectedPages) {
+                        throw new Error(`No se pudieron extraer las páginas ${startIdx + 1}-${endIdx + 1} de "${typ.name}" (esperadas: ${expectedPages}, obtenidas: ${newPdf.getPageCount()}).`);
                     }
 
                     const plannedName = await allocateUniqueFilename({

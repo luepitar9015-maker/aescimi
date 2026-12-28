@@ -6,6 +6,25 @@ import InventoryPdfModal from '../components/InventoryPdfModal';
 import CustomPdfViewer from '../components/UniversalDocumentViewer';
 import { UNIVERSAL_FILE_ACCEPT, validateUploadFile, getFormatMeta, stripAnyExtension } from '../utils/fileFormatUtils';
 
+async function detectPdfPageCount(file) {
+    if (!file || !window.pdfjsLib) return null;
+    const lower = String(file.name || '').toLowerCase();
+    if (!lower.endsWith('.pdf') && file.type !== 'application/pdf') return null;
+    let loadingTask = null;
+    let loadedDoc = null;
+    try {
+        const buf = await file.arrayBuffer();
+        loadingTask = window.pdfjsLib.getDocument({ data: new Uint8Array(buf) });
+        loadedDoc = await loadingTask.promise;
+        return Number.isInteger(loadedDoc.numPages) && loadedDoc.numPages > 0 ? loadedDoc.numPages : null;
+    } catch (_) {
+        return null;
+    } finally {
+        try { if (loadedDoc) await loadedDoc.destroy(); } catch (_) {}
+        try { if (loadingTask) loadingTask.destroy(); } catch (_) {}
+    }
+}
+
 function DocumentManagement() {
     // State
     const [searchTerm, setSearchTerm] = useState('');
@@ -867,6 +886,7 @@ function DocumentManagement() {
             isSplit: false,
             convertToPdf: false,
             selectedForMerge: getFormatMeta(f.name).canConvertToPdf,
+            totalPages: null,
             ranges: [{ start: 1, end: 1, typologyId: '', typologyName: '', typologyStage: '', trdOrder: null, assignedName: '', creationDate: defaultDate, origen: 'ELECTRONICO', addTextOption: 'no', documentText: '' }],
             url: URL.createObjectURL(f),  // create preview URL
             aiAnalysisStatus: 'idle', // 'idle' | 'loading' | 'success' | 'error'
@@ -879,6 +899,17 @@ function DocumentManagement() {
             const updated = [...prev, ...newEntries];
             if (previewIdx === null) setPreviewIdx(updated.length - newEntries.length); 
             return updated;
+        });
+
+        // Detect exact PDF page count asynchronously for split range validation
+        newEntries.forEach(entry => {
+            if (getFormatMeta(entry.file.name).kind === 'pdf') {
+                detectPdfPageCount(entry.file).then(count => {
+                    if (count && count > 0) {
+                        setFiles(prev => prev.map(item => item.id === entry.id ? { ...item, totalPages: count } : item));
+                    }
+                });
+            }
         });
 
         // Trigger AI classification with controlled concurrency (max 2) and skip auto-AI for >15 MB
@@ -1666,7 +1697,10 @@ function DocumentManagement() {
         setFiles(prev => prev.map((entry, i) => {
             if (i !== fileIdx) return entry;
             const lastRange = entry.ranges[entry.ranges.length - 1];
-            const nextStart = lastRange ? (Number(lastRange.end) + 1 || 1) : 1;
+            let nextStart = lastRange ? (Number(lastRange.end) + 1 || 1) : 1;
+            if (entry.totalPages && nextStart > entry.totalPages) {
+                nextStart = entry.totalPages;
+            }
             return {
                 ...entry,
                 ranges: [
@@ -1839,6 +1873,19 @@ function DocumentManagement() {
                 if (f.ranges.some(r => !r.typologyName)) {
                     alert(`Todos los rangos en ${f.file.name} deben tener tipología.`);
                     return;
+                }
+                for (let ri = 0; ri < f.ranges.length; ri++) {
+                    const r = f.ranges[ri];
+                    const s = Number(r.start);
+                    const e = Number(r.end);
+                    if (!Number.isInteger(s) || !Number.isInteger(e) || s < 1 || e < s) {
+                        alert(`El rango #${ri + 1} (${r.start}-${r.end}) en "${f.file.name}" es inválido. La página inicial debe ser ≥ 1 y ≤ página final.`);
+                        return;
+                    }
+                    if (f.totalPages && (s > f.totalPages || e > f.totalPages)) {
+                        alert(`El rango #${ri + 1} (págs. ${s}-${e}) excede el total de páginas de "${f.file.name}" (${f.totalPages} página${f.totalPages === 1 ? '' : 's'}). Use números de página entre 1 y ${f.totalPages}.`);
+                        return;
+                    }
                 }
                 if (f.ranges.some(r => r.addTextOption === 'si' && !r.documentText?.trim())) {
                     alert(`Por favor escriba el texto para cada rango con texto activo en el archivo: ${f.file.name}`);
@@ -3067,12 +3114,23 @@ function DocumentManagement() {
                                                         {/* Split Mode */}
                                                         {!mergeMode && entry.isSplit && (
                                                             <div className="mt-3 space-y-2 border-l-2 border-blue-200 pl-2">
-                                                                {entry.ranges.map((range, ridx) => (
-                                                                    <div key={ridx} className="bg-white border rounded p-2 text-[10px] space-y-2 relative group shadow-sm">
+                                                                {entry.totalPages ? (
+                                                                    <div className="bg-blue-50 border border-blue-200 text-blue-900 rounded px-2 py-1 text-[10px] font-bold">
+                                                                        📄 Este PDF tiene {entry.totalPages} página{entry.totalPages === 1 ? '' : 's'} (use rangos de 1 a {entry.totalPages})
+                                                                    </div>
+                                                                ) : null}
+                                                                {entry.ranges.map((range, ridx) => {
+                                                                    const sNum = Number(range.start);
+                                                                    const eNum = Number(range.end);
+                                                                    const rangeInvalid = sNum < 1 || eNum < sNum || (entry.totalPages && (sNum > entry.totalPages || eNum > entry.totalPages));
+                                                                    return (
+                                                                    <div key={ridx} className={`bg-white border rounded p-2 text-[10px] space-y-2 relative group shadow-sm ${rangeInvalid ? 'border-red-400 bg-red-50/40' : ''}`}>
                                                                         <div className="flex items-center gap-1">
                                                                             <input 
                                                                                 type="number" 
-                                                                                className="w-10 border rounded px-1 text-center font-bold" 
+                                                                                min={1}
+                                                                                max={entry.totalPages || undefined}
+                                                                                className={`w-10 border rounded px-1 text-center font-bold ${rangeInvalid ? 'border-red-500 text-red-700' : ''}`}
                                                                                 value={range.start} 
                                                                                 onChange={e => updateRange(idx, ridx, 'start', e.target.value)}
                                                                                 placeholder="D"
@@ -3081,7 +3139,9 @@ function DocumentManagement() {
                                                                             <span className="text-gray-500 font-medium">a</span>
                                                                             <input 
                                                                                 type="number" 
-                                                                                className="w-10 border rounded px-1 text-center font-bold" 
+                                                                                min={1}
+                                                                                max={entry.totalPages || undefined}
+                                                                                className={`w-10 border rounded px-1 text-center font-bold ${rangeInvalid ? 'border-red-500 text-red-700' : ''}`}
                                                                                 value={range.end} 
                                                                                 onChange={e => updateRange(idx, ridx, 'end', e.target.value)}
                                                                                 placeholder="H"
@@ -3106,6 +3166,11 @@ function DocumentManagement() {
                                                                                 </button>
                                                                             )}
                                                                         </div>
+                                                                        {rangeInvalid && (
+                                                                            <div className="text-[9px] font-bold text-red-700 bg-red-100 border border-red-300 rounded px-1.5 py-0.5">
+                                                                                ⚠️ Rango fuera de límite: {entry.totalPages ? `este PDF solo tiene ${entry.totalPages} página(s).` : 'la página inicial debe ser ≥ 1 y ≤ final.'}
+                                                                            </div>
+                                                                        )}
 
                                                                         {range.typologyName && (
                                                                             <div className="p-1.5 bg-blue-50/80 border border-blue-200 rounded space-y-1">
@@ -3192,7 +3257,8 @@ function DocumentManagement() {
                                                                             )}
                                                                         </div>
                                                                     </div>
-                                                                ))}
+                                                                    );
+                                                                })}
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => addRange(idx)}

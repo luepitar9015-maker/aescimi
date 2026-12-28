@@ -441,6 +441,7 @@ function BatchClassification() {
 
     // Split state (when step2Operation === 'split', splits step2Files[0])
     const [splitRanges, setSplitRanges] = useState([]);
+    const [step2PdfPageCount, setStep2PdfPageCount] = useState(null);
 
     // Merge state (when step2Operation === 'merge', merges step2Files in order)
     const [mergedDate, setMergedDate] = useState(() => new Date().toISOString().slice(0, 16));
@@ -603,6 +604,23 @@ function BatchClassification() {
 
         // Initialize Split Ranges for file #1
         const firstEntry = prepared[0];
+        setStep2PdfPageCount(null);
+        if (firstEntry?.file && window.pdfjsLib && String(firstEntry.file.name || '').toLowerCase().endsWith('.pdf')) {
+            (async () => {
+                let task = null;
+                let doc = null;
+                try {
+                    const buf = await firstEntry.file.arrayBuffer();
+                    task = window.pdfjsLib.getDocument({ data: new Uint8Array(buf) });
+                    doc = await task.promise;
+                    if (doc.numPages > 0) setStep2PdfPageCount(doc.numPages);
+                } catch (_) {
+                } finally {
+                    try { if (doc) await doc.destroy(); } catch (_) {}
+                    try { if (task) task.destroy(); } catch (_) {}
+                }
+            })();
+        }
         setSplitRanges([
             {
                 id: `rng_${Date.now()}_1`,
@@ -846,6 +864,10 @@ function BatchClassification() {
                 }
                 if (Number(r.start) < 1 || Number(r.end) < Number(r.start)) {
                     alert(`El Rango #${i + 1} tiene páginas inválidas (${r.start} a ${r.end}).`);
+                    return;
+                }
+                if (step2PdfPageCount && (Number(r.start) > step2PdfPageCount || Number(r.end) > step2PdfPageCount)) {
+                    alert(`El Rango #${i + 1} (págs. ${r.start}-${r.end}) excede el total de páginas del PDF (${step2PdfPageCount} página${step2PdfPageCount === 1 ? '' : 's'}). Use números entre 1 y ${step2PdfPageCount}.`);
                     return;
                 }
             }
@@ -2210,20 +2232,28 @@ function BatchClassification() {
                                     {step2Operation === 'split' && (
                                         <div className="space-y-3 bg-amber-50/40 border border-amber-200 rounded-xl p-3">
                                             <div className="flex items-center justify-between">
-                                                <span className="text-xs font-extrabold text-amber-950">
-                                                    ✂️ Rangos de Páginas ({splitRanges.length} documento{splitRanges.length !== 1 ? 's' : ''} resultante{splitRanges.length !== 1 ? 's' : ''})
-                                                </span>
+                                                <div className="flex flex-col">
+                                                    <span className="text-xs font-extrabold text-amber-950">
+                                                        ✂️ Rangos de Páginas ({splitRanges.length} documento{splitRanges.length !== 1 ? 's' : ''} resultante{splitRanges.length !== 1 ? 's' : ''})
+                                                    </span>
+                                                    {step2PdfPageCount ? (
+                                                        <span className="text-[10px] font-bold text-blue-800">
+                                                            📄 Este PDF tiene {step2PdfPageCount} página{step2PdfPageCount === 1 ? '' : 's'} (use rangos de 1 a {step2PdfPageCount})
+                                                        </span>
+                                                    ) : null}
+                                                </div>
                                                 <button
                                                     type="button"
                                                     onClick={() => {
                                                         const lastEnd = Number(splitRanges[splitRanges.length - 1]?.end || 1);
+                                                        const nextStart = step2PdfPageCount ? Math.min(lastEnd + 1, step2PdfPageCount) : lastEnd + 1;
                                                         const defaultDate = splitRanges[0]?.creationDate || getDefaultDateForExpediente(step2Expediente);
                                                         setSplitRanges(prev => [
                                                             ...prev,
                                                             {
                                                                 id: `rng_${Date.now()}_${prev.length + 1}`,
-                                                                start: lastEnd + 1,
-                                                                end: lastEnd + 1,
+                                                                start: nextStart,
+                                                                end: nextStart,
                                                                 creationDate: defaultDate,
                                                                 typologyName: '',
                                                                 assignedName: '',
@@ -2239,8 +2269,10 @@ function BatchClassification() {
                                             </div>
 
                                             <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-                                                {splitRanges.map((rng, rIdx) => (
-                                                    <div key={rng.id} className="bg-white border border-amber-300 rounded-xl p-3 space-y-2 shadow-sm">
+                                                {splitRanges.map((rng, rIdx) => {
+                                                    const outOfBounds = step2PdfPageCount && (Number(rng.start) > step2PdfPageCount || Number(rng.end) > step2PdfPageCount);
+                                                    return (
+                                                    <div key={rng.id} className={`bg-white border rounded-xl p-3 space-y-2 shadow-sm ${outOfBounds ? 'border-red-400 bg-red-50/40' : 'border-amber-300'}`}>
                                                         <div className="flex items-center justify-between gap-2">
                                                             <span className="text-xs font-black text-amber-900">Rango #{rIdx + 1}</span>
                                                             <div className="flex items-center gap-1.5 text-xs">
@@ -2248,23 +2280,25 @@ function BatchClassification() {
                                                                 <input
                                                                     type="number"
                                                                     min="1"
+                                                                    max={step2PdfPageCount || undefined}
                                                                     value={rng.start}
                                                                     onChange={(e) => {
                                                                         const v = Math.max(1, Number(e.target.value || 1));
                                                                         setSplitRanges(prev => prev.map((x, i) => i === rIdx ? { ...x, start: v, end: Math.max(v, Number(x.end || v)) } : x));
                                                                     }}
-                                                                    className="w-16 border border-gray-300 rounded p-1 text-center font-extrabold"
+                                                                    className={`w-16 border rounded p-1 text-center font-extrabold ${outOfBounds ? 'border-red-500 text-red-700' : 'border-gray-300'}`}
                                                                 />
                                                                 <span className="text-[11px] font-bold text-gray-600">a pág:</span>
                                                                 <input
                                                                     type="number"
                                                                     min={rng.start}
+                                                                    max={step2PdfPageCount || undefined}
                                                                     value={rng.end}
                                                                     onChange={(e) => {
                                                                         const v = Math.max(Number(rng.start || 1), Number(e.target.value || 1));
                                                                         setSplitRanges(prev => prev.map((x, i) => i === rIdx ? { ...x, end: v } : x));
                                                                     }}
-                                                                    className="w-16 border border-gray-300 rounded p-1 text-center font-extrabold"
+                                                                    className={`w-16 border rounded p-1 text-center font-extrabold ${outOfBounds ? 'border-red-500 text-red-700' : 'border-gray-300'}`}
                                                                 />
                                                                 {splitRanges.length > 1 && (
                                                                     <button
@@ -2277,6 +2311,11 @@ function BatchClassification() {
                                                                 )}
                                                             </div>
                                                         </div>
+                                                        {outOfBounds && (
+                                                            <div className="text-[10px] font-bold text-red-700 bg-red-100 border border-red-300 rounded px-2 py-1">
+                                                                ⚠️ Este rango excede el total de páginas del PDF ({step2PdfPageCount} página{step2PdfPageCount === 1 ? '' : 's'}).
+                                                            </div>
+                                                        )}
 
                                                         <div>
                                                             <label className="block text-[10px] font-extrabold text-gray-500 uppercase mb-1">📅 Fecha del Documento *</label>
@@ -2312,7 +2351,8 @@ function BatchClassification() {
                                                             </select>
                                                         </div>
                                                     </div>
-                                                ))}
+                                                    );
+                                                })}
                                             </div>
                                         </div>
                                     )}

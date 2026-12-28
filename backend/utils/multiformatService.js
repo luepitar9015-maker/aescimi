@@ -498,8 +498,7 @@ async function convertFileToPdfBuffer(filePath, originalName = '') {
     if (kind === 'pdf') {
         const raw = await fs.promises.readFile(filePath);
         const pdfDoc = await PDFDocument.load(raw, { ignoreEncryption: true });
-        const saved = await pdfDoc.save();
-        return { buffer: Buffer.from(saved), pageCount: pdfDoc.getPageCount() };
+        return { buffer: raw, pageCount: pdfDoc.getPageCount(), isEncrypted: Boolean(pdfDoc.isEncrypted) };
     }
 
     if (kind === 'image') {
