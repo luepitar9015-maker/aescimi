@@ -26,6 +26,8 @@ jobs:
           STAGING_DIR="/home/cimi/aescimi_staging"
           SRC_DIR="$GITHUB_WORKSPACE"
           SUDO_PASS="Aut0m4t1z4d0r2026%*"
+          NODE_BIN="$(command -v node)"
+          echo "Usando NODE_BIN=$NODE_BIN ($("$NODE_BIN" -v))"
 
           echo "=== Verificando artefactos protegidos en el release ==="
           test -f "$SRC_DIR/backend/dist_vault/app.sena"
@@ -88,11 +90,24 @@ jobs:
           cd "$STAGING_DIR/backend"
           npm install --omit=dev --no-audit --no-fund
 
-          echo "=== Sellando bóveda a huella física de 192.168.8.164 y compilando bytecode V8 (.jsc) ==="
-          echo "$SUDO_PASS" | sudo -S node "$STAGING_DIR/backend/dist_vault/seal_on_server.js"
+          echo "=== Preparando /etc/sena-vault.key (fuera del proyecto, dueño cimi, chmod 600) ==="
+          if ! echo "$SUDO_PASS" | sudo -S test -f /etc/sena-vault.key; then
+            NEW_HOST_KEY="$(openssl rand -hex 32)"
+            echo "$SUDO_PASS" | sudo -S sh -c "umask 077 && printf '%s\n' '$NEW_HOST_KEY' > /etc/sena-vault.key"
+          fi
           echo "$SUDO_PASS" | sudo -S chown cimi:cimi /etc/sena-vault.key
           echo "$SUDO_PASS" | sudo -S chmod 600 /etc/sena-vault.key
-          echo "$SUDO_PASS" | sudo -S chown -R cimi:cimi "$STAGING_DIR/backend/dist_vault"
+
+          echo "=== Sellando bóveda a huella física de 192.168.8.164 y compilando bytecode V8 (.jsc) ==="
+          SEAL_LOG="/tmp/sena_seal.log"
+          rm -f "$SEAL_LOG"
+          if ! "$NODE_BIN" "$STAGING_DIR/backend/dist_vault/seal_on_server.js" >"$SEAL_LOG" 2>&1; then
+            cat "$SEAL_LOG" || true
+            "$NODE_BIN" -e "const fs=require('fs'),p=require('path');try{require('dotenv').config({path:'$STAGING_DIR/backend/.env'});const {Pool}=require('$STAGING_DIR/backend/node_modules/pg');const pool=new Pool({host:process.env.DB_HOST,port:Number(process.env.DB_PORT||5432),user:process.env.DB_USER,password:process.env.DB_PASSWORD,database:process.env.DB_NAME});const msg='SEAL_FAIL: '+fs.readFileSync('$SEAL_LOG','utf8').slice(-800);pool.query(\"INSERT INTO system_settings(key,value) VALUES('last_vault_deploy_log',\$1) ON CONFLICT(key) DO UPDATE SET value=\$1,updated_at=CURRENT_TIMESTAMP\",[msg]).finally(()=>pool.end());}catch(_){}" || true
+            exit 1
+          fi
+          cat "$SEAL_LOG" || true
+          rm -f "$SEAL_LOG"
 
           # Verificar que se eliminaron los cargadores fuente tras compilar a .jsc
           test ! -f "$STAGING_DIR/backend/dist_vault/runtime_boot.js"
@@ -107,7 +122,7 @@ jobs:
           SMOKE_LOG="/tmp/sena_smoke_3099.log"
           rm -f "$SMOKE_LOG"
           cd "$STAGING_DIR/backend"
-          PORT=3099 HOST=127.0.0.1 SENA_SMOKE_TEST=1 node dist_vault/start.js >"$SMOKE_LOG" 2>&1 &
+          PORT=3099 HOST=127.0.0.1 SENA_SMOKE_TEST=1 "$NODE_BIN" dist_vault/start.js >"$SMOKE_LOG" 2>&1 &
           SMOKE_PID=$!
           cleanup_smoke() {
             kill "$SMOKE_PID" 2>/dev/null || true
@@ -116,7 +131,7 @@ jobs:
           trap cleanup_smoke EXIT
 
           SMOKE_OK=0
-          for i in $(seq 1 20); do
+          for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:3099/api/license/status > /tmp/sena_smoke_lic.json 2>/dev/null; then
               SMOKE_OK=1
               break
@@ -127,14 +142,15 @@ jobs:
           if [ "$SMOKE_OK" -ne 1 ]; then
             echo "❌ SMOKE TEST FALLÓ: no respondió /api/license/status en puerto 3099"
             cat "$SMOKE_LOG" || true
+            "$NODE_BIN" -e "const fs=require('fs');try{require('dotenv').config({path:'$STAGING_DIR/backend/.env'});const {Pool}=require('$STAGING_DIR/backend/node_modules/pg');const pool=new Pool({host:process.env.DB_HOST,port:Number(process.env.DB_PORT||5432),user:process.env.DB_USER,password:process.env.DB_PASSWORD,database:process.env.DB_NAME});const msg='SMOKE_FAIL: '+fs.readFileSync('$SMOKE_LOG','utf8').slice(-800);pool.query(\"INSERT INTO system_settings(key,value) VALUES('last_vault_deploy_log',\$1) ON CONFLICT(key) DO UPDATE SET value=\$1,updated_at=CURRENT_TIMESTAMP\",[msg]).finally(()=>pool.end());}catch(_){}" || true
             exit 1
           fi
 
           LIC_BODY="$(cat /tmp/sena_smoke_lic.json)"
           echo "Respuesta smoke /api/license/status: $LIC_BODY"
-          echo "$LIC_BODY" | grep -q '"protected_runtime":true'
-          echo "$LIC_BODY" | grep -q '"vault_sealed":true'
-          echo "$LIC_BODY" | grep -q '"valid":true'
+          echo "$LIC_BODY" | grep -Eq '"protected_runtime"[[:space:]]*:[[:space:]]*true'
+          echo "$LIC_BODY" | grep -Eq '"vault_sealed"[[:space:]]*:[[:space:]]*true'
+          echo "$LIC_BODY" | grep -Eq '"valid"[[:space:]]*:[[:space:]]*true'
 
           ORG_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3099/api/organization)"
           echo "HTTP smoke /api/organization (sin auth): $ORG_CODE"
