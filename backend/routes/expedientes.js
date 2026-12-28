@@ -723,28 +723,36 @@ router.post('/hoja-control/:id', async (req, res) => {
         if (!req.user || !req.user.id) {
             return res.status(401).json({ error: 'Sesión requerida para guardar la Hoja de Control.' });
         }
+        const expId = parseInt(id, 10);
+        if (!Number.isInteger(expId) || expId <= 0) {
+            return res.status(400).json({ error: 'Identificador de expediente inválido.' });
+        }
         const { pool } = require('../database_pg');
+        const { getEffectiveUserIds } = require('../utils/bienestarNoteGrouping');
         const callerId = Number(req.user.id);
         const isAdmin = req.user.role === 'admin' || req.user.role === 'superadmin';
+        const parsedAuthorId = parseInt(author_user_id, 10);
+        const resolvedAuthorId = (Number.isInteger(parsedAuthorId) && parsedAuthorId > 0) ? parsedAuthorId : callerId;
 
         // 1. Obtener expediente actual
-        const currentRes = await pool.query('SELECT * FROM expedientes WHERE id = $1', [id]);
+        const currentRes = await pool.query('SELECT * FROM expedientes WHERE id = $1', [expId]);
         if (currentRes.rows.length === 0) {
             return res.status(404).json({ error: 'Expediente no encontrado.' });
         }
 
         // Verificar que el usuario tenga documentos cargados en el expediente, asignación directa o sea supervisor/admin
         if (!isAdmin) {
+            const effectiveIds = getEffectiveUserIds(callerId);
             const authCheck = await pool.query(`
                 SELECT 1
-                WHERE EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = $1 AND d.user_id = $2)
-                   OR EXISTS (SELECT 1 FROM expediente_assignments ea WHERE ea.expediente_id = $1 AND ea.user_id = $2)
+                WHERE EXISTS (SELECT 1 FROM documents d WHERE d.expediente_id = $1 AND d.user_id = ANY($2::int[]))
+                   OR EXISTS (SELECT 1 FROM expediente_assignments ea WHERE ea.expediente_id = $1 AND ea.user_id = ANY($2::int[]))
                    OR EXISTS (
                        SELECT 1 FROM documents d
                        JOIN users u ON u.id = d.user_id
-                       WHERE d.expediente_id = $1 AND u.supervisor_id = $2
+                       WHERE d.expediente_id = $1 AND u.supervisor_id = $3
                    )
-            `, [id, callerId]);
+            `, [expId, effectiveIds, callerId]);
             if (authCheck.rowCount === 0) {
                 return res.status(403).json({ error: 'Solo puede editar la Hoja de Control de expedientes asignados o con documentos cargados por usted.' });
             }
@@ -782,8 +790,8 @@ router.post('/hoja-control/:id', async (req, res) => {
                     updated_at = CURRENT_TIMESTAMP
             `, [
                 String(virtual_key),
-                Number(id),
-                Number(author_user_id) || callerId,
+                expId,
+                resolvedAuthorId,
                 String(note_key || 'GENERAL'),
                 String(note_label || ''),
                 String(responsable || '')
@@ -807,7 +815,7 @@ router.post('/hoja-control/:id', async (req, res) => {
                 center_name || null,
                 section_name || null,
                 JSON.stringify(metaObj),
-                id
+                expId
             ]
         );
 
@@ -832,7 +840,8 @@ router.post('/hoja-control/:id', async (req, res) => {
                 const cleanObs = String(doc.obs || '').trim();
                 const newPages = derivePageCount(cleanFolios, doc.num_folios);
 
-                if (doc.id && typeof doc.id === 'number' && !doc.isManuallyAdded) {
+                const docIdInt = Number(doc.id);
+                if (!doc.isManuallyAdded && Number.isInteger(docIdInt) && docIdInt > 0 && docIdInt <= 2147483647) {
                     const hasNotaEdit = doc.nota_adicional !== undefined;
                     const cleanNota = hasNotaEdit ? String(doc.nota_adicional || '').trim() : null;
                     await pool.query(
@@ -853,14 +862,14 @@ router.post('/hoja-control/:id', async (req, res) => {
                                 ELSE metadata_values
                             END
                          WHERE id = $7 AND expediente_id = $8`,
-                        [doc.fecha || '', doc.tipo || '', doc.soporte || 'ELECTRONICO', cleanFolios || null, cleanObs || null, newPages, doc.id, id, hasNotaEdit, cleanNota || '']
+                        [doc.fecha || '', doc.tipo || '', doc.soporte || 'ELECTRONICO', cleanFolios || null, cleanObs || null, newPages, docIdInt, expId, hasNotaEdit, cleanNota || '']
                     ).catch(e => console.warn('[HOJA CONTROL] Warn actualizando documento:', e.message));
                 } else if (doc.isManuallyAdded && doc.tipo) {
                     const manualMeta = doc.nota_adicional ? JSON.stringify({ description: String(doc.nota_adicional).trim() }) : null;
                     await pool.query(
                         `INSERT INTO documents (expediente_id, user_id, filename, typology_name, document_date, origen, status, custom_folios, hoja_control_obs, page_count, metadata_values)
                          VALUES ($1, $2, $3, $4, CASE WHEN $5 <> '' THEN $5::timestamp ELSE CURRENT_TIMESTAMP END, $6, 'Pendiente', $7, $8, COALESCE($9, 1), $10)`,
-                        [id, Number(author_user_id) || callerId, doc.tipo, doc.tipo, doc.fecha || '', doc.soporte || 'ELECTRONICO', cleanFolios || null, cleanObs || null, newPages, manualMeta]
+                        [expId, resolvedAuthorId, doc.tipo, doc.tipo, doc.fecha || '', doc.soporte || 'ELECTRONICO', cleanFolios || null, cleanObs || null, newPages, manualMeta]
                     ).catch(e => console.warn('[HOJA CONTROL] Warn insertando documento manual:', e.message));
                 }
             }
@@ -944,10 +953,14 @@ router.get('/', (req, res) => {
 
 // GET custom detailed expediente for Hoja Control
 router.get('/detail/:id', (req, res) => {
-    const { id } = req.params;
+    const expId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(expId) || expId <= 0) {
+        return res.status(400).json({ error: 'Identificador de expediente inválido.' });
+    }
     const query = `
         SELECT 
-            e.id as expediente_id, e.title, e.expediente_code, e.metadata_values, e.storage_type,
+            e.id as id, e.id as expediente_id, e.regional, e.centro, e.dependencia, e.subserie,
+            e.title, e.expediente_code, e.metadata_values, e.storage_type,
             sub.subseries_name, sub.subseries_code,
             s.series_name, s.series_code,
             o.regional_name, o.regional_code,
@@ -960,7 +973,7 @@ router.get('/detail/:id', (req, res) => {
         WHERE e.id = ?
         LIMIT 1
     `;
-    db.get(query, [id], (err, row) => {
+    db.get(query, [expId], (err, row) => {
         if (err) return res.status(500).json({ error: err.message });
         if (!row) return res.status(404).json({ error: 'Expediente no encontrado' });
         

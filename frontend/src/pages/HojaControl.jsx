@@ -265,11 +265,13 @@ function HojaControl() {
             ]);
             const expDetailRaw = expRes.data.data;
             const rawDocs = docsRes.data.data || [];
+            const resolvedId = expDetailRaw?.id ?? expDetailRaw?.expediente_id ?? exp.id;
 
             // Preservar contexto virtual si es una carpeta separada por Nota Adicional (Bienestar al Aprendiz)
             const expDetail = exp.is_virtual_note
                 ? {
                     ...expDetailRaw,
+                    id: resolvedId,
                     is_virtual_note: true,
                     virtual_key: exp.virtual_key,
                     note_key: exp.note_key,
@@ -280,7 +282,7 @@ function HojaControl() {
                     doc_ids: exp.doc_ids,
                     virtual_identificacion: exp.title
                 }
-                : expDetailRaw;
+                : { ...expDetailRaw, id: resolvedId };
 
             let metaObj = {};
             if (expDetailRaw.metadata_values) {
@@ -460,10 +462,18 @@ function HojaControl() {
 
     const guardarHojaControl = async (silent = false) => {
         if (!selectedExp) return false;
+        const expId = selectedExp.id ?? selectedExp.expediente_id;
+        if (!expId) {
+            setMensajeEstado({
+                type: 'error',
+                text: 'No se pudo identificar el ID del expediente. Por favor recargue la carpeta e intente nuevamente.'
+            });
+            return false;
+        }
         setGuardando(true);
         if (!silent) setMensajeEstado({ type: '', text: '' });
         try {
-            const res = await axios.post(`/api/expedientes/hoja-control/${selectedExp.id}`, {
+            const res = await axios.post(`/api/expedientes/hoja-control/${expId}`, {
                 regional_name: formSede,
                 regional_code: formCodSede,
                 center_name: formUnidad,
@@ -500,11 +510,19 @@ function HojaControl() {
 
     const descargarRotuloCarpeta = async () => {
         if (!selectedExp) return;
+        const expId = selectedExp.id ?? selectedExp.expediente_id;
+        if (!expId) {
+            setMensajeEstado({
+                type: 'error',
+                text: 'No se pudo identificar el ID del expediente para generar el rótulo.'
+            });
+            return;
+        }
         setDescargandoRotulo(true);
         try {
             await guardarHojaControl(true);
             const params = new URLSearchParams();
-            params.set('expediente_id', String(selectedExp.id));
+            params.set('expediente_id', String(expId));
             params.set('note_split', noteSplitMode);
             params.set('include_author_label', includeAuthorLabel ? '1' : '0');
             if (selectedExp.virtual_key) {
@@ -529,7 +547,7 @@ function HojaControl() {
                 headers: getAuthHeaders(),
                 responseType: 'blob'
             });
-            const slug = (selectedExp.note_key || selectedExp.expediente_code || selectedExp.id).toString().slice(0, 35);
+            const slug = (selectedExp.note_key || selectedExp.expediente_code || expId).toString().slice(0, 35);
             const url = window.URL.createObjectURL(new Blob([expRes.data], { type: 'application/pdf' }));
             const link = document.createElement('a');
             link.href = url;
