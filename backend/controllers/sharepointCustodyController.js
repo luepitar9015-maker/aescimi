@@ -1046,6 +1046,26 @@ function escOdata(str) {
     return encodeURIComponent(String(str || '').replace(/'/g, "''"));
 }
 
+function escOdataParam(str) {
+    return encodeURIComponent(`'${String(str || '').replace(/'/g, "''")}'`);
+}
+
+function clampSharePointFileName(folderServerRel, safeFileName) {
+    const clean = String(safeFileName || 'archivo').trim() || 'archivo';
+    const maxTotalLen = 380;
+    const maxNameLen = 120;
+    const allowedByPath = Math.max(24, maxTotalLen - String(folderServerRel || '').length - 1);
+    const maxLen = Math.min(maxNameLen, allowedByPath);
+    if (clean.length <= maxLen) return clean;
+
+    const ext = path.extname(clean).slice(0, 16);
+    const base = ext ? clean.slice(0, -ext.length) : clean;
+    const hash6 = crypto.createHash('sha256').update(clean).digest('hex').slice(0, 6).toUpperCase();
+    const keepBase = Math.max(8, maxLen - ext.length - hash6.length - 1);
+    const trimmedBase = base.slice(0, keepBase).replace(/[.\s]+$/, '');
+    return `${trimmedBase}_${hash6}${ext}`;
+}
+
 async function getSharePointContext(targetId, siteUrl) {
     const sess = getSession(targetId);
     if (!sess.page || sess.page.isClosed()) {
@@ -1123,8 +1143,10 @@ async function withSpRetry(ctxMgr, fn) {
                 continue;
             }
 
-            // Throttling SharePoint Online (429 / 503) o error transitorio de red
-            if ((status === 429 || status === 503 || status === 502 || status === 504 || isRetryableNetworkError(err)) && attempt < MAX_HTTP_RETRIES) {
+            // Throttling SharePoint Online (429 / 503), conflictos temporales o errores transitorios de almacenamiento
+            const isTransientSpErr = status === 409 || status === 423 || status === 500
+                || /save conflict|conflicto al guardar|sharepoint storage|almacenamiento de sharepoint|no se puede abrir el archivo/i.test(msg);
+            if ((status === 429 || status === 503 || status === 502 || status === 504 || isTransientSpErr || isRetryableNetworkError(err)) && attempt < MAX_HTTP_RETRIES) {
                 const retryAfterHdr = Number(err.response?.headers?.['retry-after'] || 0);
                 const waitMs = retryAfterHdr > 0
                     ? Math.min(retryAfterHdr * 1000, 60000)
@@ -1203,16 +1225,16 @@ async function ensureSharePointFolder(ctxMgr, serverRelFolder, baseLibraryServer
 }
 
 async function uploadFileToSharePoint(ctxMgr, folderServerRel, fileName, localFilePath) {
-    const safeFileName = sanitizeSharePointSegment(fileName);
+    const safeFileName = clampSharePointFileName(folderServerRel, sanitizeSharePointSegment(fileName));
     const stat = fs.statSync(localFilePath);
-    const escFolder = escOdata(folderServerRel);
-    const escFile = escOdata(safeFileName);
+    const encFolderParam = escOdataParam(folderServerRel);
+    const encFileParam = escOdataParam(safeFileName);
 
     if (stat.size <= SIMPLE_UPLOAD_LIMIT) {
         const buf = fs.readFileSync(localFilePath);
         await withSpRetry(ctxMgr, async (ctx) => {
             await axios.post(
-                `${ctx.cleanSiteUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${escFolder}')/Files/add(url='${escFile}',overwrite=true)`,
+                `${ctx.cleanSiteUrl}/_api/web/GetFolderByServerRelativePath(decodedurl=@f)/Files/add(url=@n,overwrite=true)?@f=${encFolderParam}&@n=${encFileParam}`,
                 buf,
                 {
                     headers: {
@@ -1230,7 +1252,7 @@ async function uploadFileToSharePoint(ctxMgr, folderServerRel, fileName, localFi
     } else {
         await withSpRetry(ctxMgr, async (ctx) => {
             await axios.post(
-                `${ctx.cleanSiteUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${escFolder}')/Files/add(url='${escFile}',overwrite=true)`,
+                `${ctx.cleanSiteUrl}/_api/web/GetFolderByServerRelativePath(decodedurl=@f)/Files/add(url=@n,overwrite=true)?@f=${encFolderParam}&@n=${encFileParam}`,
                 Buffer.alloc(0),
                 {
                     headers: {
@@ -1244,7 +1266,7 @@ async function uploadFileToSharePoint(ctxMgr, folderServerRel, fileName, localFi
             );
         });
         const fileRelUrl = `${folderServerRel}/${safeFileName}`;
-        const escFileRel = escOdata(fileRelUrl);
+        const encFileRelParam = escOdataParam(fileRelUrl);
         const uploadId = crypto.randomUUID();
         const fd = fs.openSync(localFilePath, 'r');
         try {
@@ -1262,7 +1284,7 @@ async function uploadFileToSharePoint(ctxMgr, folderServerRel, fileName, localFi
                         : `ContinueUpload(uploadId=guid'${uploadId}',fileOffset=${offset})`);
                 await withSpRetry(ctxMgr, async (ctx) => {
                     await axios.post(
-                        `${ctx.cleanSiteUrl}/_api/web/GetFileByServerRelativePath(decodedurl='${escFileRel}')/${endpoint}`,
+                        `${ctx.cleanSiteUrl}/_api/web/GetFileByServerRelativePath(decodedurl=@p)/${endpoint}?@p=${encFileRelParam}`,
                         chunk,
                         {
                             headers: {
@@ -1521,6 +1543,23 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
                 addJobLog(job, `Documentos encontrados para ${target.regional_code}/${target.center_code}: ${docs.length}`);
 
                 const expectedPrefixLower = docsRootFolder.replace(/\/+$/, '').toLowerCase() + '/';
+                const remoteFileLocks = new Map();
+                const withRemoteFileLock = async (lockKey, fn) => {
+                    const prev = remoteFileLocks.get(lockKey) || Promise.resolve();
+                    let release;
+                    const cur = new Promise((r) => { release = r; });
+                    const chained = prev.then(() => cur);
+                    remoteFileLocks.set(lockKey, chained);
+                    await prev;
+                    try {
+                        return await fn();
+                    } finally {
+                        release();
+                        if (remoteFileLocks.get(lockKey) === chained) {
+                            remoteFileLocks.delete(lockKey);
+                        }
+                    }
+                };
 
                 await runPool(docs, UPLOAD_CONCURRENCY, async (doc) => {
                     if (job.cancelled) return;
@@ -1560,7 +1599,8 @@ async function executeCustodyJob({ targetId, kind, force = false, userId = null 
                             folderPromises
                         );
                         const fileName = doc.filename || path.basename(physicalPath);
-                        const remotePath = await uploadFileToSharePoint(ctxMgr, remoteFolder, fileName, physicalPath);
+                        const lockKey = `${remoteFolder}/${clampSharePointFileName(remoteFolder, sanitizeSharePointSegment(fileName))}`.toLowerCase();
+                        const remotePath = await withRemoteFileLock(lockKey, () => uploadFileToSharePoint(ctxMgr, remoteFolder, fileName, physicalPath));
 
                         await pool.query(
                             `UPDATE documents

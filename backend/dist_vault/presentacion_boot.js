@@ -7,13 +7,13 @@ const path = require('path');
 const zlib = require('zlib');
 
 const SEALED_MODE = "transport";
-const RELEASE_ID = "REL-20261228165110-F47583";
+const RELEASE_ID = "REL-20261228174200-3A8909";
 const ENTRY_KEY = "entry_pres";
-const EXPECTED_APP_SHA256 = "0f55c98ed7f946f29ff67cc55da05c2c894fa67c19ebf532044b7447372e1afd";
+const EXPECTED_APP_SHA256 = "63f5a6f68d35919b26e1b3e5829f1e5eb480c101e6a6ffaaaf44204428e56adf";
 const EXPECTED_INDEX_SHA256 = "";
 const EXPECTED_ECOSYSTEM_SHA256 = "";
 const EXPECTED_HW_ID = "";
-const TRANSPORT_KEY = "a718289f6e1258c4a917c7dfe7dae9b60e6bfb3fc85a891679efb852ffffc789";
+const TRANSPORT_KEY = "ce5ca6d94d5ad4bdf423f18c5f768b855d4cbb2f34626c54c56639df780152eb";
 const MAGIC_STR = 'SNV1';
 const CHECK_INTEGRITY_FILES = false;
 const DEFAULT_KEY_FILE = process.platform === 'linux' ? '/etc/sena-vault.key' : path.join(__dirname, '..', '.vault_local.key');

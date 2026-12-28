@@ -14,6 +14,13 @@ const SHARED_BIENESTAR_TEAMS = [
         displayName: 'ERLINDA PICON VALENCIA / STELLA DEL PILAR CASTELLANOS PUENTES',
         position: 'CONTRATISTAS - BIENESTAR',
     },
+    {
+        teamKey: 'TEAM_35_97',
+        primaryUserId: 35,
+        memberIds: [35, 97],
+        displayName: 'ANGIE VANESSA REY BARVA / ANDREA FORERO URIBE',
+        position: 'CONTRATISTAS - BIENESTAR',
+    },
 ];
 
 function getSharedTeamForUser(userId) {
