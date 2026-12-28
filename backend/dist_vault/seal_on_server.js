@@ -8,8 +8,8 @@ const zlib = require('zlib');
 const VAULT_DIR = __dirname;
 const BACKEND_ROOT = path.resolve(VAULT_DIR, '..');
 const REPO_ROOT = path.resolve(BACKEND_ROOT, '..');
-const RELEASE_ID = "REL-20261228140716-49E8B7";
-const TRANSPORT_KEY = "d7e69cbc6a20afef9a15782e3bd6f5fc45cec51fe36f4d7b8e0d126eb519a23d";
+const RELEASE_ID = "REL-20261228165110-F47583";
+const TRANSPORT_KEY = "a718289f6e1258c4a917c7dfe7dae9b60e6bfb3fc85a891679efb852ffffc789";
 const MAGIC = Buffer.from('SNV1', 'ascii');
 const KEY_FILE = process.env.SENA_VAULT_KEY_FILE || (process.platform === 'linux' ? '/etc/sena-vault.key' : path.join(BACKEND_ROOT, '.vault_local.key'));
 

@@ -3147,6 +3147,14 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
         role: 'all'
     };
 
+    const { getSharedTeamForUser, getEffectiveUserIds } = require('../utils/bienestarNoteGrouping');
+    const sharedTeam = (effectiveUserId !== 'all' && Number.isFinite(effectiveUserId))
+        ? getSharedTeamForUser(effectiveUserId)
+        : null;
+    const effectiveUserIds = (effectiveUserId !== 'all' && Number.isFinite(effectiveUserId))
+        ? getEffectiveUserIds(effectiveUserId)
+        : [];
+
     if (effectiveUserId !== 'all' && Number.isFinite(effectiveUserId)) {
         const uRes = await pgPool.query(
             `SELECT u.id, u.full_name, u.document_no, u.area, u.position, u.role,
@@ -3171,13 +3179,20 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
                 supervisor_position: ''
             };
         }
+        if (sharedTeam) {
+            targetUser = {
+                ...targetUser,
+                full_name: sharedTeam.displayName,
+                position: sharedTeam.position,
+            };
+        }
     }
 
     const where = [];
     const params = [];
 
     if (effectiveUserId !== 'all' && Number.isFinite(effectiveUserId)) {
-        params.push(effectiveUserId);
+        params.push(effectiveUserIds);
         const pIdx = params.length;
         if (targetUser && targetUser.role === 'instructor_fuid') {
             // Para instructores con permiso exclusivo de descarga FUID, reflejar únicamente los expedientes asignados que ya cuenten con documentos en el sistema
@@ -3186,28 +3201,28 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
                 AND EXISTS (
                     SELECT 1 FROM expediente_assignments ea
                     WHERE ea.expediente_id = d.expediente_id
-                      AND ea.user_id = $${pIdx}
+                      AND ea.user_id = ANY($${pIdx}::int[])
                 )
             )`);
         } else if (includeAssigned && targetUser && targetUser.role !== 'admin' && targetUser.role !== 'superadmin') {
             // En Bienestar al Aprendiz (53.07) o expedientes compartidos donde varios usuarios cargan documentos,
-            // cada usuaria recibe ESTRICTAMENTE lo que ella misma cargó (d.user_id = $pIdx), sin mezclar compañeras.
+            // cada usuaria (o equipo co-autor) recibe lo cargado por sus miembros, sin mezclar otras compañeras.
             where.push(`(
                 d.expediente_id IS NOT NULL
                 AND (
-                    d.user_id = $${pIdx}
+                    d.user_id = ANY($${pIdx}::int[])
                     OR (
                         COALESCE(e.subserie, '') NOT ILIKE '%53.07%'
                         AND EXISTS (
                             SELECT 1 FROM expediente_assignments ea
                             WHERE ea.expediente_id = d.expediente_id
-                              AND ea.user_id = $${pIdx}
+                              AND ea.user_id = ANY($${pIdx}::int[])
                         )
                         AND NOT EXISTS (
                             SELECT 1 FROM documents d_other
                             WHERE d_other.expediente_id = d.expediente_id
                               AND d_other.user_id IS NOT NULL
-                              AND d_other.user_id <> $${pIdx}
+                              AND d_other.user_id <> ALL($${pIdx}::int[])
                         )
                     )
                 )
@@ -3215,7 +3230,7 @@ const buildInventoryDataset = async (req, maxDeepReads = 300) => {
         } else {
             where.push(`(
                 d.expediente_id IS NOT NULL
-                AND d.user_id = $${pIdx}
+                AND d.user_id = ANY($${pIdx}::int[])
             )`);
         }
     } else if (includeAssigned) {
@@ -4247,12 +4262,17 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
     drawBlackBoxCell(curEntry.page, sx3, y, s3, 14, { text: 'RECIBIDO POR', font: fontBold, fontSize: 7.8, align: 'center' });
     y -= 14;
 
-    // Row 2: NOMBRES Y APELLIDOS (h = 16)
-    drawBlackBoxCell(curEntry.page, sx0, y, s0, 16, { text: 'NOMBRES Y APELLIDOS', font: fontBold, fontSize: 7.4, align: 'center' });
-    drawBlackBoxCell(curEntry.page, sx1, y, s1, 16, { text: signatures.elaborado_nombre || '', font: fontReg, fontSize: 7.4, align: 'center', maxLines: 1 });
-    drawBlackBoxCell(curEntry.page, sx2, y, s2, 16, { text: signatures.entregado_nombre || '', font: fontReg, fontSize: 7.4, align: 'center', maxLines: 1 });
-    drawBlackBoxCell(curEntry.page, sx3, y, s3, 16, { text: signatures.recibido_nombre || '', font: fontReg, fontSize: 7.4, align: 'center', maxLines: 1 });
-    y -= 16;
+    // Row 2: NOMBRES Y APELLIDOS (altura flexible si hay nombres co-autores largos)
+    const hasLongSigName = [signatures.elaborado_nombre, signatures.entregado_nombre, signatures.recibido_nombre]
+        .some((v) => String(v || '').trim().length > 34);
+    const sigRow2H = hasLongSigName ? 24 : 16;
+    const sigNameFs = hasLongSigName ? 6.2 : 7.4;
+    const sigNameMaxLines = hasLongSigName ? 2 : 1;
+    drawBlackBoxCell(curEntry.page, sx0, y, s0, sigRow2H, { text: 'NOMBRES Y APELLIDOS', font: fontBold, fontSize: 7.4, align: 'center' });
+    drawBlackBoxCell(curEntry.page, sx1, y, s1, sigRow2H, { text: signatures.elaborado_nombre || '', font: fontReg, fontSize: sigNameFs, align: 'center', maxLines: sigNameMaxLines });
+    drawBlackBoxCell(curEntry.page, sx2, y, s2, sigRow2H, { text: signatures.entregado_nombre || '', font: fontReg, fontSize: sigNameFs, align: 'center', maxLines: sigNameMaxLines });
+    drawBlackBoxCell(curEntry.page, sx3, y, s3, sigRow2H, { text: signatures.recibido_nombre || '', font: fontReg, fontSize: sigNameFs, align: 'center', maxLines: sigNameMaxLines });
+    y -= sigRow2H;
 
     // Row 3: CARGO (h = 16)
     drawBlackBoxCell(curEntry.page, sx0, y, s0, 16, { text: 'CARGO', font: fontBold, fontSize: 7.4, align: 'center' });

@@ -1324,6 +1324,12 @@ function RotulosArchivo({ mode = 'gdf017' }) {
                                         <td colSpan={3} className="border border-black p-1.5 font-bold">NÚMERO: &nbsp;{previewItem.transfer_nut}</td>
                                         <td colSpan={4} className="border border-black p-1.5 font-bold">AÑO: &nbsp;{previewItem.transfer_year}</td>
                                     </tr>
+                                    {previewItem.responsables && (
+                                        <tr>
+                                            <td colSpan={2} className="border border-black p-1 font-bold text-[8.5px]">RESPONSABLES</td>
+                                            <td colSpan={7} className="border border-black p-1 font-bold text-[9px]">{previewItem.responsables}</td>
+                                        </tr>
+                                    )}
                                     <tr>
                                         <td colSpan={3} className="border border-black p-1 text-center font-bold bg-gray-50">CAJA</td>
                                         <td colSpan={3} className="border border-black p-1 text-center font-bold bg-gray-50">DEPÓSITO</td>

@@ -447,17 +447,32 @@ router.get('/mis-expedientes-hoja-control', async (req, res) => {
             }
         }
 
+        const {
+            isBienestarNoteSubserie,
+            groupDocumentsByUserAndNote,
+            buildVirtualNoteIdentification,
+            getSharedTeamForUser,
+            getEffectiveUserIds
+        } = require('../utils/bienestarNoteGrouping');
+
         let targetUserObj = { id: callerId, full_name: req.user.full_name || 'Mi Usuario', position: '' };
+        let effectiveUserIds = [];
+        let sharedTeam = null;
         if (targetUserId !== 'all') {
+            sharedTeam = getSharedTeamForUser(targetUserId);
+            effectiveUserIds = getEffectiveUserIds(targetUserId);
             const uInfo = await pool.query('SELECT id, full_name, document_no, position FROM users WHERE id = $1 LIMIT 1', [targetUserId]);
             if (uInfo.rows[0]) targetUserObj = uInfo.rows[0];
+            if (sharedTeam) {
+                targetUserObj = { ...targetUserObj, full_name: sharedTeam.displayName, position: sharedTeam.position };
+            }
         } else {
             targetUserObj = { id: 'all', full_name: 'Todos los Usuarios (Consolidado)', position: '' };
         }
 
-        // Series / Subseries asignadas explícitamente al usuario (user_trd_permissions)
+        // Series / Subseries asignadas explícitamente al usuario (o equipo co-autor)
         let assignedTrdPerms = [];
-        if (targetUserId !== 'all') {
+        if (targetUserId !== 'all' && effectiveUserIds.length > 0) {
             const trdP = await pool.query(`
                 SELECT DISTINCT
                     COALESCE(sub.subseries_code, ser.series_code) AS trd_code,
@@ -466,10 +481,10 @@ router.get('/mis-expedientes-hoja-control', async (req, res) => {
                 FROM user_trd_permissions p
                 LEFT JOIN trd_subseries sub ON sub.id = p.subseries_id
                 LEFT JOIN trd_series ser ON ser.id = p.series_id OR ser.id = sub.series_id
-                WHERE p.user_id = $1 AND p.can_view = 1
+                WHERE p.user_id = ANY($1::int[]) AND p.can_view = 1
                   AND COALESCE(sub.subseries_code, ser.series_code) IS NOT NULL
                 ORDER BY 1 ASC
-            `, [targetUserId]);
+            `, [effectiveUserIds]);
             assignedTrdPerms = trdP.rows;
         }
 
@@ -480,11 +495,11 @@ router.get('/mis-expedientes-hoja-control', async (req, res) => {
         const params = [];
         const conds = ['d.expediente_id IS NOT NULL'];
 
-        if (targetUserId !== 'all') {
-            params.push(targetUserId);
+        if (targetUserId !== 'all' && effectiveUserIds.length > 0) {
+            params.push(effectiveUserIds);
             const uIdx = params.length;
-            // Lo cargado estrictamente por dicha usuaria
-            conds.push(`d.user_id = $${uIdx}`);
+            // Lo cargado por el usuario (o cualquiera de los miembros de su equipo co-autor)
+            conds.push(`d.user_id = ANY($${uIdx}::int[])`);
         }
         if (subFilter && subFilter !== 'all') {
             params.push(`%${subFilter}%`);
@@ -540,12 +555,6 @@ router.get('/mis-expedientes-hoja-control', async (req, res) => {
             LIMIT 1000
         `, params);
 
-        const {
-            isBienestarNoteSubserie,
-            groupDocumentsByUserAndNote,
-            buildVirtualNoteIdentification
-        } = require('../utils/bienestarNoteGrouping');
-
         // Expandir expedientes compartidos con Nota Adicional (ej. Bienestar al Aprendiz 68.9224.4-53.07)
         // en Hojas de Control separadas por Usuaria + Nota Adicional
         const splitExpIds = [];
@@ -565,9 +574,9 @@ router.get('/mis-expedientes-hoja-control', async (req, res) => {
             const splitSet = new Set(splitExpIds);
             const docQueryParams = [splitExpIds];
             let userDocSql = '';
-            if (targetUserId !== 'all') {
-                docQueryParams.push(targetUserId);
-                userDocSql = `AND d.user_id = $2`;
+            if (targetUserId !== 'all' && effectiveUserIds.length > 0) {
+                docQueryParams.push(effectiveUserIds);
+                userDocSql = `AND d.user_id = ANY($2::int[])`;
             }
             const splitDocsRes = await pool.query(`
                 SELECT d.id, d.expediente_id, d.user_id, u.full_name AS author_name,

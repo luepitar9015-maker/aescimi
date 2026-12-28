@@ -6,7 +6,8 @@ const { renderRotulosPdf, renderRotulosXlsx } = require('../utils/rotulosService
 const {
     isBienestarNoteSubserie,
     groupDocumentsByUserAndNote,
-    buildVirtualNoteIdentification
+    buildVirtualNoteIdentification,
+    getEffectiveUserIds
 } = require('../utils/bienestarNoteGrouping');
 
 const INTERNAL_META_KEYS = new Set([
@@ -220,26 +221,28 @@ router.get('/dataset', async (req, res) => {
         const boxFilter = String(req.query.box_id || '').trim();
         const term = String(req.query.term || '').trim();
 
+        const effectiveUserIds = targetUserId !== 'all' ? getEffectiveUserIds(targetUserId) : [];
+
         if (Number.isFinite(expIdFilter)) {
             params.push(expIdFilter);
             conds.push(`e.id = $${params.length}`);
-        } else if (targetUserId !== 'all') {
-            params.push(targetUserId);
+        } else if (targetUserId !== 'all' && effectiveUserIds.length > 0) {
+            params.push(effectiveUserIds);
             const uIdx = params.length;
-            // En Bienestar (53.07) o expedientes compartidos multi-usuario, exigir documentos cargados por esa usuaria
+            // En Bienestar (53.07) o expedientes compartidos multi-usuario, exigir documentos cargados por esa usuaria (o su equipo co-autor)
             conds.push(`(
-                EXISTS (SELECT 1 FROM documents du WHERE du.expediente_id = e.id AND du.user_id = $${uIdx})
+                EXISTS (SELECT 1 FROM documents du WHERE du.expediente_id = e.id AND du.user_id = ANY($${uIdx}::int[]))
                 OR (
                     COALESCE(e.subserie, '') NOT ILIKE '%53.07%'
                     AND EXISTS (
                         SELECT 1 FROM expediente_assignments ea
-                        WHERE ea.expediente_id = e.id AND ea.user_id = $${uIdx}
+                        WHERE ea.expediente_id = e.id AND ea.user_id = ANY($${uIdx}::int[])
                           AND EXISTS (SELECT 1 FROM documents dany WHERE dany.expediente_id = e.id)
                           AND NOT EXISTS (
                               SELECT 1 FROM documents dother
                               WHERE dother.expediente_id = e.id
                                 AND dother.user_id IS NOT NULL
-                                AND dother.user_id <> $${uIdx}
+                                AND dother.user_id <> ALL($${uIdx}::int[])
                           )
                     )
                 )
@@ -308,12 +311,12 @@ router.get('/dataset', async (req, res) => {
         if (expIds.length > 0) {
             const docParams = [expIds];
             let userDocClause = '';
-            if (targetUserId !== 'all') {
-                docParams.push(targetUserId);
+            if (targetUserId !== 'all' && effectiveUserIds.length > 0) {
+                docParams.push(effectiveUserIds);
                 userDocClause = `AND (
-                    d.user_id = $2
+                    d.user_id = ANY($2::int[])
                     OR (
-                        NOT EXISTS (SELECT 1 FROM documents d2 WHERE d2.expediente_id = d.expediente_id AND d2.user_id = $2)
+                        NOT EXISTS (SELECT 1 FROM documents d2 WHERE d2.expediente_id = d.expediente_id AND d2.user_id = ANY($2::int[]))
                         AND NOT EXISTS (SELECT 1 FROM expedientes exb WHERE exb.id = d.expediente_id AND COALESCE(exb.subserie, '') ILIKE '%53.07%')
                     )
                 )`;
@@ -421,12 +424,16 @@ router.get('/dataset', async (req, res) => {
                             transfer_year: bm.transfer_year || labelObj.transfer_year || '',
                             deposito: bm.deposito || '',
                             estante: bm.estante || '',
-                            expedientes_count: new Set()
+                            expedientes_count: new Set(),
+                            responsables_set: new Set()
                         });
                     }
                     const b = boxesAgg.get(cleanBox);
                     b.total_folders += 1;
                     b.expedientes_count.add(keyPrefix);
+                    if (labelObj.author_name && String(labelObj.author_name).includes('/')) {
+                        b.responsables_set.add(String(labelObj.author_name).trim());
+                    }
                     if (labelObj.series_name) b.series_set.add(labelObj.series_name);
                     if (labelObj.series_code) b.series_codes.add(labelObj.series_code);
                     if (labelObj.subseries_name) b.subseries_set.add(labelObj.subseries_name);
@@ -536,7 +543,8 @@ router.get('/dataset', async (req, res) => {
                 transfer_year: b.transfer_year,
                 deposito: b.deposito,
                 estante: b.estante,
-                expedientes_en_caja: b.expedientes_count.size
+                expedientes_en_caja: b.expedientes_count.size,
+                responsables: Array.from(b.responsables_set).join(' / ')
             };
         });
 

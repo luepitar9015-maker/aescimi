@@ -6,6 +6,29 @@
  * e identifican cada carpeta/programa mediante la "Nota Adicional" (documents.metadata_values.description).
  */
 
+const SHARED_BIENESTAR_TEAMS = [
+    {
+        teamKey: 'TEAM_75_79',
+        primaryUserId: 75,
+        memberIds: [75, 79],
+        displayName: 'ERLINDA PICON VALENCIA / STELLA DEL PILAR CASTELLANOS PUENTES',
+        position: 'CONTRATISTAS - BIENESTAR',
+    },
+];
+
+function getSharedTeamForUser(userId) {
+    const uid = Number(userId);
+    if (!Number.isFinite(uid) || uid <= 0) return null;
+    return SHARED_BIENESTAR_TEAMS.find((t) => t.memberIds.includes(uid)) || null;
+}
+
+function getEffectiveUserIds(userId) {
+    const uid = Number(userId);
+    if (!Number.isFinite(uid) || uid <= 0) return [];
+    const team = getSharedTeamForUser(uid);
+    return team ? [...team.memberIds] : [uid];
+}
+
 function extractDocNotaAdicional(rawMeta) {
     if (!rawMeta) return '';
     let obj = rawMeta;
@@ -110,18 +133,22 @@ function groupDocumentsByUserAndNote(docs = [], expedienteId = 0, splitMode = 'p
     const mode = splitMode === 'exacta' ? 'exacta' : 'programa';
     const modeCode = mode === 'exacta' ? 'EXA' : 'PRO';
 
-    // Paso 1: Agrupar primero por usuario que cargó el documento
+    // Paso 1: Agrupar primero por usuario (o equipo co-autor compartido) que cargó el documento
     const byUser = new Map();
     for (const d of docs) {
         const uid = Number(d.user_id) || 0;
-        if (!byUser.has(uid)) {
-            byUser.set(uid, {
-                userId: uid,
-                authorName: String(d.author_name || d.full_name || (uid ? `USUARIO ${uid}` : 'SIN USUARIO')).trim(),
+        const team = getSharedTeamForUser(uid);
+        const bucketKey = team ? team.teamKey : `U_${uid}`;
+        if (!byUser.has(bucketKey)) {
+            byUser.set(bucketKey, {
+                userId: team ? team.primaryUserId : uid,
+                authorName: team
+                    ? team.displayName
+                    : String(d.author_name || d.full_name || (uid ? `USUARIO ${uid}` : 'SIN USUARIO')).trim(),
                 docs: []
             });
         }
-        byUser.get(uid).docs.push(d);
+        byUser.get(bucketKey).docs.push(d);
     }
 
     const resultGroups = [];
@@ -190,6 +217,9 @@ function groupDocumentsByUserAndNote(docs = [], expedienteId = 0, splitMode = 'p
                         if (hasClasesMusica && stripAccentsUpper(stripped) === 'CLASES') {
                             stripped = 'CLASES DE MÚSICA';
                         }
+                        if (/^TALLERES?\s+DERECHOS\s+SEXUALES\s+Y\s+REPRODUCTIVOS$/.test(stripAccentsUpper(stripped))) {
+                            stripped = 'TALLER DERECHOS SEXUALES Y REPRODUCTIVOS';
+                        }
                         noteKey = makeSlugKey(stripped);
                         noteLabel = stripped.toUpperCase();
                     }
@@ -248,6 +278,9 @@ function buildVirtualNoteIdentification(baseExpTitle, noteLabel, authorName, inc
 }
 
 module.exports = {
+    SHARED_BIENESTAR_TEAMS,
+    getSharedTeamForUser,
+    getEffectiveUserIds,
     extractDocNotaAdicional,
     isBienestarNoteSubserie,
     groupDocumentsByUserAndNote,
