@@ -4229,7 +4229,7 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
 
     const ROW_FONT_SIZE = 7.0;
     const ROW_LINE_H = 8.4;
-    const SIG_TOTAL_H = 94;
+    const SIG_TOTAL_H = 102;
     const allowDynamicOficina = header.allow_dynamic_oficina !== false;
 
     const computeRowMetrics = (r) => {
@@ -4348,11 +4348,13 @@ const renderOfficialGdF004Pdf = async ({ header = {}, signatures = {}, filas = [
     y -= 14;
 
     // Row 2: NOMBRES Y APELLIDOS (altura flexible si hay nombres co-autores largos)
-    const hasLongSigName = [signatures.elaborado_nombre, signatures.entregado_nombre, signatures.recibido_nombre]
-        .some((v) => String(v || '').trim().length > 34);
-    const sigRow2H = hasLongSigName ? 24 : 16;
-    const sigNameFs = hasLongSigName ? 6.2 : 7.4;
-    const sigNameMaxLines = hasLongSigName ? 2 : 1;
+    const maxSigNameLen = Math.max(
+        ...[signatures.elaborado_nombre, signatures.entregado_nombre, signatures.recibido_nombre]
+            .map((v) => String(v || '').trim().length)
+    );
+    const sigRow2H = maxSigNameLen > 65 ? 30 : (maxSigNameLen > 34 ? 24 : 16);
+    const sigNameFs = maxSigNameLen > 65 ? 5.4 : (maxSigNameLen > 34 ? 6.2 : 7.4);
+    const sigNameMaxLines = maxSigNameLen > 65 ? 3 : (maxSigNameLen > 34 ? 2 : 1);
     drawBlackBoxCell(curEntry.page, sx0, y, s0, sigRow2H, { text: 'NOMBRES Y APELLIDOS', font: fontBold, fontSize: 7.4, align: 'center' });
     drawBlackBoxCell(curEntry.page, sx1, y, s1, sigRow2H, { text: signatures.elaborado_nombre || '', font: fontReg, fontSize: sigNameFs, align: 'center', maxLines: sigNameMaxLines });
     drawBlackBoxCell(curEntry.page, sx2, y, s2, sigRow2H, { text: signatures.entregado_nombre || '', font: fontReg, fontSize: sigNameFs, align: 'center', maxLines: sigNameMaxLines });

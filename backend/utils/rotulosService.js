@@ -402,8 +402,11 @@ function drawSingleGdF017Box(page, boxX, boxTopY, boxW, boxH, item, fonts, senaI
     }
 
     // 4. IDENTIFICACIÓN DEL EXPEDIENTE
+    const idenStr = String(item.identificacion_expediente || '');
+    const idenFs = idenStr.length > 90 ? fs(5.5) : fs(6.3);
+    const idenMaxLines = idenStr.length > 90 ? 4 : 3;
     drawCell(page, boxX, y, wLbl, hIden, { text: 'IDENTIFICACIÓN DEL EXPEDIENTE', font: fontBold, fontSize: fs(6.0), maxLines: 2 });
-    drawCell(page, boxX + wLbl, y, boxW - wLbl, hIden, { text: item.identificacion_expediente || '', font: fontBold, fontSize: fs(6.3), maxLines: 3 });
+    drawCell(page, boxX + wLbl, y, boxW - wLbl, hIden, { text: idenStr, font: fontBold, fontSize: idenFs, maxLines: idenMaxLines });
     y -= hIden;
 
     // 5. FECHAS EXTREMAS
@@ -474,12 +477,14 @@ function drawSingleGdF018Box(page, boxX, boxTopY, boxW, boxH, item, fonts, senaI
     const fs = (pt) => pt * scale;
     const BLACK = rgb(0, 0, 0);
 
-    const hasResponsables = Boolean(item.responsables && String(item.responsables).trim());
+    const respText = String(item.responsables || '').trim();
+    const hasResponsables = Boolean(respText);
+    const isLongResp = respText.length > 65;
     const unit = boxH / 100;
-    const hLogo = unit * (hasResponsables ? 14.5 : 17);
+    const hLogo = unit * (isLongResp ? 13.5 : (hasResponsables ? 14.5 : 17));
     const hTit1 = unit * 5.5;
     const hTit2 = unit * 5.5;
-    const hGap  = unit * (hasResponsables ? 1.6 : 2.4);
+    const hGap  = unit * (isLongResp ? 1.45 : (hasResponsables ? 1.6 : 2.4));
     const hSede = unit * 6.2;
     const hUnid = unit * 9.0;
     const hRow  = unit * 6.0; // Oficina, Serie, Subserie (18%)
@@ -487,7 +492,7 @@ function drawSingleGdF018Box(page, boxX, boxTopY, boxW, boxH, item, fonts, senaI
     const hFec2 = unit * 5.8;
     const hCarp = unit * 5.6;
     const hTran = unit * 5.6;
-    const hResp = hasResponsables ? unit * 5.7 : 0;
+    const hResp = isLongResp ? unit * 7.2 : (hasResponsables ? unit * 5.7 : 0);
     const hBot  = boxH - (hLogo + hTit1 + hTit2 + hGap * 4 + hSede + hUnid + hRow * 3 + hFec1 + hFec2 + hCarp + hTran + hResp);
 
     let y = boxTopY;
@@ -580,7 +585,12 @@ function drawSingleGdF018Box(page, boxX, boxTopY, boxW, boxH, item, fonts, senaI
 
     if (hasResponsables) {
         drawCell(page, boxX, y, wLbl, hResp, { text: 'RESPONSABLES', font: fontBold, fontSize: fs(5.7), align: 'center' });
-        drawCell(page, boxX + wLbl, y, boxW - wLbl, hResp, { text: String(item.responsables).trim(), font: fontBold, fontSize: fs(5.8), maxLines: 2 });
+        drawCell(page, boxX + wLbl, y, boxW - wLbl, hResp, {
+            text: respText,
+            font: fontBold,
+            fontSize: isLongResp ? fs(5.0) : fs(5.8),
+            maxLines: isLongResp ? 3 : 2
+        });
         y -= hResp;
     }
 

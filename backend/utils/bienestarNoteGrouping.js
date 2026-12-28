@@ -21,6 +21,13 @@ const SHARED_BIENESTAR_TEAMS = [
         displayName: 'ANGIE VANESSA REY BARVA / ANDREA FORERO URIBE',
         position: 'CONTRATISTAS - BIENESTAR',
     },
+    {
+        teamKey: 'TEAM_38_76_100',
+        primaryUserId: 76,
+        memberIds: [38, 76, 100],
+        displayName: 'LAURA MARITZA ABAUNZA DURAN / ERIKA YOLIMA CHAPARRO ROJAS / KAREN DAYANNA TAMARA GUTIERREZ',
+        position: 'CONTRATISTAS - BIENESTAR',
+    },
 ];
 
 function getSharedTeamForUser(userId) {
