@@ -7,13 +7,13 @@ const path = require('path');
 const zlib = require('zlib');
 
 const SEALED_MODE = "transport";
-const RELEASE_ID = "REL-20261229145644-C53567";
+const RELEASE_ID = "REL-20261229150502-3F168F";
 const ENTRY_KEY = "entry_main";
-const EXPECTED_APP_SHA256 = "21917bdc2fc5187429459afc2f01d97f29161edaef29be2dbdbeaf859c4a9523";
-const EXPECTED_INDEX_SHA256 = "e895d25baa5613f9db66196079dd450954d321f5e07fe0d410433981509b734e";
+const EXPECTED_APP_SHA256 = "b98af1a89b062d0df62fc4d946627b0e2caad6c43148b1c2fa96c50935415b82";
+const EXPECTED_INDEX_SHA256 = "b5315c8ff36dd8d28765110d9323decee8ce978d898e03e1bba671a96c6f8b50";
 const EXPECTED_ECOSYSTEM_SHA256 = "d27d573c7fa0fd49b3b563aa66c55349f131398240a409ce0e5ae405cc2393f0";
 const EXPECTED_HW_ID = "";
-const TRANSPORT_KEY = "d9f7e51575f4c1298af814baa1f8d8fda6de252ec64da90a20adc42911057903";
+const TRANSPORT_KEY = "6a770883a4bff5c5573512bb241c18ddaa6ab3703852541aa2b6e257ecdbc9d2";
 const MAGIC_STR = 'SNV1';
 const CHECK_INTEGRITY_FILES = true;
 const DEFAULT_KEY_FILE = process.platform === 'linux' ? '/etc/sena-vault.key' : path.join(__dirname, '..', '.vault_local.key');

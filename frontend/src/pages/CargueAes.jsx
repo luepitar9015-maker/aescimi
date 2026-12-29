@@ -2116,31 +2116,6 @@ function CargueAes() {
         e.target.value = null;
     };
 
-    if (!isAdmin && hasModuleAccess === null) {
-        return (
-            <div style={{ padding: '60px', textAlign: 'center', color: '#475569', fontWeight: '600' }}>
-                Verificando permisos de Cargue AES...
-            </div>
-        );
-    }
-
-    if (!isAuthorized) {
-        return (
-            <div style={{ padding: '40px', maxWidth: '600px', margin: '80px auto', textAlign: 'center', background: '#fff', borderRadius: '16px', boxShadow: '0 10px 25px rgba(0,0,0,0.05)', border: '1px solid #ffebee' }}>
-                <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '80px', height: '80px', borderRadius: '50%', backgroundColor: '#ffebee', color: '#c62828', marginBottom: '24px' }}>
-                    <AlertCircle size={40} />
-                </div>
-                <h1 style={{ fontSize: '24px', fontWeight: 'bold', color: '#b71c1c', margin: '0 0 12px 0' }}>Acceso Restringido</h1>
-                <p style={{ fontSize: '15px', color: '#555', lineHeight: '1.6', margin: '0 0 24px 0' }}>
-                    Esta sección y la ejecución del <strong>Cargue AES (OnBase)</strong> requieren permiso habilitado por el Administrador del sistema.
-                </p>
-                <div style={{ fontSize: '13px', color: '#888', borderTop: '1px solid #eee', paddingTop: '16px' }}>
-                    Si considera que esto es un error, por favor comuníquese con el Administrador de TI.
-                </div>
-            </div>
-        );
-    }
-
     const toggleExpediente = (expId) => {
         setExpandedExpedientes(prev =>
             prev.includes(expId) ? prev.filter(id => id !== expId) : [...prev, expId]
@@ -2252,6 +2227,31 @@ function CargueAes() {
         () => groupedExpedientes.slice(0, cargueExpLimit),
         [groupedExpedientes, cargueExpLimit]
     );
+
+    if (!isAdmin && hasModuleAccess === null) {
+        return (
+            <div style={{ padding: '60px', textAlign: 'center', color: '#475569', fontWeight: '600' }}>
+                Verificando permisos de Cargue AES...
+            </div>
+        );
+    }
+
+    if (!isAuthorized) {
+        return (
+            <div style={{ padding: '40px', maxWidth: '600px', margin: '80px auto', textAlign: 'center', background: '#fff', borderRadius: '16px', boxShadow: '0 10px 25px rgba(0,0,0,0.05)', border: '1px solid #ffebee' }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '80px', height: '80px', borderRadius: '50%', backgroundColor: '#ffebee', color: '#c62828', marginBottom: '24px' }}>
+                    <AlertCircle size={40} />
+                </div>
+                <h1 style={{ fontSize: '24px', fontWeight: 'bold', color: '#b71c1c', margin: '0 0 12px 0' }}>Acceso Restringido</h1>
+                <p style={{ fontSize: '15px', color: '#555', lineHeight: '1.6', margin: '0 0 24px 0' }}>
+                    Esta sección y la ejecución del <strong>Cargue AES (OnBase)</strong> requieren permiso habilitado por el Administrador del sistema.
+                </p>
+                <div style={{ fontSize: '13px', color: '#888', borderTop: '1px solid #eee', paddingTop: '16px' }}>
+                    Si considera que esto es un error, por favor comuníquese con el Administrador de TI.
+                </div>
+            </div>
+        );
+    }
 
     const anyBotRunning = Object.values(botsStatus || {}).some(b => b?.running);
 
