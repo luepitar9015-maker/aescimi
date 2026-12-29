@@ -3793,6 +3793,7 @@ function createBotSession(botKey, label, shortName, defaultUser) {
         stepStuckSeconds: 0,
         unlockCount: 0,
         documentIds: [],
+        recentlyLoadedDocs: [],
         totalDocs: 0,
         processedDocs: 0,
         currentDocId: null,
@@ -3983,8 +3984,8 @@ function getActiveOrRequestedBot(botParam) {
         const key = resolveBotKey(botParam);
         if (botSessions[key]) return botSessions[key];
     }
-    for (const k of ['VERIFICADOR', '9224.4', '9224.2', '9224']) {
-        if (botSessions[k].running) return botSessions[k];
+    for (const k of ['9224.4', '9224', '9224.2', '681040', 'VERIFICADOR']) {
+        if (botSessions[k]?.running) return botSessions[k];
     }
     let latest = botSessions['9224.4'];
     let latestTime = 0;
@@ -4042,6 +4043,7 @@ function buildBotsStatusMap() {
             unlockCount: s.unlockCount || 0,
             startTime: s.startTime,
             hasFrame: !!(s.liveBuffer || s.liveFrame || s.screenshot),
+            recentlyLoadedDocs: Array.isArray(s.recentlyLoadedDocs) ? s.recentlyLoadedDocs.slice(-150) : [],
             liveVerification: null,
             recentVerifications: []
         };
@@ -6077,8 +6079,46 @@ exports.getAutomationFrame = async (req, res) => {
     }
 };
 
+const PERSISTED_BOT_JOBS_KEY = 'aes_active_bot_jobs_v1';
+let persistQueueChain = Promise.resolve();
+
+function updatePersistedBotJob(botKey, jobMetaOrNull) {
+    if (!botKey || botKey === 'VERIFICADOR') return Promise.resolve();
+    persistQueueChain = persistQueueChain.then(async () => {
+        try {
+            const curRes = await pool.query(`SELECT value FROM system_settings WHERE key = $1 LIMIT 1`, [PERSISTED_BOT_JOBS_KEY]);
+            let map = {};
+            if (curRes.rows?.[0]?.value) {
+                try { map = JSON.parse(curRes.rows[0].value) || {}; } catch { map = {}; }
+            }
+            if (jobMetaOrNull && Array.isArray(jobMetaOrNull.documentIds) && jobMetaOrNull.documentIds.length > 0) {
+                map[botKey] = {
+                    active: true,
+                    botKey,
+                    url: jobMetaOrNull.url || '',
+                    action: jobMetaOrNull.action || 'full_flow',
+                    documentIds: jobMetaOrNull.documentIds,
+                    operatorName: jobMetaOrNull.operatorName || 'Auto-Resume AES',
+                    savedAt: new Date().toISOString()
+                };
+            } else {
+                delete map[botKey];
+            }
+            await pool.query(
+                `INSERT INTO system_settings (key, value) VALUES ($1, $2)
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+                [PERSISTED_BOT_JOBS_KEY, JSON.stringify(map)]
+            );
+        } catch (err) {
+            console.warn('[AES-PERSIST] No se pudo actualizar cola persistente:', err.message);
+        }
+    });
+    return persistQueueChain;
+}
+
 async function stopSingleBotSession(session, reasonMsg = 'Detenido por el usuario') {
     if (!session) return;
+    await updatePersistedBotJob(session.botKey, null).catch(() => {});
     const stopProfileDir = path.join(
         resolvePuppeteerBaseTmpDir(),
         `puppeteer_aes_bot_${String(session.botKey || '').replace(/[^a-zA-Z0-9]/g, '_')}`
@@ -6169,6 +6209,7 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
     let page = null;
     let formPage = null;
     let formFrame = null;
+    let finishedNormally = false;
 
     const profileDir = path.join(resolvePuppeteerBaseTmpDir(), `puppeteer_aes_bot_${session.botKey.replace(/[^a-zA-Z0-9]/g, '_')}`);
     try {
@@ -6197,73 +6238,107 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
             } catch {}
         };
 
-        const allFrames = () => (session.page || page).frames();
+        const allFrames = () => {
+            const activePg = session.page || page;
+            return activePg ? activePg.frames() : [];
+        };
 
         // Función maestra para iniciar o reiniciar (cerrar y abrir nuevamente) el explorador de este Bot y autenticar en OnBase
         const launchOrRestartBotBrowser = async (reason = null) => {
             session.isRestartingBrowser = true;
+            session.lastStepChangeAt = Date.now();
+            const retryDelaysMs = [2000, 5000, 10000, 15000, 20000];
             try {
-                for (let attempt = 1; attempt <= 3; attempt++) {
+                for (let attempt = 1; attempt <= retryDelaysMs.length; attempt++) {
+                    if (!session.running) return false;
+                    session.lastStepChangeAt = Date.now();
                     if (reason || attempt > 1) {
-                        session.logs.push(`${botTag} 🔄 [REINICIO EXPLORADOR] Cerrando explorador actual y abriendo uno nuevo (intento ${attempt}/3)${reason ? ` — Motivo: ${reason}` : ''}...`);
+                        session.logs.push(`${botTag} 🔄 [REINICIO EXPLORADOR] Cerrando explorador actual y abriendo uno nuevo (intento ${attempt}/${retryDelaysMs.length})${reason ? ` — Motivo: ${reason}` : ''}...`);
                     }
-                    if (browser) {
-                        await safeForceCloseBrowser(browser, profileDir);
-                        browser = null;
-                    }
-                    // Limpiar completamente el directorio de perfil para eliminar cookies de Close.aspx / sesiones bloqueadas
                     try {
-                        fs.rmSync(profileDir, { recursive: true, force: true });
-                        fs.mkdirSync(profileDir, { recursive: true });
-                    } catch {}
+                        if (browser) {
+                            await safeForceCloseBrowser(browser, profileDir);
+                            browser = null;
+                        } else if (session.browser) {
+                            await safeForceCloseBrowser(session.browser, profileDir);
+                            session.browser = null;
+                        }
+                        // Limpiar completamente el directorio de perfil para eliminar cookies de Close.aspx / sesiones bloqueadas
+                        try {
+                            fs.rmSync(profileDir, { recursive: true, force: true });
+                            fs.mkdirSync(profileDir, { recursive: true });
+                        } catch {}
 
-                    browser = await puppeteer.launch(buildPuppeteerLaunchOptions(profileDir));
+                        browser = await puppeteer.launch(buildPuppeteerLaunchOptions(profileDir));
+                        session.browser = browser;
+                        activeBrowser = browser;
 
-                    session.browser = browser;
-                    activeBrowser = browser;
-
-                    browser.on('targetcreated', async target => {
-                        if (target.type() === 'page') {
-                            const newPage = await target.page().catch(() => null);
-                            if (newPage) {
-                                newPage.on('dialog', async dialog => {
-                                    const msg = dialog.message();
-                                    session.logs.push(`${botTag} [DIALOG] 💬 Diálogo nativo en pestaña: "${msg}". Aceptando...`);
-                                    await dialog.accept().catch(() => {});
-                                });
+                        browser.on('targetcreated', async target => {
+                            if (target.type() === 'page') {
+                                const newPage = await target.page().catch(() => null);
+                                if (newPage) {
+                                    newPage.on('dialog', async dialog => {
+                                        const msg = dialog.message();
+                                        session.logs.push(`${botTag} [DIALOG] 💬 Diálogo nativo en pestaña: "${msg}". Aceptando...`);
+                                        await dialog.accept().catch(() => {});
+                                    });
+                                }
                             }
+                        });
+
+                        page = await browser.newPage();
+                        session.page = page;
+                        activePage = page;
+                        formPage = page;
+                        formFrame = page.mainFrame();
+                        await page.setViewport({ width: 1366, height: 900 });
+
+                        page.on('dialog', async dialog => {
+                            const msg = dialog.message();
+                            session.logs.push(`${botTag} [DIALOG] 💬 Diálogo nativo: "${msg}". Aceptando...`);
+                            await dialog.accept().catch(() => {});
+                        });
+
+                        await attachScreencastToPage(page);
+
+                        setBotStep(session, `PASO 1: Login (${currentBatch.username})${attempt > 1 ? ` [Reintento ${attempt}/${retryDelaysMs.length}]` : ''}`);
+                        const ok = await paso1_login(page, url, currentBatch.username, currentBatch.password, session.logs);
+                        if (ok) {
+                            if (reason || attempt > 1) {
+                                session.logs.push(`${botTag} ✅ Explorador reiniciado y reconectado exitosamente a OnBase.`);
+                            }
+                            return true;
                         }
-                    });
-
-                    page = await browser.newPage();
-                    session.page = page;
-                    activePage = page;
-                    formPage = page;
-                    formFrame = page.mainFrame();
-                    await page.setViewport({ width: 1366, height: 900 });
-
-                    page.on('dialog', async dialog => {
-                        const msg = dialog.message();
-                        session.logs.push(`${botTag} [DIALOG] 💬 Diálogo nativo: "${msg}". Aceptando...`);
-                        await dialog.accept().catch(() => {});
-                    });
-
-                    await attachScreencastToPage(page);
-
-                    setBotStep(session, `PASO 1: Login (${currentBatch.username})${attempt > 1 ? ` [Reintento ${attempt}/3]` : ''}`);
-                    const ok = await paso1_login(page, url, currentBatch.username, currentBatch.password, session.logs);
-                    if (ok) {
-                        if (reason || attempt > 1) {
-                            session.logs.push(`${botTag} ✅ Explorador reiniciado y reconectado exitosamente a OnBase.`);
-                        }
-                        return true;
+                    } catch (launchErr) {
+                        session.logs.push(`${botTag} [WARN] Fallo transitorio al iniciar/conectar explorador (intento ${attempt}/${retryDelaysMs.length}): ${launchErr.message}`);
                     }
-                    await wait(1500);
+                    await wait(retryDelaysMs[attempt - 1] || 5000);
                 }
                 return false;
             } finally {
                 session.isRestartingBrowser = false;
+                session.lastStepChangeAt = Date.now();
             }
+        };
+
+        // Reconexión auto-curativa para lotes masivos nocturnos: si OnBase cae unos minutos, espera y reconecta sin abortar el lote
+        const ensureBotBrowserConnected = async (reason = 'Reconexión preventiva OnBase') => {
+            for (let cycle = 1; cycle <= 30; cycle++) {
+                if (!session.running) return false;
+                const ok = await launchOrRestartBotBrowser(`${reason}${cycle > 1 ? ` [Ciclo recuperación #${cycle}]` : ''}`).catch(err => {
+                    session.logs.push(`${botTag} [WARN] Error en reconexión OnBase: ${err.message}`);
+                    return false;
+                });
+                if (ok) return true;
+                if (!session.running) return false;
+                setBotStep(session, `⏳ Esperando reconexión OnBase (${currentBatch.username} · ciclo ${cycle}/30)...`);
+                session.logs.push(`${botTag} ⏳ [AUTO-RECUPERACIÓN ONBASE] OnBase no respondió tras los intentos iniciales (${reason}). Esperando 25s para reintentar sin perder el lote...`);
+                for (let s = 0; s < 25 && session.running; s++) {
+                    session.lastStepChangeAt = Date.now();
+                    await wait(1000);
+                }
+            }
+            return false;
         };
 
         session.restartBrowserFn = launchOrRestartBotBrowser;
@@ -6521,13 +6596,19 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
 
             for (let attempt = 1; attempt <= maxDocAttempts; attempt++) {
                 try {
+                    if (session.browser && session.browser !== browser) browser = session.browser;
+                    if (session.page && session.page !== page) {
+                        page = session.page;
+                        formPage = session.page;
+                        formFrame = session.page.mainFrame();
+                    }
                     const stuckState = await isPageStuckOrCloseWindow(session.page || page, browser);
                     if (stuckState.stuck) {
                         session.logs.push(`${botTag} [${docLabel}] 🔄 Explorador trabado detectado (${stuckState.reason}). Cerrando y abriendo explorador nuevamente...`);
-                        await launchOrRestartBotBrowser(stuckState.reason);
+                        await ensureBotBrowserConnected(stuckState.reason);
                     } else if (attempt > 1) {
                         session.logs.push(`${botTag} [${docLabel}] 🔄 Reintentando documento (intento ${attempt}/${maxDocAttempts}) — Reiniciando explorador para limpiar sesión...`);
-                        await launchOrRestartBotBrowser(`Reintento ${attempt}/${maxDocAttempts} en ${docInfo?.expediente_code || 'expediente'}`);
+                        await ensureBotBrowserConnected(`Reintento ${attempt}/${maxDocAttempts} en ${docInfo?.expediente_code || 'expediente'}`);
                     }
 
                     // PASO 2: FORMULARIO SGDEA
@@ -6542,7 +6623,7 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
                         if (!result || !result.success) {
                             const midStuck = await isPageStuckOrCloseWindow(session.page || page, browser);
                             if (midStuck.stuck) {
-                                await launchOrRestartBotBrowser(midStuck.reason);
+                                await ensureBotBrowserConnected(midStuck.reason);
                             }
                             await paso2_abrirFormulario(page, browser, session.logs, true);
                             await wait(1500);
@@ -6603,6 +6684,11 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
                              WHERE id = $2`,
                             [confirmedAtIso, docInfo.id]
                         ).catch(() => {});
+                        if (!Array.isArray(session.recentlyLoadedDocs)) session.recentlyLoadedDocs = [];
+                        session.recentlyLoadedDocs.push({ id: docInfo.id, load_date: confirmedAtIso });
+                        if (session.recentlyLoadedDocs.length > 200) {
+                            session.recentlyLoadedDocs.splice(0, session.recentlyLoadedDocs.length - 150);
+                        }
                         try {
                             const confRec = await recordAesDocConfirmation({
                                 documentId: docInfo.id,
@@ -6704,7 +6790,7 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
                     if (docsSinceBrowserRecycle >= BROWSER_RECYCLE_EVERY_DOCS && session.running) {
                         docsSinceBrowserRecycle = 0;
                         session.logs.push(`${botTag} ♻️ [MANTENIMIENTO RAM] Reciclando explorador preventivamente tras ${BROWSER_RECYCLE_EVERY_DOCS} documentos para mantener memoria óptima...`);
-                        await launchOrRestartBotBrowser(`Mantenimiento preventivo de RAM (${BROWSER_RECYCLE_EVERY_DOCS} docs)`);
+                        await ensureBotBrowserConnected(`Mantenimiento preventivo de RAM (${BROWSER_RECYCLE_EVERY_DOCS} docs)`);
                     }
 
                     // En la pasada principal de la oleada se intenta 1 vez; si sale casilla en rojo o error, se encola para reintentar al finalizar la oleada
@@ -6734,7 +6820,7 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
                     session.logs.push(`🔄 ════════════════════════════════════════════════════════════════`);
 
                     // Reiniciar limpio el formulario / navegador antes de la tanda de reintento de fin de oleada
-                    await launchOrRestartBotBrowser(`Reintento de fin de Oleada #${waveNumber} (${failedInWave.length} doc(s))`);
+                    await ensureBotBrowserConnected(`Reintento de fin de Oleada #${waveNumber} (${failedInWave.length} doc(s))`);
                     docsSinceBrowserRecycle = 0;
 
                     for (let rIdx = 0; rIdx < failedInWave.length; rIdx++) {
@@ -6782,10 +6868,12 @@ async function runIndependentBotWorker(session, currentBatch, options = {}) {
         }
 
         // ── PASO 7: CERRAR SESIÓN FINAL DE ESTE BOT ──
+        finishedNormally = true;
+        await updatePersistedBotJob(session.botKey, null).catch(() => {});
         setBotStep(session, 'PASO 7: Cerrar Sesión final');
-        await paso7_logout(page, allFrames, session.logs);
+        await paso7_logout(page, allFrames, session.logs).catch(() => {});
 
-        const screenshotBuffer = await page.screenshot({ fullPage: false }).catch(() => null);
+        const screenshotBuffer = page ? await page.screenshot({ fullPage: false }).catch(() => null) : null;
         session.screenshot = screenshotBuffer ? `data:image/png;base64,${screenshotBuffer.toString('base64')}` : null;
         session.logs.push(`${botTag} 🎉 Proceso de cargue y verificación completado (${session.processedDocs}/${session.totalDocs} documentos).`);
 
@@ -7274,10 +7362,21 @@ exports.executeAutomation = async (req, res) => {
             session.lastStepChangeAt = Date.now();
             session.stepStuckSeconds = 0;
             session.documentIds = batchDocIds;
+            session.recentlyLoadedDocs = [];
             session.totalDocs = batchDocIds.length;
             session.processedDocs = 0;
             session.currentDocId = null;
             session.currentDocName = '';
+            session.operatorName = req.user?.full_name || req.user?.name || req.body?.operator_name || null;
+
+            if (batchDocIds.length > 0 && action !== 'deserciones_onbase_cargue' && !stop_at_step) {
+                updatePersistedBotJob(bKey, {
+                    url,
+                    action: action || 'full_flow',
+                    documentIds: batchDocIds,
+                    operatorName: session.operatorName
+                }).catch(() => {});
+            }
 
             currentJob = session;
             launchedBots.push({
@@ -8227,3 +8326,68 @@ exports.syncManualVerifyInVerifierMemory = ({ action = 'ok', documentIds = [], e
 };
 
 exports._internals = { findCatalogOnBaseTypology, resolveDocumentDisplayName, CONTRATOS_BIENES_SERVICIOS_AES_MAP, isBienesYServiciosContractContext };
+
+// ─────────────────────────────────────────────────────────────────
+// AUTO-REANUDACIÓN PERSISTENTE TRAS REINICIO DE PM2 / DESPLIEGUE / SERVIDOR
+// ─────────────────────────────────────────────────────────────────
+async function restorePersistedBotJobsOnStartup() {
+    if (process.env.SENA_SMOKE_TEST === '1') return;
+    try {
+        const res = await pool.query(`SELECT value FROM system_settings WHERE key = $1 LIMIT 1`, [PERSISTED_BOT_JOBS_KEY]);
+        const raw = res.rows?.[0]?.value;
+        if (!raw) return;
+        let map = {};
+        try { map = JSON.parse(raw) || {}; } catch { return; }
+
+        for (const [bKey, job] of Object.entries(map)) {
+            if (!job || !job.active || !Array.isArray(job.documentIds) || job.documentIds.length === 0) continue;
+            if (!botSessions[bKey] || botSessions[bKey].running) continue;
+
+            const validIds = job.documentIds.map(x => parseInt(x, 10)).filter(x => Number.isInteger(x) && x > 0);
+            if (validIds.length === 0) {
+                await updatePersistedBotJob(bKey, null);
+                continue;
+            }
+
+            const pendRes = await pool.query(
+                `SELECT id FROM documents WHERE id = ANY($1::int[]) AND status = 'Pendiente' ORDER BY id ASC`,
+                [validIds]
+            );
+            const remainingIds = (pendRes.rows || []).map(r => Number(r.id)).filter(Boolean);
+            if (remainingIds.length === 0) {
+                await updatePersistedBotJob(bKey, null);
+                continue;
+            }
+
+            console.log(`[AES AUTO-RESUME] Reanudando automáticamente ${bKey} con ${remainingIds.length} documento(s) pendientes tras reinicio del servidor...`);
+            const mockReq = {
+                user: { id: 1, role: 'superadmin', full_name: job.operatorName || 'Auto-Reanudación AES' },
+                aesScope: { isAdmin: true },
+                body: {
+                    url: job.url || '',
+                    action: job.action || 'full_flow',
+                    bot_key: bKey,
+                    target_user: bKey,
+                    documentIds: remainingIds
+                }
+            };
+            const mockRes = {
+                status() { return this; },
+                json(payload) {
+                    console.log(`[AES AUTO-RESUME] Resultado ${bKey}:`, payload?.message || payload?.error || 'OK');
+                    return this;
+                }
+            };
+            await exports.executeAutomation(mockReq, mockRes);
+        }
+    } catch (err) {
+        console.warn('[AES AUTO-RESUME] Advertencia al restaurar lotes activos:', err.message);
+    }
+}
+
+if (process.env.SENA_SMOKE_TEST !== '1') {
+    const resumeTimer = setTimeout(() => {
+        restorePersistedBotJobsOnStartup().catch(() => {});
+    }, 7000);
+    if (typeof resumeTimer.unref === 'function') resumeTimer.unref();
+}

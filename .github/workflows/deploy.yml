@@ -164,6 +164,9 @@ jobs:
           # Asegurar estructura destino preservando .env, .security_keys.json, uploads, backups_pg, templates, ssl
           echo "$SUDO_PASS" | sudo -S mkdir -p "$PROD_DIR/backend" "$PROD_DIR/frontend" "$PROD_DIR/scripts"
 
+          # Detener limpiamente PM2 antes de sustituir app.sena para evitar falsas alertas RUNTIME_TAMPER_DETECTED (HTTP 423) durante el copiado
+          pm2 stop sena-backend sena-presentacion 2>/dev/null || true
+
           # Reemplazar artefactos runtime en producción
           echo "$SUDO_PASS" | sudo -S rm -rf "$PROD_DIR/backend/dist_vault"
           echo "$SUDO_PASS" | sudo -S cp -a "$STAGING_DIR/backend/dist_vault" "$PROD_DIR/backend/dist_vault"

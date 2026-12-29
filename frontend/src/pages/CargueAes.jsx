@@ -77,6 +77,12 @@ function CargueAes() {
 
     // ── ESTADO MULTI-BOT (BOTS CONCURRENTES POR DEPENDENCIA) ──
     const [activeMonitorBot, setActiveMonitorBot] = useState(scopedDepKey || '9224.4'); // '9224' | '9224.4' | '9224.2' | '681040'
+    const activeMonitorBotRef = useRef(scopedDepKey || '9224.4');
+    const statusFilterRef = useRef('Pendiente');
+    const dependencyFilterRef = useRef(scopedDepKey || 'all');
+    useEffect(() => { activeMonitorBotRef.current = activeMonitorBot; }, [activeMonitorBot]);
+    useEffect(() => { statusFilterRef.current = statusFilter; }, [statusFilter]);
+    useEffect(() => { dependencyFilterRef.current = dependencyFilter; }, [dependencyFilter]);
     const [mobileCarguePane, setMobileCarguePane] = useState('cola'); // 'cola' | 'monitor' (solo móvil)
     const [mosaicView, setMosaicView] = useState(false);
     const [frameTick, setFrameTick] = useState(Date.now());
@@ -438,10 +444,10 @@ function CargueAes() {
     });
     const [allSubseries, setAllSubseries] = useState([]);
     const [currentLabels, setCurrentLabels] = useState({});
-    const fetchDocuments = async (filter, dep) => {
-        const activeFilter = filter !== undefined ? filter : statusFilter;
-        const activeDep = dep !== undefined ? dep : dependencyFilter;
-        setLoading(true);
+    const fetchDocuments = async (filter, dep, silent = false) => {
+        const activeFilter = filter !== undefined ? filter : statusFilterRef.current;
+        const activeDep = dep !== undefined ? dep : dependencyFilterRef.current;
+        if (!silent) setLoading(true);
         try {
             let url = `/api/ades/pending?status=${activeFilter}`;
             if (activeDep && activeDep !== 'all') {
@@ -450,16 +456,16 @@ function CargueAes() {
             const res = await axios.get(url);
             const data = res.data || [];
             setDocuments(data);
-            setEditingCode({});
+            if (!silent) setEditingCode({});
         } catch (err) {
             console.error("Error fetching documents:", err);
         } finally {
-            setLoading(false);
+            if (!silent) setLoading(false);
         }
     };
 
     // alias for backward compat
-    const fetchPending = () => fetchDocuments(statusFilter, dependencyFilter);
+    const fetchPending = (silent = false) => fetchDocuments(statusFilterRef.current, dependencyFilterRef.current, silent);
 
     useEffect(() => {
         if (!isAuthorized) return;
@@ -528,6 +534,15 @@ function CargueAes() {
                     const anyFrame = Object.values(st.bots).some(b => b?.hasFrame);
                     if (anyFrame) {
                         setFrameTick(Date.now());
+                    }
+
+                    // Si la pestaña actual del monitor no está en ejecución pero otro Bot sí está cargando, enfocar automáticamente el Bot activo
+                    const curBotKey = activeMonitorBotRef.current;
+                    if (!st.bots[curBotKey]?.running) {
+                        const runningBotKey = ['9224.4', '9224', '9224.2', '681040', 'VERIFICADOR'].find(k => st.bots[k]?.running);
+                        if (runningBotKey && runningBotKey !== curBotKey) {
+                            setActiveMonitorBot(runningBotKey);
+                        }
                     }
 
                     const vBot = st.bots.VERIFICADOR || {};
@@ -601,7 +616,7 @@ function CargueAes() {
                         if (vProc - prevVerifierProc >= stepInterval || vProc >= (vBot.totalDocs || 0)) {
                             lastVerifierProcRef.current = vProc;
                             if (activeTabRef.current === 'verificador') fetchVerifierDocuments(true);
-                            else { verifierDirtyRef.current = true; fetchPending(); }
+                            else { verifierDirtyRef.current = true; }
                         }
                     }
 
@@ -609,7 +624,7 @@ function CargueAes() {
                         prevVerifierRunningRef.current = false;
                         lastVerifierProcRef.current = 0;
                         setVerifyingExpCode(null);
-                        fetchPending();
+                        fetchPending(true);
                         refreshVerifierIfActive(true);
                         showVerifierNotice('✅ Auditoría OnBase finalizada: expedientes confirmados pasaron a OK en AES');
                     } else {
@@ -620,15 +635,37 @@ function CargueAes() {
                         }
                     }
 
-                    // Calcular total de documentos procesados entre los bots para refrescar la tabla con throttle (máx. cada 25s)
-                    const totalProc = Object.values(st.bots).reduce((acc, b) => acc + (b.processedDocs || 0) + (b.verifiedCount || 0), 0);
-                    if (totalProc > lastProcessedTotalRef.current) {
-                        lastProcessedTotalRef.current = totalProc;
-                        const nowMs = Date.now();
-                        if (nowMs - lastPendingRefreshAtRef.current >= 25000) {
-                            lastPendingRefreshAtRef.current = nowMs;
-                            fetchPending();
+                    // Actualizar en memoria (0 ms, sin descargar 28 MB ni congelar la interfaz) los documentos recién radicados por los Bots activos
+                    const loadedDocsMap = new Map();
+                    Object.values(st.bots).forEach(b => {
+                        if (Array.isArray(b?.recentlyLoadedDocs)) {
+                            b.recentlyLoadedDocs.forEach(item => {
+                                if (item && item.id) loadedDocsMap.set(Number(item.id), item.load_date || new Date().toISOString());
+                            });
                         }
+                    });
+                    if (loadedDocsMap.size > 0) {
+                        setDocuments(prev => {
+                            let changed = false;
+                            const next = prev.map(d => {
+                                const loadedAt = loadedDocsMap.get(Number(d.id));
+                                if (!loadedAt || d.status === 'Cargado') return d;
+                                changed = true;
+                                return {
+                                    ...d,
+                                    status: 'Cargado',
+                                    load_date: loadedAt,
+                                    onbase_verified: Math.max(1, Number(d.onbase_verified || 0)),
+                                    onbase_verify_stage: d.onbase_verify_stage || 'Radicado en OnBase ✅'
+                                };
+                            });
+                            return changed ? next : prev;
+                        });
+                        setSelectedDocs(prev => {
+                            if (!prev || prev.length === 0) return prev;
+                            const filtered = prev.filter(id => !loadedDocsMap.has(Number(id)));
+                            return filtered.length === prev.length ? prev : filtered;
+                        });
                     }
                 }
                 if (st.alerts) {
@@ -648,7 +685,7 @@ function CargueAes() {
                     }
                     lastProcessedTotalRef.current = 0;
                     lastPendingRefreshAtRef.current = Date.now();
-                    await fetchPending();
+                    await fetchPending(true);
                     refreshVerifierIfActive(true);
                 }
             } catch (pollErr) {
@@ -668,7 +705,7 @@ function CargueAes() {
         if (!isAuthorized) return;
         isMountedRef.current = true;
         let cancelled = false;
-        (async () => {
+        const syncAutomationStatusNow = async () => {
             try {
                 const token = localStorage.getItem('token');
                 const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
@@ -688,7 +725,12 @@ function CargueAes() {
                         setRecentVerifications(st.recentVerifications || vBot.recentVerifications);
                     }
                 }
-                if (st?.activeBotKey) {
+                const runningKeyOnMount = st?.bots
+                    ? ['9224.4', '9224', '9224.2', '681040', 'VERIFICADOR'].find(k => st.bots[k]?.running)
+                    : null;
+                if (runningKeyOnMount) {
+                    setActiveMonitorBot(runningKeyOnMount);
+                } else if (st?.activeBotKey) {
                     setActiveMonitorBot(st.activeBotKey);
                 }
                 if (st?.alerts) {
@@ -701,15 +743,26 @@ function CargueAes() {
                 if (st?.anyRunning || st?.running) {
                     setAutomationLoading(true);
                     startStatusPolling();
-                }
-                if ('Notification' in window && Notification.permission === 'default') {
-                    Notification.requestPermission().catch(() => {});
+                } else {
+                    setAutomationLoading(false);
                 }
             } catch {}
-        })();
+        };
+        syncAutomationStatusNow();
+        if ('Notification' in window && Notification.permission === 'default') {
+            Notification.requestPermission().catch(() => {});
+        }
+        const onVisibilityChange = () => {
+            if (!document.hidden && isMountedRef.current) {
+                pollSkipTicksRef.current = 0;
+                syncAutomationStatusNow();
+            }
+        };
+        document.addEventListener('visibilitychange', onVisibilityChange);
         return () => {
             cancelled = true;
             isMountedRef.current = false;
+            document.removeEventListener('visibilitychange', onVisibilityChange);
             if (pollIntervalRef.current) {
                 clearInterval(pollIntervalRef.current);
                 pollIntervalRef.current = null;
