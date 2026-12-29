@@ -143,6 +143,12 @@ async function ensureTypology(serId, subId, name) {
             console.log(`✔ ${REGIONAL_CODE}.${depCode} ${d.subsection_name || d.section_name} (id=${depId}) - ${data.series.length} series`);
         }
         console.log(`${DRY ? '[DRY-RUN] ' : ''}Nuevos -> dependencias: ${stats.deps}, series: ${stats.series}, subseries: ${stats.subseries}, tipologías: ${stats.typologies} (ya existentes omitidas: ${stats.skipped})`);
+        if (!DRY) {
+            const { pool } = require('./database_pg');
+            const { ensureRegionalMetadataSchema } = require('./utils/regionalMetadataSchema');
+            const metaStats = await ensureRegionalMetadataSchema(pool, { force: true });
+            console.log('✔ Esquema de metadatos Regional Santander sincronizado:', metaStats);
+        }
     } catch (e) {
         console.error('ERROR:', e);
         process.exitCode = 1;

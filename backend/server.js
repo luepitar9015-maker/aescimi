@@ -325,6 +325,16 @@ const ensureSchema = async () => {
             }
         }
 
+        // Sincronizar esquema oficial de metadatos (VALOR 1..8) de las series y subseries de la Regional Santander
+        const { ensureRegionalMetadataSchema } = require('./utils/regionalMetadataSchema');
+        await ensureRegionalMetadataSchema(pool)
+            .then((r) => {
+                if (r.updatedSeries || r.updatedSubseries || r.createdSubseries) {
+                    console.log('[REGIONAL-METADATOS] Esquema oficial aplicado:', JSON.stringify(r));
+                }
+            })
+            .catch((e) => console.warn('[REGIONAL-METADATOS] Warn:', e.message));
+
         console.log('[AUTO-SCHEMA] Database schema verified, missing columns, TRD stages & performance indexes added.');
     } catch (err) {
         console.error('[AUTO-SCHEMA] Schema check warning:', err.message);
