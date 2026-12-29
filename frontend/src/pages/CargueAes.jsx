@@ -945,10 +945,6 @@ function CargueAes() {
         setCargueExpLimit(100);
     }, [statusFilter, dependencyFilter, subserieFilter, searchTerm]);
 
-    useEffect(() => {
-        setVerifExpLimit(100);
-    }, [verifierFilter, verifierDepFilter, verifierSearch]);
-
     const handleConfig = (doc) => {
         let meta = { ...(doc.expediente_metadata || {}), ...(doc.document_metadata || {}) };
 
@@ -1487,6 +1483,9 @@ function CargueAes() {
     const [verifierFilter, setVerifierFilter] = useState('PorRevisar'); // 'PorRevisar' | 'Todos' | 'VerificadosOK' | 'ConPendientes'
     const [verifierDepFilter, setVerifierDepFilter] = useState(scopedDepKey || 'all');
     const [verifierSearch, setVerifierSearch] = useState('');
+    useEffect(() => {
+        setVerifExpLimit(100);
+    }, [verifierFilter, verifierDepFilter, verifierSearch]);
     const [verifierExpandedExps, setVerifierExpandedExps] = useState([]);
     const [verifierSelectedDocs, setVerifierSelectedDocs] = useState([]);
     const verifierSelectedSet = useMemo(() => new Set(verifierSelectedDocs), [verifierSelectedDocs]);
