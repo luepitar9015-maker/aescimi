@@ -1,10 +1,10 @@
 {
-  "release_id": "REL-20261229140942-EED48B",
-  "built_at": "2026-12-29T14:09:42.874Z",
+  "release_id": "REL-20261229144733-038B60",
+  "built_at": "2026-12-29T14:47:33.705Z",
   "module_count": 48,
-  "app_bytes": 529669,
-  "app_sha256": "e51e013b953d0fe38529dacd93db9fc8cb9192637d2ee852c4a61acceb2c939e",
-  "index_html_sha256": "07335353a13b12ff5a25750a83b5c3415dd7c72ac9882b6302e3e03f17f8ec11",
+  "app_bytes": 530580,
+  "app_sha256": "0ca5405930632df4bd2c294b6e7fae22ae6ec608a8f3d603df5064f1a0b9e7b5",
+  "index_html_sha256": "03249f8f557a782359394ab917275e260cacc696323ebbe2cdaebc0659149b5c",
   "ecosystem_sha256": "d27d573c7fa0fd49b3b563aa66c55349f131398240a409ce0e5ae405cc2393f0",
   "sealed_mode": "transport"
 }

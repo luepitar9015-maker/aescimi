@@ -13,6 +13,24 @@ function invalidateAdesPendingCache() {
     adesPendingCache.clear();
 }
 
+// Extrae solo los metadatos escalares del expediente (excluye arreglos gigantes como hoja_control_documentos de 120 KB)
+function extractLightExpedienteMeta(rawMeta) {
+    if (!rawMeta) return {};
+    let parsed = rawMeta;
+    if (typeof rawMeta === 'string') {
+        if (!rawMeta.trim()) return {};
+        try { parsed = JSON.parse(rawMeta); } catch (_) { return {}; }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) {
+        if (k === 'hoja_control_documentos' || k === 'custom_folders' || Array.isArray(v)) continue;
+        if (v !== null && typeof v === 'object') continue;
+        out[k] = v;
+    }
+    return out;
+}
+
 // Resolutor inteligente de rutas físicas de documentos en servidor (soporta /mnt/almacen/9224 vs /689224/ y rutas relativas)
 const resolveDocumentPath = (docPath, filename) => {
     if (!docPath) return null;
@@ -283,11 +301,18 @@ router.get('/pending', requireAuth, (req, res) => {
 
     const query = `
         SELECT 
-            d.*, 
-            d.storage_path,
+            d.id, d.organization_id, d.trd_series_id, d.trd_subseries_id, d.expediente_id,
+            d.filename, d.path, d.storage_path, d.typology_name, d.document_date,
+            d.status, d.ades_id, d.load_date, d.metadata_values, d.created_at, d.origen, d.user_id,
+            d.onbase_verified, d.onbase_verify_stage, d.onbase_verified_at, d.onbase_found_count,
+            d.page_count, d.file_md5, d.onbase_doc_id, d.onbase_orden, d.onbase_incorporated_at,
             e.expediente_code, 
             e.title, 
-            e.metadata_values as expediente_metadata,
+            CASE
+                WHEN e.metadata_values IS NOT NULL AND LENGTH(e.metadata_values) > 2000 AND POSITION('hoja_control_documentos' IN e.metadata_values) > 0
+                THEN SUBSTRING(e.metadata_values FROM 1 FOR POSITION('hoja_control_documentos' IN e.metadata_values) - 3) || '}'
+                ELSE e.metadata_values
+            END as expediente_metadata,
             e.box_id,
             e.opening_date,
             e.subserie,
@@ -467,8 +492,7 @@ router.get('/pending', requireAuth, (req, res) => {
                 if (expId && parsedExpMetaByExpId.has(expId)) {
                     expMeta = parsedExpMetaByExpId.get(expId);
                 } else {
-                    try { if (row.expediente_metadata) expMeta = JSON.parse(row.expediente_metadata); } catch (e) {}
-                    if (!expMeta || typeof expMeta !== 'object') expMeta = {};
+                    expMeta = extractLightExpedienteMeta(row.expediente_metadata);
                     if (expId) parsedExpMetaByExpId.set(expId, expMeta);
                 }
                 const isRelCorpOrSerie27 = Number(row.organization_id) === 9 || String(row.subserie || '').includes('681040') || String(row.subserie || '').endsWith('-27');
@@ -500,8 +524,9 @@ router.get('/pending', requireAuth, (req, res) => {
                 const nextWaveIdx = (waveCounterByExp.get(expKey) || 0) + 1;
                 waveCounterByExp.set(expKey, nextWaveIdx);
 
+                const { metadata_values: _rawDocMeta, ...cleanRow } = row;
                 processed.push({
-                    ...row,
+                    ...cleanRow,
                     path: resolvedPath,
                     document_metadata: docMeta && typeof docMeta === 'object' ? docMeta : {},
                     expediente_metadata: expMeta && typeof expMeta === 'object' ? expMeta : {},
@@ -542,12 +567,26 @@ router.get('/all', requireAuth, (req, res) => {
         params.push(req.user.organization_id || 0, req.user.id, req.user.id);
     }
 
+    const allCacheKey = `all:${req.user?.role || 'anon'}:${req.user?.id || 0}:${status}`;
+    if (req.query?.refresh !== '1') {
+        const cachedAll = adesPendingCache.get(allCacheKey);
+        if (cachedAll && (Date.now() - cachedAll.ts < ADES_PENDING_CACHE_TTL_MS)) {
+            return res.json(cachedAll.payload);
+        }
+    }
     const query = `
         SELECT 
-            d.*, 
+            d.id, d.organization_id, d.trd_series_id, d.trd_subseries_id, d.expediente_id,
+            d.filename, d.path, d.storage_path, d.typology_name, d.document_date,
+            d.status, d.ades_id, d.load_date, d.metadata_values, d.created_at, d.origen, d.user_id,
+            d.onbase_verified, d.onbase_verify_stage, d.onbase_doc_id, d.file_md5, d.page_count,
             e.expediente_code, 
             e.title, 
-            e.metadata_values as expediente_metadata,
+            CASE
+                WHEN e.metadata_values IS NOT NULL AND LENGTH(e.metadata_values) > 2000 AND POSITION('hoja_control_documentos' IN e.metadata_values) > 0
+                THEN SUBSTRING(e.metadata_values FROM 1 FOR POSITION('hoja_control_documentos' IN e.metadata_values) - 3) || '}'
+                ELSE e.metadata_values
+            END as expediente_metadata,
             e.box_id,
             e.opening_date,
             e.subserie,
@@ -568,15 +607,22 @@ router.get('/all', requireAuth, (req, res) => {
         if (err) return res.status(500).json({ error: err.message });
         db.all("SELECT id, section_name, subsection_name, section_code, subsection_code, onbase_user FROM organization_structure", [], (orgErr, orgRows) => {
             const orgList = orgRows || [];
+            const expMetaCache = new Map();
             const processed = rows.map(row => {
                 let docMeta = {};
                 let expMeta = {};
                 try { if (row.metadata_values) docMeta = JSON.parse(row.metadata_values); } catch (e) {}
-                try { if (row.expediente_metadata) expMeta = JSON.parse(row.expediente_metadata); } catch (e) {}
+                if (row.expediente_id && expMetaCache.has(row.expediente_id)) {
+                    expMeta = expMetaCache.get(row.expediente_id);
+                } else {
+                    expMeta = extractLightExpedienteMeta(row.expediente_metadata);
+                    if (row.expediente_id) expMetaCache.set(row.expediente_id, expMeta);
+                }
                 const resolvedPath = row.path;
                 const depInfo = resolveDocDependency(row, orgList, req.user);
+                const { metadata_values: _rawDocMeta, ...cleanRow } = row;
                 return {
-                    ...row,
+                    ...cleanRow,
                     path: resolvedPath,
                     document_metadata: docMeta && typeof docMeta === 'object' ? docMeta : {},
                     expediente_metadata: expMeta && typeof expMeta === 'object' ? expMeta : {},
@@ -588,7 +634,7 @@ router.get('/all', requireAuth, (req, res) => {
                 };
             });
             if (adesPendingCache.size >= 40) adesPendingCache.clear();
-            adesPendingCache.set(pendingCacheKey, { ts: Date.now(), payload: processed });
+            adesPendingCache.set(allCacheKey, { ts: Date.now(), payload: processed });
             res.json(processed);
         });
     });
@@ -657,7 +703,11 @@ router.get('/view/:id', requireAuth, (req, res) => {
         const safeHeaderName = String(doc.filename || path.basename(validPath) || 'documento.pdf').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
         res.setHeader('Content-Disposition', `inline; filename="${safeHeaderName}"`);
         res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-        fs.createReadStream(validPath).pipe(res);
+        res.sendFile(validPath, { root: '/', acceptRanges: true, cacheControl: true, maxAge: 300000 }, (sendErr) => {
+            if (sendErr && !res.headersSent) {
+                res.status(500).json({ error: 'Error al transmitir el documento.' });
+            }
+        });
     });
 });
 

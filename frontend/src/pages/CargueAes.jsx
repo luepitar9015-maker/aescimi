@@ -43,6 +43,11 @@ function CargueAes() {
     }, [isAdmin, currentUser.role]);
 
     const [activeTab, setActiveTab] = useState('cargue'); // 'cargue' or 'creacion'
+    const activeTabRef = useRef('cargue');
+    const verifierDirtyRef = useRef(true);
+    useEffect(() => { activeTabRef.current = activeTab; }, [activeTab]);
+    const [cargueExpLimit, setCargueExpLimit] = useState(100);
+    const [verifExpLimit, setVerifExpLimit] = useState(100);
     const [showLiveMonitor, setShowLiveMonitor] = useState(true);
     const [layoutMode, setLayoutMode] = useState('split'); // 'split' | 'live' | 'table'
     const [showBotDrawer, setShowBotDrawer] = useState(false);
@@ -445,9 +450,7 @@ function CargueAes() {
             const res = await axios.get(url);
             const data = res.data || [];
             setDocuments(data);
-            const codes = {};
-            data.forEach(d => { codes[d.id] = d.expediente_code || ''; });
-            setEditingCode(codes);
+            setEditingCode({});
         } catch (err) {
             console.error("Error fetching documents:", err);
         } finally {
@@ -522,7 +525,10 @@ function CargueAes() {
 
                 if (st.bots) {
                     setBotsStatus(st.bots);
-                    setFrameTick(Date.now());
+                    const anyFrame = Object.values(st.bots).some(b => b?.hasFrame);
+                    if (anyFrame) {
+                        setFrameTick(Date.now());
+                    }
 
                     const vBot = st.bots.VERIFICADOR || {};
                     const wasVerifierRunning = prevVerifierRunningRef.current;
@@ -594,8 +600,8 @@ function CargueAes() {
                         const stepInterval = (vBot.totalDocs || 0) <= 25 ? 1 : 3;
                         if (vProc - prevVerifierProc >= stepInterval || vProc >= (vBot.totalDocs || 0)) {
                             lastVerifierProcRef.current = vProc;
-                            fetchPending();
-                            fetchVerifierDocuments(true);
+                            if (activeTabRef.current === 'verificador') fetchVerifierDocuments(true);
+                            else { verifierDirtyRef.current = true; fetchPending(); }
                         }
                     }
 
@@ -604,7 +610,7 @@ function CargueAes() {
                         lastVerifierProcRef.current = 0;
                         setVerifyingExpCode(null);
                         fetchPending();
-                        fetchVerifierDocuments(true);
+                        refreshVerifierIfActive(true);
                         showVerifierNotice('✅ Auditoría OnBase finalizada: expedientes confirmados pasaron a OK en AES');
                     } else {
                         prevVerifierRunningRef.current = !!vBot.running;
@@ -614,12 +620,12 @@ function CargueAes() {
                         }
                     }
 
-                    // Calcular total de documentos procesados entre los 4 bots para refrescar la tabla con throttle (máx. cada 12s)
+                    // Calcular total de documentos procesados entre los bots para refrescar la tabla con throttle (máx. cada 25s)
                     const totalProc = Object.values(st.bots).reduce((acc, b) => acc + (b.processedDocs || 0) + (b.verifiedCount || 0), 0);
                     if (totalProc > lastProcessedTotalRef.current) {
                         lastProcessedTotalRef.current = totalProc;
                         const nowMs = Date.now();
-                        if (nowMs - lastPendingRefreshAtRef.current >= 12000) {
+                        if (nowMs - lastPendingRefreshAtRef.current >= 25000) {
                             lastPendingRefreshAtRef.current = nowMs;
                             fetchPending();
                         }
@@ -643,7 +649,7 @@ function CargueAes() {
                     lastProcessedTotalRef.current = 0;
                     lastPendingRefreshAtRef.current = Date.now();
                     await fetchPending();
-                    fetchVerifierDocuments();
+                    refreshVerifierIfActive(true);
                 }
             } catch (pollErr) {
                 statusPollErrorStreakRef.current += 1;
@@ -853,23 +859,35 @@ function CargueAes() {
             setLaunchingBot(false);
         }
     };
-    // Documentos filtrados por dependencia (base para calcular subcategorías de Subserie TRD)
-    const depFilteredDocs = documents.filter(doc => {
-        if (dependencyFilter !== 'all') {
-            return getDocBotKey(doc) === dependencyFilter;
+    // Conteos precalculados por dependencia (evita 4 recorridos O(N) en cada render)
+    const depCountsMap = useMemo(() => {
+        const counts = { all: documents.length, '9224': 0, '9224.4': 0, '9224.2': 0, '681040': 0 };
+        for (let i = 0; i < documents.length; i++) {
+            const k = getDocBotKey(documents[i]);
+            if (counts[k] !== undefined) counts[k] += 1;
         }
-        return true;
-    });
+        return counts;
+    }, [documents]);
+
+    // Documentos filtrados por dependencia (base para calcular subcategorías de Subserie TRD)
+    const depFilteredDocs = useMemo(() => {
+        if (dependencyFilter === 'all') return documents;
+        return documents.filter(doc => getDocBotKey(doc) === dependencyFilter);
+    }, [documents, dependencyFilter]);
 
     // Subcategorías de Subserie Documental TRD disponibles (ordenadas por código de subserie)
-    const subseriesSummaryList = (() => {
+    const subseriesSummaryList = useMemo(() => {
         const map = new Map();
+        const catByCode = new Map();
+        for (const s of allSubseries) {
+            if (s.subseries_code) catByCode.set(s.subseries_code, s);
+            if (s.concatenated_code) catByCode.set(s.concatenated_code, s);
+            if (s.series_code) catByCode.set(s.series_code, s);
+        }
         depFilteredDocs.forEach(doc => {
             const code = String(doc.subserie || '').trim() || 'SIN-SUBSERIE';
             if (!map.has(code)) {
-                const catMatch = allSubseries.find(s =>
-                    s.subseries_code === code || s.concatenated_code === code || s.series_code === code
-                );
+                const catMatch = catByCode.get(code);
                 map.set(code, {
                     code,
                     name: doc.subserie_name || doc.series_name || catMatch?.subseries_name || catMatch?.series_name || (code === 'SIN-SUBSERIE' ? 'Sin Subserie Asignada' : 'Subserie Documental'),
@@ -884,46 +902,52 @@ function CargueAes() {
             if (doc.status === 'Pendiente' && !doc.is_duplicate_typology) item.pendingCount += 1;
         });
         return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
-    })();
+    }, [depFilteredDocs, allSubseries]);
 
-    const filteredDocs = depFilteredDocs.filter(doc => {
-        // Filtro por Subcategoría de Subserie Documental TRD
-        if (subserieFilter !== 'all') {
-            const docSub = String(doc.subserie || '').trim() || 'SIN-SUBSERIE';
-            if (docSub !== subserieFilter) return false;
-        }
-
-        if (!searchTerm) return true;
-        const s = searchTerm.toLowerCase().trim();
-
-        // Helper to stringify values safely
+    const filteredDocs = useMemo(() => {
+        const s = searchTerm ? searchTerm.toLowerCase().trim() : '';
         const getStr = (v) => (v === null || v === undefined) ? '' : String(v).toLowerCase();
 
-        // Comprehensive string build for searching
-        const mExp = doc.expediente_metadata && typeof doc.expediente_metadata === 'object'
-            ? Object.values(doc.expediente_metadata).map(getStr).join(' ')
-            : '';
-        const mDoc = doc.document_metadata && typeof doc.document_metadata === 'object'
-            ? Object.values(doc.document_metadata).map(getStr).join(' ')
-            : '';
+        return depFilteredDocs.filter(doc => {
+            if (subserieFilter !== 'all') {
+                const docSub = String(doc.subserie || '').trim() || 'SIN-SUBSERIE';
+                if (docSub !== subserieFilter) return false;
+            }
+            if (!s) return true;
 
-        const searchableText = [
-            doc.filename,
-            doc.expediente_code,
-            doc.title,
-            doc.typology_name,
-            doc.box_id,
-            doc.subserie,
-            doc.subserie_name,
-            doc.dependency_name,
-            doc.dependency_code,
-            doc.target_onbase_user,
-            mExp,
-            mDoc
-        ].map(getStr).join(' ');
+            const mExp = doc.expediente_metadata && typeof doc.expediente_metadata === 'object'
+                ? Object.values(doc.expediente_metadata).map(getStr).join(' ')
+                : '';
+            const mDoc = doc.document_metadata && typeof doc.document_metadata === 'object'
+                ? Object.values(doc.document_metadata).map(getStr).join(' ')
+                : '';
 
-        return searchableText.includes(s);
-    });
+            const searchableText = [
+                doc.filename,
+                doc.expediente_code,
+                doc.title,
+                doc.typology_name,
+                doc.box_id,
+                doc.subserie,
+                doc.subserie_name,
+                doc.dependency_name,
+                doc.dependency_code,
+                doc.target_onbase_user,
+                mExp,
+                mDoc
+            ].map(getStr).join(' ');
+
+            return searchableText.includes(s);
+        });
+    }, [depFilteredDocs, subserieFilter, searchTerm]);
+
+    useEffect(() => {
+        setCargueExpLimit(100);
+    }, [statusFilter, dependencyFilter, subserieFilter, searchTerm]);
+
+    useEffect(() => {
+        setVerifExpLimit(100);
+    }, [verifierFilter, verifierDepFilter, verifierSearch]);
 
     const handleConfig = (doc) => {
         let meta = { ...(doc.expediente_metadata || {}), ...(doc.document_metadata || {}) };
@@ -1408,7 +1432,7 @@ function CargueAes() {
             alert(`✅ ${res.data?.message || 'Documentos marcados como Cargados correctamente en AES.'}`);
             setSelectedDocs([]);
             fetchPending();
-            fetchVerifierDocuments(true);
+            refreshVerifierIfActive(true);
         } catch (err) {
             alert('Error al marcar como cargado: ' + (err.response?.data?.error || err.message));
             fetchPending();
@@ -1429,7 +1453,7 @@ function CargueAes() {
             );
             alert(`✅ ${res.data?.message || 'Expediente marcado como Cargado correctamente en AES.'}`);
             fetchPending();
-            fetchVerifierDocuments(true);
+            refreshVerifierIfActive(true);
         } catch (err) {
             alert('Error al marcar expediente: ' + (err.response?.data?.error || err.message));
             fetchPending();
@@ -1450,7 +1474,7 @@ function CargueAes() {
             );
             alert(`✅ Documento marcado como Cargado en AES.`);
             fetchPending();
-            fetchVerifierDocuments(true);
+            refreshVerifierIfActive(true);
         } catch (err) {
             alert('Error al marcar documento: ' + (err.response?.data?.error || err.message));
             fetchPending();
@@ -1465,6 +1489,7 @@ function CargueAes() {
     const [verifierSearch, setVerifierSearch] = useState('');
     const [verifierExpandedExps, setVerifierExpandedExps] = useState([]);
     const [verifierSelectedDocs, setVerifierSelectedDocs] = useState([]);
+    const verifierSelectedSet = useMemo(() => new Set(verifierSelectedDocs), [verifierSelectedDocs]);
     const [verifierPreviewDocIds, setVerifierPreviewDocIds] = useState([]);
     const [copiedExpCode, setCopiedExpCode] = useState(null);
     const [verifierToast, setVerifierToast] = useState(null);
@@ -1546,6 +1571,7 @@ function CargueAes() {
         try {
             const res = await axios.get('/api/ades/pending?status=Todos');
             const data = Array.isArray(res.data) ? res.data : [];
+            verifierDirtyRef.current = false;
             setVerifierDocs(data);
         } catch (err) {
             console.error('Error cargando documentos del Verificador:', err);
@@ -1554,8 +1580,16 @@ function CargueAes() {
         }
     };
 
+    const refreshVerifierIfActive = (silent = true) => {
+        if (activeTabRef.current === 'verificador') {
+            fetchVerifierDocuments(silent);
+        } else {
+            verifierDirtyRef.current = true;
+        }
+    };
+
     useEffect(() => {
-        if (activeTab === 'verificador') {
+        if (activeTab === 'verificador' && (verifierDirtyRef.current || verifierDocs.length === 0)) {
             fetchVerifierDocuments();
         }
     }, [activeTab]);
@@ -2135,55 +2169,90 @@ function CargueAes() {
         }
     };
 
-    // Group filteredDocs by expediente and sort by Subcategoría Subserie TRD -> Código Expediente -> Orden Tipología TRD
-    const groupedExpedientes = [];
-    const expGroupMap = {};
-
-    filteredDocs.forEach(doc => {
-        const expId = doc.expediente_id || 999999;
-        if (!expGroupMap[expId]) {
-            const codeSub = String(doc.subserie || '').trim();
-            const catMatch = allSubseries.find(s =>
-                s.subseries_code === codeSub || s.concatenated_code === codeSub || s.series_code === codeSub
-            );
-            expGroupMap[expId] = {
-                expediente_id: doc.expediente_id,
-                expediente_code: doc.expediente_code || '',
-                title: doc.title || 'Expediente Sin Título',
-                subserie: codeSub,
-                subserie_name: doc.subserie_name || doc.series_name || catMatch?.subseries_name || catMatch?.series_name || '',
-                box_id: doc.box_id || '',
-                storage_type: doc.storage_type || '',
-                opening_date: doc.opening_date || '',
-                expediente_metadata: doc.expediente_metadata || {},
-                has_first_three_typologies: doc.has_first_three_typologies ?? true,
-                dependency_name: doc.dependency_name || 'Subdirección de Centro',
-                dependency_code: doc.dependency_code || getDocBotKey(doc),
-                target_onbase_user: doc.target_onbase_user || getDepBadge(getDocBotKey(doc)).user,
-                documents: []
-            };
-            groupedExpedientes.push(expGroupMap[expId]);
+    // Group filteredDocs by expediente and sort by Subcategoría Subserie TRD -> Código Expediente -> Orden Tipología TRD (memoizado)
+    const { groupedExpedientes, subserieGroupMeta } = useMemo(() => {
+        const list = [];
+        const expGroupMap = new Map();
+        const catByCode = new Map();
+        for (const s of allSubseries) {
+            if (s.subseries_code) catByCode.set(s.subseries_code, s);
+            if (s.concatenated_code) catByCode.set(s.concatenated_code, s);
+            if (s.series_code) catByCode.set(s.series_code, s);
         }
-        expGroupMap[expId].documents.push(doc);
-    });
 
-    // Ordenar documentos internos de cada expediente por orden de tipología TRD (1ra tipología, 2da tipología...)
-    groupedExpedientes.forEach(exp => {
-        exp.documents.sort((a, b) => {
-            const ordA = Number(a.typology_order ?? 9999);
-            const ordB = Number(b.typology_order ?? 9999);
-            if (ordA !== ordB) return ordA - ordB;
-            return (a.id || 0) - (b.id || 0);
+        for (let i = 0; i < filteredDocs.length; i++) {
+            const doc = filteredDocs[i];
+            const expId = doc.expediente_id || 999999;
+            let group = expGroupMap.get(expId);
+            if (!group) {
+                const codeSub = String(doc.subserie || '').trim();
+                const catMatch = catByCode.get(codeSub);
+                group = {
+                    expediente_id: doc.expediente_id,
+                    expediente_code: doc.expediente_code || '',
+                    title: doc.title || 'Expediente Sin Título',
+                    subserie: codeSub,
+                    subserie_name: doc.subserie_name || doc.series_name || catMatch?.subseries_name || catMatch?.series_name || '',
+                    box_id: doc.box_id || '',
+                    storage_type: doc.storage_type || '',
+                    opening_date: doc.opening_date || '',
+                    expediente_metadata: doc.expediente_metadata || {},
+                    has_first_three_typologies: doc.has_first_three_typologies ?? true,
+                    dependency_name: doc.dependency_name || 'Subdirección de Centro',
+                    dependency_code: doc.dependency_code || getDocBotKey(doc),
+                    target_onbase_user: doc.target_onbase_user || getDepBadge(getDocBotKey(doc)).user,
+                    documents: []
+                };
+                expGroupMap.set(expId, group);
+                list.push(group);
+            }
+            group.documents.push(doc);
+        }
+
+        for (let i = 0; i < list.length; i++) {
+            list[i].documents.sort((a, b) => {
+                const ordA = Number(a.typology_order ?? 9999);
+                const ordB = Number(b.typology_order ?? 9999);
+                if (ordA !== ordB) return ordA - ordB;
+                return (a.id || 0) - (b.id || 0);
+            });
+        }
+
+        list.sort((a, b) => {
+            const subA = a.subserie || 'ZZZZ';
+            const subB = b.subserie || 'ZZZZ';
+            if (subA !== subB) return subA.localeCompare(subB, undefined, { numeric: true });
+            return String(a.expediente_code || '').localeCompare(String(b.expediente_code || ''), undefined, { numeric: true });
         });
-    });
 
-    // Ordenar expedientes por Subcategoría Subserie Documental TRD y luego por Código de Expediente
-    groupedExpedientes.sort((a, b) => {
-        const subA = a.subserie || 'ZZZZ';
-        const subB = b.subserie || 'ZZZZ';
-        if (subA !== subB) return subA.localeCompare(subB, undefined, { numeric: true });
-        return String(a.expediente_code || '').localeCompare(String(b.expediente_code || ''), undefined, { numeric: true });
-    });
+        const subMeta = new Map();
+        for (let i = 0; i < list.length; i++) {
+            const g = list[i];
+            const k = g.subserie || 'SIN-SUBSERIE';
+            let entry = subMeta.get(k);
+            if (!entry) {
+                entry = { exps: [], pendingDocIds: [], maxWaves: 0 };
+                subMeta.set(k, entry);
+            }
+            entry.exps.push(g);
+            let nonDupCount = 0;
+            for (let j = 0; j < g.documents.length; j++) {
+                const d = g.documents[j];
+                if (!d.is_duplicate_typology) {
+                    nonDupCount += 1;
+                    if (d.status === 'Pendiente') entry.pendingDocIds.push(d.id);
+                }
+            }
+            if (nonDupCount > entry.maxWaves) entry.maxWaves = nonDupCount;
+        }
+
+        return { groupedExpedientes: list, subserieGroupMeta: subMeta };
+    }, [filteredDocs, allSubseries, orgUsers]);
+
+    const visibleGroupedExpedientes = useMemo(
+        () => groupedExpedientes.slice(0, cargueExpLimit),
+        [groupedExpedientes, cargueExpLimit]
+    );
 
     const anyBotRunning = Object.values(botsStatus || {}).some(b => b?.running);
 
@@ -2442,12 +2511,12 @@ function CargueAes() {
                                     >
                                         {isAdmin ? (
                                             <>
-                                                <option value="all">Dependencia: Todas ({documents.length})</option>
-                                                <option value="9224">Subdirección 9224 · {orgUsers['9224'] || 'TVILLAMIZARJ'} ({documents.filter(d => getDocBotKey(d) === '9224').length})</option>
-                                                <option value="9224.4">Formación 9224.4 · {orgUsers['9224.4'] || 'EDHERNANDEZM'} ({documents.filter(d => getDocBotKey(d) === '9224.4').length})</option>
-                                                <option value="9224.2">Adm. Educativa 9224.2 · {orgUsers['9224.2'] || 'luepitar'} ({documents.filter(d => getDocBotKey(d) === '9224.2').length})</option>
-                                                {documents.some(d => getDocBotKey(d) === '681040') && (
-                                                    <option value="681040">Rel. Corporativas 681040 · {orgUsers['681040'] || 'Sin configurar'} ({documents.filter(d => getDocBotKey(d) === '681040').length})</option>
+                                                <option value="all">Dependencia: Todas ({depCountsMap.all})</option>
+                                                <option value="9224">Subdirección 9224 · {orgUsers['9224'] || 'TVILLAMIZARJ'} ({depCountsMap['9224']})</option>
+                                                <option value="9224.4">Formación 9224.4 · {orgUsers['9224.4'] || 'EDHERNANDEZM'} ({depCountsMap['9224.4']})</option>
+                                                <option value="9224.2">Adm. Educativa 9224.2 · {orgUsers['9224.2'] || 'luepitar'} ({depCountsMap['9224.2']})</option>
+                                                {depCountsMap['681040'] > 0 && (
+                                                    <option value="681040">Rel. Corporativas 681040 · {orgUsers['681040'] || 'Sin configurar'} ({depCountsMap['681040']})</option>
                                                 )}
                                             </>
                                         ) : (
@@ -2519,7 +2588,7 @@ function CargueAes() {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {groupedExpedientes.length > 0 ? groupedExpedientes.map((exp, expIdx) => {
+                                        {visibleGroupedExpedientes.length > 0 ? visibleGroupedExpedientes.map((exp, expIdx) => {
                                             const isExpanded = expandedExpedientes.includes(exp.expediente_id);
                                             const firstDoc = exp.documents[0];
                                             const firstDocId = firstDoc?.id;
@@ -2529,19 +2598,14 @@ function CargueAes() {
 
                                             // Detectar si inicia una nueva Subcategoría de Subserie Documental TRD
                                             const currentSubKey = exp.subserie || 'SIN-SUBSERIE';
-                                            const prevSubKey = expIdx > 0 ? (groupedExpedientes[expIdx - 1].subserie || 'SIN-SUBSERIE') : null;
+                                            const prevSubKey = expIdx > 0 ? (visibleGroupedExpedientes[expIdx - 1].subserie || 'SIN-SUBSERIE') : null;
                                             const isFirstOfSubserie = expIdx === 0 || currentSubKey !== prevSubKey;
 
-                                            const subserieExps = isFirstOfSubserie
-                                                ? groupedExpedientes.filter(g => (g.subserie || 'SIN-SUBSERIE') === currentSubKey)
-                                                : [];
-                                            const subseriePendingDocIds = isFirstOfSubserie
-                                                ? subserieExps.flatMap(g => g.documents.filter(d => d.status === 'Pendiente' && !d.is_duplicate_typology).map(d => d.id))
-                                                : [];
+                                            const subStats = isFirstOfSubserie ? subserieGroupMeta.get(currentSubKey) : null;
+                                            const subserieExps = subStats ? subStats.exps : [];
+                                            const subseriePendingDocIds = subStats ? subStats.pendingDocIds : [];
                                             const isSubAllSelected = subseriePendingDocIds.length > 0 && subseriePendingDocIds.every(id => selectedDocsSet.has(id));
-                                            const maxWavesInSub = isFirstOfSubserie
-                                                ? subserieExps.reduce((mx, g) => Math.max(mx, g.documents.filter(d => !d.is_duplicate_typology).length), 0)
-                                                : 0;
+                                            const maxWavesInSub = subStats ? subStats.maxWaves : 0;
 
                                             return (
                                                 <Fragment key={exp.expediente_id || Math.random()}>
@@ -2602,7 +2666,7 @@ function CargueAes() {
                                                             {firstDocId ? (
                                                                 <input
                                                                     type="text"
-                                                                    value={editingCode[firstDocId] || ''}
+                                                                    value={editingCode[firstDocId] !== undefined ? editingCode[firstDocId] : (exp.expediente_code || '')}
                                                                     onChange={(e) => {
                                                                         const val = e.target.value;
                                                                         setEditingCode(prev => ({ ...prev, [firstDocId]: val }));
@@ -3074,6 +3138,29 @@ function CargueAes() {
                                         )}
                                     </tbody>
                                 </table>
+                                {groupedExpedientes.length > cargueExpLimit && (
+                                    <div style={{ padding: '14px', textAlign: 'center', backgroundColor: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                                        <span style={{ fontSize: '12.5px', color: '#475569', fontWeight: 600 }}>
+                                            Mostrando <strong>{visibleGroupedExpedientes.length.toLocaleString('es-CO')}</strong> de <strong>{groupedExpedientes.length.toLocaleString('es-CO')}</strong> expedientes (para máxima agilidad)
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setCargueExpLimit(prev => prev + 150)}
+                                            style={{ padding: '6px 14px', borderRadius: '8px', border: '1px solid #003893', backgroundColor: '#003893', color: '#fff', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
+                                        >
+                                            Mostrar 150 más
+                                        </button>
+                                        {groupedExpedientes.length <= 800 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setCargueExpLimit(groupedExpedientes.length)}
+                                                style={{ padding: '6px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#fff', color: '#0C2146', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
+                                            >
+                                                Ver todos ({groupedExpedientes.length})
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
                             </div>
 
                             {/* Barra flotante fija inferior de lanzamiento (Opción 1) */}
@@ -3802,7 +3889,7 @@ function CargueAes() {
                                                 <th style={{ padding: '12px', width: '65px', textAlign: 'center' }}>
                                                     <input
                                                         type="checkbox"
-                                                        checked={visibleDocIds.length > 0 && visibleDocIds.every(id => verifierSelectedDocs.includes(id))}
+                                                        checked={visibleDocIds.length > 0 && visibleDocIds.every(id => verifierSelectedSet.has(id))}
                                                         onChange={e => {
                                                             if (e.target.checked) {
                                                                 setVerifierSelectedDocs(prev => [...new Set([...prev, ...visibleDocIds])]);
@@ -3821,10 +3908,10 @@ function CargueAes() {
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {filteredVerifExps.length > 0 ? filteredVerifExps.map(exp => {
+                                            {filteredVerifExps.length > 0 ? filteredVerifExps.slice(0, verifExpLimit).map(exp => {
                                                 const isExpOpen = verifierExpandedExps.includes(exp.expediente_id);
                                                 const expDocIds = exp.documents.map(d => d.id);
-                                                const isExpSelected = expDocIds.length > 0 && expDocIds.every(id => verifierSelectedDocs.includes(id));
+                                                const isExpSelected = expDocIds.length > 0 && expDocIds.every(id => verifierSelectedSet.has(id));
                                                 const depBadge = getDepBadge(exp.dependency_code, exp.target_onbase_user);
 
                                                 return (
@@ -4196,6 +4283,20 @@ function CargueAes() {
                                             )}
                                         </tbody>
                                     </table>
+                                    {filteredVerifExps.length > verifExpLimit && (
+                                        <div style={{ padding: '14px', textAlign: 'center', backgroundColor: '#F8FAFC', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                                            <span style={{ fontSize: '12.5px', color: '#475569', fontWeight: 600 }}>
+                                                Mostrando <strong>{Math.min(verifExpLimit, filteredVerifExps.length).toLocaleString('es-CO')}</strong> de <strong>{filteredVerifExps.length.toLocaleString('es-CO')}</strong> expedientes
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setVerifExpLimit(prev => prev + 150)}
+                                                style={{ padding: '6px 14px', borderRadius: '8px', border: '1px solid #003893', backgroundColor: '#003893', color: '#fff', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
+                                            >
+                                                Mostrar 150 más
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         </div>
@@ -4452,7 +4553,7 @@ function CargueAes() {
                                 <div style={{ display: 'flex', gap: '5px' }}>
                                     <input
                                         type="text"
-                                        value={editingCode[configDoc.id] || ''}
+                                        value={editingCode[configDoc.id] !== undefined ? editingCode[configDoc.id] : (configDoc.expediente_code || '')}
                                         onChange={(e) => updateExpedienteCode(configDoc.id, e.target.value)}
                                         style={{ flex: 1, padding: '10px', border: '2px solid #003893', borderRadius: '6px', fontWeight: 'bold', color: '#0C2146' }}
                                         placeholder="2025EX-XXXXXX"

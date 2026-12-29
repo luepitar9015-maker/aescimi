@@ -166,19 +166,9 @@ export default function UniversalDocumentViewer({
                             setMediaKind('pdf');
                             setResolvedBlobUrl(createdUrl);
                         } else {
-                            const resp = await axios.get(fileUrl, { responseType: 'arraybuffer' });
-                            if (cancelled) return;
-                            const ct = String(resp.headers?.['content-type'] || '').toLowerCase();
-                            if (ct.startsWith('image/')) {
-                                createdUrl = URL.createObjectURL(new Blob([resp.data], { type: ct }));
-                                setMediaKind('image');
-                                setResolvedBlobUrl(createdUrl);
-                            } else {
-                                pdfBytesRef.current = resp.data;
-                                createdUrl = URL.createObjectURL(new Blob([resp.data], { type: 'application/pdf' }));
-                                setMediaKind('pdf');
-                                setResolvedBlobUrl(createdUrl);
-                            }
+                            // Streaming directo instantáneo por HTTP Range (206 Partial Content) sin descargar todo el PDF a memoria JS antes de mostrar la pág. 1
+                            setMediaKind('pdf');
+                            setResolvedBlobUrl(fileUrl);
                         }
                     }
                     return;
@@ -234,12 +224,26 @@ export default function UniversalDocumentViewer({
         };
     }, [rawFile, fileUrl, fileName, inferredDocId]);
 
-    // Load pdfjsLib from in-memory ArrayBuffer when OCR mode is selected
+    // Load pdfjsLib from in-memory ArrayBuffer (or fetch lazily on demand) when OCR mode is selected
     useEffect(() => {
-        if (viewerMode !== 'ocr' || mediaKind !== 'pdf' || !pdfBytesRef.current) return;
+        if (viewerMode !== 'ocr' || mediaKind !== 'pdf') return;
         let cancelled = false;
 
-        const loadForOcr = () => {
+        const loadForOcr = async () => {
+            if (!pdfBytesRef.current && resolvedBlobUrl) {
+                try {
+                    setLoadingDoc(true);
+                    const resp = await axios.get(resolvedBlobUrl, { responseType: 'arraybuffer' });
+                    if (cancelled) return;
+                    pdfBytesRef.current = resp.data;
+                } catch (_) {
+                    if (!cancelled) setViewerMode('native');
+                    return;
+                } finally {
+                    if (!cancelled) setLoadingDoc(false);
+                }
+            }
+            if (!pdfBytesRef.current) return;
             if (!window.pdfjsLib) {
                 setTimeout(() => { if (!cancelled) loadForOcr(); }, 120);
                 return;

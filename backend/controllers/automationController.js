@@ -5275,7 +5275,7 @@ setInterval(async () => {
     watchdogBusy = true;
     try {
         const now = Date.now();
-        for (const k of ['9224', '9224.4', '9224.2', 'VERIFICADOR']) {
+        for (const k of BOT_KEYS) {
             const s = botSessions[k];
             if (!s || !s.running || s.waitingForVerifier || s.isRestartingBrowser) continue;
 

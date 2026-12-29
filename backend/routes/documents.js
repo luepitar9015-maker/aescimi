@@ -902,6 +902,32 @@ router.get('/', (req, res) => {
         return conds;
     };
 
+    const sanitizeLightExpMetaRows = (rows) => {
+        if (!Array.isArray(rows) || rows.length === 0) return rows || [];
+        const cache = new Map();
+        for (const r of rows) {
+            const raw = r.expediente_metadata;
+            if (!raw || typeof raw !== 'string' || raw.length < 1500) continue;
+            const key = r.expediente_id || raw;
+            if (cache.has(key)) {
+                r.expediente_metadata = cache.get(key);
+                continue;
+            }
+            let slim = raw;
+            try {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                    delete parsed.hoja_control_documentos;
+                    delete parsed.custom_folders;
+                    slim = JSON.stringify(parsed);
+                }
+            } catch (_) {}
+            cache.set(key, slim);
+            r.expediente_metadata = slim;
+        }
+        return rows;
+    };
+
     const limitClause = (statusFilter || dateFilter || assignedOnly || searchQ) ? 'LIMIT 500' : 'LIMIT 200';
 
     if (req.user && req.user.role !== 'admin' && req.user.role !== 'superadmin') {
@@ -947,7 +973,7 @@ router.get('/', (req, res) => {
             `;
             db.all(filteredQuery, userParams, (err, rows) => {
                 if (err) return res.status(500).json({ error: 'Error al obtener documentos.' });
-                res.json({ data: rows });
+                res.json({ data: sanitizeLightExpMetaRows(rows) });
             });
         });
         return;
@@ -975,7 +1001,7 @@ router.get('/', (req, res) => {
 
     db.all(query, adminParams, (err, rows) => {
         if (err) return res.status(500).json({ error: 'Error al obtener documentos.' });
-        res.json({ data: rows });
+        res.json({ data: sanitizeLightExpMetaRows(rows) });
     });
 });
 
@@ -2130,10 +2156,9 @@ router.get('/file/:id', async (req, res) => {
                 .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
                 .replace(/[^\x20-\x7E]/g, '_')
                 .replace(/["\\]/g, '_');
-            console.log(`[file/:id] ✅ Sirviendo (${detectedMime}) desde ${source}: ${filePath}`);
             res.setHeader('Content-Type', detectedMime);
             res.setHeader('Content-Disposition', `${dispMode}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(effectiveName)}`);
-            res.sendFile(filePath, { root: '/' }, (sendErr) => {
+            res.sendFile(filePath, { root: '/', acceptRanges: true, cacheControl: true, maxAge: 300000 }, (sendErr) => {
                 if (sendErr && !res.headersSent) {
                     console.error('[file/:id] Error al enviar archivo:', sendErr.message);
                     res.status(500).json({ error: 'Error al enviar el archivo.' });
