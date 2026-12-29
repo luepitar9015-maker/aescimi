@@ -563,9 +563,10 @@ router.get('/typologies-for-expediente', (req, res) => {
         res.json({ data: results, allowed_stages: null });
     };
 
-    // Query 1: match by subserie code or name
+    // Query 1: match by subserie code or name (including Regional Rel. Corporativas alias 68.681040-* <-> 68.681080-*)
     if (subserie) {
         const exact = subserie;
+        const aliasExact = String(subserie).replace(/^68\.(?:681040|1080)-/i, '68.681080-');
         const like = `%${subserie}%`;
         const endsWith = `%-${subserie}`;
         const endsWithDot = `%.${subserie}`;
@@ -576,9 +577,9 @@ router.get('/typologies-for-expediente', (req, res) => {
             LEFT JOIN trd_subseries sub ON t.subseries_id = sub.id
             LEFT JOIN trd_series sr ON (sub.series_id = sr.id OR t.series_id = sr.id)
             WHERE sub.subseries_code = ? OR sub.subseries_code ILIKE ? OR sub.subseries_code ILIKE ? OR sub.subseries_name ILIKE ?
-               OR sr.series_code = ? OR sr.series_code ILIKE ? OR sr.series_code ILIKE ? OR sr.series_name ILIKE ?
+               OR sr.series_code = ? OR sr.series_code = ? OR sr.series_code ILIKE ? OR sr.series_code ILIKE ? OR sr.series_name ILIKE ?
             ORDER BY t.id ASC
-        `, [exact, endsWith, endsWithDot, like, exact, endsWith, endsWithDot, like], (err, rows) => {
+        `, [exact, endsWith, endsWithDot, like, exact, aliasExact, endsWith, endsWithDot, like], (err, rows) => {
             if (!err && rows) rows.forEach(r => { if (!results.find(x => x.id === r.id)) results.push(r); });
             sendResult();
         });

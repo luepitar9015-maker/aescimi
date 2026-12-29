@@ -140,7 +140,7 @@ async function ensureUserTrdPermsOnAssign(client, userId, expedienteIds) {
             CASE WHEN sub.id IS NULL THEN ser.id ELSE NULL END AS series_id
         FROM expedientes e
         LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-        LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code)
+        LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code OR e.subserie LIKE '%-' || ser.series_code)
         WHERE e.id = ANY($1::int[])
           AND (sub.id IS NOT NULL OR ser.id IS NOT NULL)
     `, [cleanExps]);
@@ -718,7 +718,7 @@ router.get('/estadisticas', requireAuth, async (req, res) => {
                 JOIN expedientes e ON e.id = ea.expediente_id
                 LEFT JOIN exp_docs ed ON ed.expediente_id = e.id
                 LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
                 GROUP BY ea.user_id, 2, 3, e.subserie
                 ORDER BY ea.user_id ASC, expedientes_asignados DESC, grupo_codigo ASC
             `),
@@ -1279,7 +1279,7 @@ router.put('/expediente/:id/metadatos', requireAuth, async (req, res) => {
                    (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = e.id) AS total_docs
             FROM expedientes e
             LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
             WHERE e.id = $1
             LIMIT 1
         `, [expId]);
@@ -1464,7 +1464,7 @@ router.get('/plantilla-metadatos-excel', requireAuth, async (req, res) => {
                 (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = e.id) AS total_docs
             FROM expedientes e
             LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
             ${whereClause}
             ORDER BY e.subserie ASC, e.id ASC
             LIMIT 3000
@@ -1699,7 +1699,7 @@ router.post('/importar-metadatos-excel', requireAuth, async (req, res) => {
                        (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = e.id) AS total_docs
                 FROM expedientes e
                 LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
                 WHERE e.id = ANY($1::int[])
             `, [processedIds]);
 
@@ -1777,7 +1777,7 @@ router.post('/notificar-cargue', requireAuth, async (req, res) => {
                 (SELECT COUNT(*)::int FROM documents d WHERE d.expediente_id = e.id) AS total_docs
             FROM expedientes e
             LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
             WHERE e.id = ANY($1::int[])
         `, [ids]);
 
@@ -1943,7 +1943,7 @@ router.get('/exportar-series-vigencia-excel', requireAuth, async (req, res) => {
                 FROM expedientes e
                 LEFT JOIN exp_docs ed ON ed.expediente_id = e.id
                 LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
                 LEFT JOIN organization_structure org ON ser.dependency_id = org.id
             )
             SELECT
@@ -2342,7 +2342,7 @@ router.get('/exportar-pendientes-excel', requireAuth, async (req, res) => {
                 LEFT JOIN users u ON ea.user_id = u.id
                 LEFT JOIN users sup ON sup.id = u.supervisor_id
                 LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
                 LEFT JOIN trd_typologies tt ON (tt.subseries_id = sub.id OR (tt.subseries_id IS NULL AND tt.series_id = ser.id))
                 LEFT JOIN documents d ON d.expediente_id = e.id AND UPPER(UNACCENT(d.typology_name)) = UPPER(UNACCENT(tt.typology_name))
                 ${whereSql}
@@ -2877,7 +2877,7 @@ router.get('/validar-primer-doc/:expediente_id', requireAuth, async (req, res) =
                    ) AS ya_cargado
             FROM expedientes e
             LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
             LEFT JOIN trd_typologies tt ON (tt.subseries_id = sub.id OR (tt.subseries_id IS NULL AND tt.series_id = ser.id))
             WHERE e.id = $1
             ORDER BY tt.id ASC
@@ -3105,7 +3105,7 @@ router.get('/permisos-agiles/buscar-expedientes', requireAuth, requireAdmin, asy
                  WHERE ea.expediente_id = e.id) AS responsables
             FROM expedientes e
             LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+            LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
             ${whereSql}
             ORDER BY e.id DESC
             LIMIT $${params.length}
@@ -3247,7 +3247,7 @@ router.get('/permisos-agiles/usuario/:userId', requireAuth, requireAdmin, async 
                 FROM expediente_assignments ea
                 JOIN expedientes e ON e.id = ea.expediente_id
                 LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
                 WHERE ea.user_id = $1
                 GROUP BY e.subserie, 2
                 ORDER BY count_expedientes DESC, e.subserie ASC

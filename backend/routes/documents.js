@@ -384,10 +384,10 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
                         ser.series_code, ser.series_name, ser.folder_hierarchy as ser_hierarchy,
                         org.section_code, org.subsection_code, org.regional_code, org.center_code,
                         org.storage_path, org.entity_name, org.regional_name, org.center_name,
-                        ser.id as series_id, sub.id as id, org.id as dependency_id
+                        ser.id as series_id, sub.id as id, org.id as dependency_id, e.subserie as exp_subserie
                     FROM expedientes e
                     LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-                    LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
+                    LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code OR REPLACE(e.subserie, '68.1080-', '68.681080-') = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
                     LEFT JOIN organization_structure org ON ser.dependency_id = org.id
                     WHERE e.id = ?
                     LIMIT 1
@@ -500,15 +500,16 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
             });
             const typValue = await getTypologyMapping(typologyName);
 
+            const isLegacyRelCorp681040 = /^68\.681040-/i.test(String(trdInfo?.exp_subserie || expediente?.subserie || ''));
             const rawLevels = hierarchy.map(level => {
                 let value = '';
                 const type = level.type;
 
                 if (type === 'reg') value = regCode;
                 else if (type === 'ctr') value = ctrCode;
-                else if (type === 'dep') value = trdInfo?.section_code || trdInfo?.subsection_code || 'DEP';
-                else if (type === 'dep_conc') value = `${regCode}${ctrCode}`;
-                else if (type === 'ser') value = trdInfo?.series_code || 'SERIE';
+                else if (type === 'dep') value = isLegacyRelCorp681040 ? '681040' : (trdInfo?.section_code || trdInfo?.subsection_code || 'DEP');
+                else if (type === 'dep_conc') value = isLegacyRelCorp681040 ? '681040' : `${regCode}${ctrCode}`;
+                else if (type === 'ser') value = isLegacyRelCorp681040 ? (trdInfo?.exp_subserie || expediente?.subserie || '68.681040-27') : (trdInfo?.series_code || 'SERIE');
                 else if (type === 'ser_name') value = trdInfo?.series_name || 'SERIE';
                 else if (type === 'ser_conc') value = `${regCode}${ctrCode}${serieSuffix}`;
                 else if (type === 'sub') value = trdInfo?.subseries_code || 'SUBSERIE';
@@ -1012,7 +1013,7 @@ const fixExpedienteNames = async (searchValue) => {
                    sub.id as subseries_id, ser.id as series_id
             FROM expedientes e
             LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-            LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
+            LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code OR REPLACE(e.subserie, '68.1080-', '68.681080-') = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
             WHERE e.id = ? OR e.title LIKE ? OR e.expediente_code LIKE ?
             LIMIT 1
         `;
@@ -1192,7 +1193,7 @@ const userCanManageDocOrExp = async (user, doc, targetExpedienteId = null) => {
                 `SELECT ser.id AS series_id, sub.id AS subseries_id
                  FROM expedientes e
                  LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-                 LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
+                 LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code OR REPLACE(e.subserie, '68.1080-', '68.681080-') = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
                  WHERE e.id = ? LIMIT 1`,
                 [expIdToCheck],
                 (err, row) => resolve(err ? null : row)
@@ -1232,10 +1233,10 @@ const resolveTargetDirsForExpediente = async (expedienteId, typologyName) => {
                 sub.subseries_code, sub.subseries_name, sub.folder_hierarchy as sub_hierarchy,
                 ser.series_code, ser.series_name, ser.folder_hierarchy as ser_hierarchy,
                 org.section_code, org.subsection_code, org.regional_code, org.center_code,
-                org.storage_path, ser.id as series_id, sub.id as id, org.id as dependency_id
+                org.storage_path, ser.id as series_id, sub.id as id, org.id as dependency_id, e.subserie as exp_subserie
              FROM expedientes e
              LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-             LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
+             LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code OR REPLACE(e.subserie, '68.1080-', '68.681080-') = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
              LEFT JOIN organization_structure org ON ser.dependency_id = org.id
              WHERE e.id = ? LIMIT 1`,
             [expedienteId],
@@ -1283,14 +1284,15 @@ const resolveTargetDirsForExpediente = async (expedienteId, typologyName) => {
         });
     });
 
+    const isLegacyRelCorp681040 = /^68\.681040-/i.test(String(trdInfo?.exp_subserie || expRow?.subserie || ''));
     const rawLevels = hierarchy.map(level => {
         let value = '';
         const type = level.type;
         if (type === 'reg') value = regCode;
         else if (type === 'ctr') value = ctrCode;
-        else if (type === 'dep') value = trdInfo?.section_code || trdInfo?.subsection_code || 'DEP';
-        else if (type === 'dep_conc') value = `${regCode}${ctrCode}`;
-        else if (type === 'ser') value = trdInfo?.series_code || 'SERIE';
+        else if (type === 'dep') value = isLegacyRelCorp681040 ? '681040' : (trdInfo?.section_code || trdInfo?.subsection_code || 'DEP');
+        else if (type === 'dep_conc') value = isLegacyRelCorp681040 ? '681040' : `${regCode}${ctrCode}`;
+        else if (type === 'ser') value = isLegacyRelCorp681040 ? (trdInfo?.exp_subserie || expRow?.subserie || '68.681040-27') : (trdInfo?.series_code || 'SERIE');
         else if (type === 'ser_name') value = trdInfo?.series_name || 'SERIE';
         else if (type === 'ser_conc') value = `${regCode}${ctrCode}${serieSuffix}`;
         else if (type === 'sub') value = trdInfo?.subseries_code || 'SUBSERIE';
@@ -1785,7 +1787,7 @@ router.get('/stats/dashboard', requireAuth, async (req, res) => {
                     SELECT e.id
                     FROM expedientes e
                     LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-                    LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
+                    LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code OR REPLACE(e.subserie, '68.1080-', '68.681080-') = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
                     WHERE ser.id = ANY($2::int[]) OR sub.id = ANY($3::int[])
                 ),
                 exp_docs AS (
@@ -1818,7 +1820,7 @@ router.get('/stats/dashboard', requireAuth, async (req, res) => {
                     SELECT e.id
                     FROM expedientes e
                     LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-                    LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
+                    LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code OR REPLACE(e.subserie, '68.1080-', '68.681080-') = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
                     WHERE ser.id = ANY($2::int[]) OR sub.id = ANY($3::int[])
                 ),
                 exp_docs AS (
@@ -1848,7 +1850,7 @@ router.get('/stats/dashboard', requireAuth, async (req, res) => {
                 JOIN expedientes e ON e.id = ae.id
                 LEFT JOIN exp_docs ed ON ed.expediente_id = e.id
                 LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
                 GROUP BY 1, 2, e.subserie
                 ORDER BY total_expedientes DESC, grupo_codigo ASC
             `, [userId, paramSeries, paramSubseries])
@@ -1909,7 +1911,7 @@ router.get('/stats/dashboard', requireAuth, async (req, res) => {
                 JOIN expedientes e ON e.id = ea.expediente_id
                 LEFT JOIN exp_docs ed ON ed.expediente_id = e.id
                 LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie ILIKE '%-' || sub.subseries_code)
-                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code)
+                LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code)
                 WHERE ea.user_id = $1
                 GROUP BY 1, 2, e.subserie
                 ORDER BY total_expedientes DESC, grupo_codigo ASC
@@ -2265,10 +2267,10 @@ router.post('/merge-upload', requireAuth, upload.array('files'), async (req, res
                     ser.series_code, ser.series_name, ser.folder_hierarchy as ser_hierarchy,
                     org.section_code, org.subsection_code, org.regional_code, org.center_code,
                     org.storage_path, org.entity_name, org.regional_name, org.center_name,
-                    ser.id as series_id, sub.id as id, org.id as dependency_id
+                    ser.id as series_id, sub.id as id, org.id as dependency_id, e.subserie as exp_subserie
                 FROM expedientes e
                 LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-                LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
+                LEFT JOIN trd_series ser ON (e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code OR REPLACE(e.subserie, '68.1080-', '68.681080-') = ser.series_code OR e.subserie LIKE '%-' || ser.series_code OR sub.series_id = ser.id)
                 LEFT JOIN organization_structure org ON ser.dependency_id = org.id
                 WHERE e.id = ?
                 LIMIT 1
@@ -2354,15 +2356,16 @@ router.post('/merge-upload', requireAuth, upload.array('files'), async (req, res
         });
         const typValue = await getTypologyMapping(typology_name);
 
+        const isLegacyRelCorp681040 = /^68\.681040-/i.test(String(trdInfo?.exp_subserie || expediente?.subserie || ''));
         const rawLevels = hierarchy.map(level => {
             let value = '';
             const type = level.type;
 
             if (type === 'reg') value = regCode;
             else if (type === 'ctr') value = ctrCode;
-            else if (type === 'dep') value = trdInfo?.section_code || trdInfo?.subsection_code || 'DEP';
-            else if (type === 'dep_conc') value = `${regCode}${ctrCode}`;
-            else if (type === 'ser') value = trdInfo?.series_code || 'SERIE';
+            else if (type === 'dep') value = isLegacyRelCorp681040 ? '681040' : (trdInfo?.section_code || trdInfo?.subsection_code || 'DEP');
+            else if (type === 'dep_conc') value = isLegacyRelCorp681040 ? '681040' : `${regCode}${ctrCode}`;
+            else if (type === 'ser') value = isLegacyRelCorp681040 ? (trdInfo?.exp_subserie || expediente?.subserie || '68.681040-27') : (trdInfo?.series_code || 'SERIE');
             else if (type === 'ser_name') value = trdInfo?.series_name || 'SERIE';
             else if (type === 'ser_conc') value = `${regCode}${ctrCode}${serieSuffix}`;
             else if (type === 'sub') value = trdInfo?.subseries_code || 'SUBSERIE';

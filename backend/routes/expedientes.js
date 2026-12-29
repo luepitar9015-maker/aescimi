@@ -155,7 +155,7 @@ async function ensureAssignedTrdPermissions(client, userIds, expedienteIds) {
             CASE WHEN sub.id IS NULL THEN ser.id ELSE NULL END AS series_id
         FROM expedientes e
         LEFT JOIN trd_subseries sub ON (e.subserie = sub.subseries_code OR e.subserie LIKE '%-' || sub.subseries_code)
-        LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR e.subserie LIKE '%-' || ser.series_code)
+        LEFT JOIN trd_series ser ON (sub.series_id = ser.id OR e.subserie = ser.series_code OR REPLACE(e.subserie, '68.681040-', '68.681080-') = ser.series_code OR e.subserie LIKE '%-' || ser.series_code)
         WHERE e.id = ANY($1::int[])
           AND (sub.id IS NOT NULL OR ser.id IS NOT NULL)
     `, [cleanExps]);
